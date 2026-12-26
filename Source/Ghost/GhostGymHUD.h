@@ -13,3 +13,31 @@ public:
 	virtual void DrawHUD() override;
 	virtual void ShowDebugInfo(float& YL, float& YPos) override;
 };
+
+UCLASS()
+class GHOST_API AGhostEclipseHUD : public AGhostGymHUD
+{
+	GENERATED_BODY()
+
+public:
+	virtual void BeginPlay() override;
+	virtual void DrawHUD() override;
+
+	enum class EMode : uint8 { Full, Compact, Hidden };
+	EMode GetDisplayMode() const { return Mode; }
+
+private:
+	struct FMeter
+	{
+		float Value = 1.f;
+		float Trail = 1.f;
+		double HoldUntil = 0.;
+		void Update(float Ratio, double Now, float Delta);
+	};
+	void ResetDisplay();
+
+	EMode Mode = EMode::Full;
+	FMeter PlayerMeter, EnemyMeter;
+	double HintStart = 0.;
+	uint64 LastUpdateFrame = 0;
+};

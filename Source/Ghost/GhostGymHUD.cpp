@@ -117,3 +117,158 @@ void AGhostGymHUD::ShowDebugInfo(float& YL, float& YPos)
 	Describe(PlayerOwner ? PlayerOwner->GetPawn() : nullptr, TEXT("PLAYER"), FColor(94, 246, 203));
 	Describe(Gym ? Gym->GetEnemy() : nullptr, TEXT("ENEMY"), FColor(255, 157, 132));
 }
+
+void AGhostEclipseHUD::BeginPlay()
+{
+	Super::BeginPlay();
+	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>())
+	{
+		Gym->OnGymReset.AddUObject(this, &AGhostEclipseHUD::ResetDisplay);
+	}
+	ResetDisplay();
+}
+
+void AGhostEclipseHUD::ResetDisplay()
+{
+	HintStart = GetWorld()->GetTimeSeconds();
+	PlayerMeter = {};
+	EnemyMeter = {};
+}
+
+void AGhostEclipseHUD::FMeter::Update(float Ratio, double Now, float Delta)
+{
+	if (Ratio < Value) HoldUntil = Now + .25;
+	if (Ratio > Value) Trail = Ratio;
+	else if (Now >= HoldUntil) Trail = FMath::FInterpConstantTo(Trail, Ratio, Delta, .8f);
+	Value = Ratio;
+}
+
+void AGhostEclipseHUD::DrawHUD()
+{
+	if (!Canvas || !PlayerOwner || Canvas->SizeX <= 0 || Canvas->SizeY <= 0) return;
+	// Preserve AHUD's bookkeeping and the shared combat debugger without drawing the old gym overlay.
+	AHUD::DrawHUD();
+	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+	const auto* Enemy = Gym ? Gym->GetEnemy() : nullptr;
+	const APawn* Player = PlayerOwner->GetPawn();
+	const auto* Health = Player ? Player->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+	if (!Enemy || !Health) return;
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (LastUpdateFrame != GFrameCounter)
+	{
+		LastUpdateFrame = GFrameCounter;
+		if (PlayerOwner->WasInputKeyJustPressed(EKeys::H) || PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Up))
+		{
+			Mode = Mode == EMode::Full ? EMode::Compact : Mode == EMode::Compact ? EMode::Hidden : EMode::Full;
+			HintStart = Now;
+		}
+		auto Ratio = [](const UGhostHealthComponent* Stats)
+		{
+			return FMath::Clamp(Stats->Health / FMath::Max(1.f, Stats->MaxHealth), 0.f, 1.f);
+		};
+		PlayerMeter.Update(Ratio(Health), Now, GetWorld()->GetDeltaSeconds());
+		EnemyMeter.Update(Ratio(Enemy->Health), Now, GetWorld()->GetDeltaSeconds());
+	}
+	if (Mode == EMode::Hidden) return;
+
+	const bool bFull = Mode == EMode::Full;
+	const float Unit = FMath::Min(Canvas->SizeX / 1280.f, Canvas->SizeY / 720.f);
+	const float Width = Canvas->SizeX / Unit;
+	const float Height = Canvas->SizeY / Unit;
+	const float Center = Width * .5f;
+	const FLinearColor Ink(.003f, .006f, .012f, .85f);
+	const FLinearColor Ice(.74f, .96f, 1.f);
+	const FLinearColor Rose(1.f, .28f, .25f);
+	const FLinearColor White(.95f, .97f, 1.f);
+	UFont* Font = UEngine::GetMediumFont();
+	float SampleW = 0.f, SampleH = 0.f;
+	GetTextSize(TEXT("Mg"), SampleW, SampleH, Font);
+	auto Label = [&](const FString& Text, float X, float Y, float Size, FLinearColor Color, float Align = 0.f)
+	{
+		const float Scale = Size * Unit / FMath::Max(1.f, SampleH);
+		float W = 0.f, H = 0.f;
+		GetTextSize(Text, W, H, Font, Scale);
+		const float Left = X * Unit - W * Align;
+		const float Top = Y * Unit - H * .5f;
+		DrawText(Text, FLinearColor(0.f, 0.f, 0.f, Color.A * .9f), Left + Unit, Top + Unit, Font, Scale);
+		DrawText(Text, Color, Left, Top, Font, Scale);
+	};
+	auto Rect = [&](float X, float Y, float W, float H, FLinearColor Color)
+	{
+		if (W > 0.f) DrawRect(Color, X * Unit, Y * Unit, W * Unit, H * Unit);
+	};
+	auto Stroke = [&](float X1, float Y1, float X2, float Y2, FLinearColor Color, float Weight)
+	{
+		DrawLine(X1 * Unit, Y1 * Unit, X2 * Unit, Y2 * Unit, Color, FMath::Max(1.f, Weight * Unit));
+	};
+
+	const float Y = bFull ? 48.f : 28.f;
+	const float Length = bFull ? 424.f : 326.f;
+	const float Thickness = bFull ? 7.f : 4.f;
+	auto Bar = [&](const FMeter& Meter, const UGhostHealthComponent* Stats, bool bRight)
+	{
+		const float Outer = bRight ? Width - 44.f : 44.f;
+		const float Sign = bRight ? -1.f : 1.f;
+		const FLinearColor Color = bRight ? FLinearColor(.61f,.025f,.05f) : FLinearColor(.15f,.8f,.94f);
+		const FLinearColor Edge = bRight ? Rose : Ice;
+		auto Left = [=](float Fraction) { return bRight ? Outer - Length * Fraction : Outer; };
+		Rect(Left(1.f) - 2.f, Y - 2.f, Length + 4.f, Thickness + 4.f, Ink);
+		Rect(Left(1.f), Y, Length, Thickness, FLinearColor(.06f,.064f,.08f));
+		Rect(Left(Meter.Trail), Y, Length * Meter.Trail, Thickness, FLinearColor(1.f,.72f,.39f));
+		Rect(Left(Meter.Value), Y, Length * Meter.Value, Thickness, Color);
+		Rect(Left(Meter.Value), Y, Length * Meter.Value, 1.5f, Edge);
+		if (!bFull) return;
+
+		for (int32 I = 1; I < 4; ++I)
+		{
+			Rect(Outer + Sign * (I * Length / 4.f), Y, 1.f, Thickness, Ink);
+		}
+		Stroke(Outer, Y - 7.f, Outer + Sign * 7.f, Y - 22.f, Edge, 3.f);
+		Stroke(Outer + Sign * 6.f, Y - 7.f, Outer + Sign * 13.f, Y - 22.f, Color, 1.5f);
+		Label(bRight ? TEXT("BOXER") : TEXT("KATANA"), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
+		Label(FString::Printf(TEXT("%.0f / %.0f"), Stats->Health, Stats->MaxHealth),
+			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
+	};
+	Bar(PlayerMeter, Health, false);
+	Bar(EnemyMeter, Enemy->Health, true);
+
+	const bool bDown = Health->IsDead() || Enemy->Health->IsDead();
+	const TCHAR* Status = bDown ? TEXT("K.O.   /   RESETTING")
+		: Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING");
+	const float SY = bFull ? 40.f : 30.f;
+	Label(Status, Center, SY, bFull ? 16.f : 14.f, bDown ? Rose : White, .5f);
+	if (!bFull) return;
+	for (const float Sign : {-1.f, 1.f})
+	{
+		const FLinearColor Accent = Sign < 0.f ? Ice : Rose;
+		Stroke(Center + Sign * 87.f, SY, Center + Sign * 118.f, SY, Accent, 1.f);
+		Stroke(Center + Sign * 87.f, SY, Center + Sign * 92.f, SY - 5.f, Accent, 1.f);
+	}
+
+	const float Alpha = 1.f - FMath::SmoothStep(4.5f, 5.5f, float(Now - HintStart));
+	if (Alpha <= 0.f) return;
+	const auto* Movement = Player->GetMovementComponent();
+	const bool bAir = Movement && Movement->IsFalling();
+	struct FHint { const TCHAR* Key; const TCHAR* Action; };
+	const FHint Hints[] = {
+		{TEXT("LMB / X"), bAir ? TEXT("Air slash") : TEXT("Light")},
+		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
+		{TEXT("CTRL / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
+		{TEXT("SPACE / A"), TEXT("Jump")},
+		{TEXT("T / D-PAD LEFT"), TEXT("Toggle AI")},
+		{TEXT("R / D-PAD RIGHT"), TEXT("Reset")},
+		{TEXT("H / D-PAD UP"), TEXT("HUD")}
+	};
+	constexpr float Cell = 138.f;
+	constexpr float Strip = Cell * UE_ARRAY_COUNT(Hints);
+	const float Left = Center - Strip * .5f;
+	Rect(Left, Height - 72.f, Strip, 48.f, FLinearColor(.006f,.009f,.018f,.74f * Alpha));
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Hints); ++Index)
+	{
+		const float X = Left + Index * Cell;
+		if (Index) Rect(X, Height - 61.f, 1.f, 26.f, FLinearColor(.29f,.35f,.41f,.5f * Alpha));
+		Label(Hints[Index].Key, X + Cell * .5f, Height - 57.f, 13.f, Ice.CopyWithNewOpacity(Alpha), .5f);
+		Label(Hints[Index].Action, X + Cell * .5f, Height - 39.f, 16.f, White.CopyWithNewOpacity(Alpha), .5f);
+	}
+}

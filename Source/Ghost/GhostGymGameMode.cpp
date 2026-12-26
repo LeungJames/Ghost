@@ -112,3 +112,42 @@ void AGhostGymGameMode::ResetGym()
 	}
 	OnGymReset.Broadcast();
 }
+
+namespace GhostEclipse
+{
+	static void TintArmor(ACharacter* Fighter, FLinearColor Limbs, FLinearColor Body)
+	{
+		if (!Fighter) return;
+		USkeletalMeshComponent* Mesh = Fighter->GetMesh();
+		static const FName Tint(TEXT("Paint Tint"));
+		for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
+		{
+			UMaterialInterface* Material = Mesh->GetMaterial(Slot);
+			FLinearColor Original;
+			if (!Material || !Material->GetVectorParameterValue(Tint, Original)) continue;
+			// The 02 material carries the torso and logo on the supplied mannequin meshes.
+			const bool bBody = Material->GetName().Contains(TEXT("_02"));
+			if (auto* Instance = Mesh->CreateDynamicMaterialInstance(Slot, Material))
+			{
+				Instance->SetVectorParameterValue(Tint, bBody ? Body : Limbs);
+			}
+		}
+	}
+}
+
+AGhostEclipseGameMode::AGhostEclipseGameMode()
+{
+	HUDClass = AGhostEclipseHUD::StaticClass();
+}
+
+void AGhostEclipseGameMode::SetPlayerDefaults(APawn* PlayerPawn)
+{
+	Super::SetPlayerDefaults(PlayerPawn);
+	GhostEclipse::TintArmor(Cast<ACharacter>(PlayerPawn), FLinearColor(.56f,.67f,.76f), FLinearColor(.024f,.031f,.043f));
+}
+
+void AGhostEclipseGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+	GhostEclipse::TintArmor(GetEnemy(), FLinearColor(.086f,.095f,.11f), FLinearColor(.51f,.014f,.024f));
+}
