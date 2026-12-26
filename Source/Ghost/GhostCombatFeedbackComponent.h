@@ -1,0 +1,59 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Core/CameraRigInstanceID.h"
+#include "Core/CameraShakeInstanceID.h"
+#include "Engine/TimerHandle.h"
+#include "GhostCombatFeedbackComponent.generated.h"
+
+class AController;
+class APawn;
+class UCameraRigAsset;
+class UCameraShakeAsset;
+class UGameplayCameraRigComponent;
+
+/** Local visual feedback. The character's spring arm remains responsible for input and collision. */
+UCLASS(ClassGroup=Camera, meta=(BlueprintSpawnableComponent))
+class GHOST_API UGhostCombatFeedbackComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UGhostCombatFeedbackComponent();
+
+	void PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale);
+	void ResetFeedback();
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+private:
+	UPROPERTY(EditDefaultsOnly, Category="Combat Camera")
+	bool bUseGameplayCamera = true;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat Camera")
+	TSoftObjectPtr<UCameraRigAsset> FollowRig;
+
+	/** Time from impact to the start of the rig's authored exit blend. */
+	UPROPERTY(EditDefaultsOnly, Category="Combat Camera", meta=(ClampMin="0.01", Units="s"))
+	float ModifierDuration = 0.12f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat Camera", meta=(ClampMin="0", ClampMax="2"))
+	float ShakeStrength = 1.f;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UGameplayCameraRigComponent> Camera;
+
+	FCameraShakeInstanceID ActiveShake;
+	FCameraRigInstanceID ActiveModifier;
+	FTimerHandle ModifierTimer;
+
+	UFUNCTION()
+	void OnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
+
+	void ReleaseCamera();
+	void BlendOutModifier();
+};

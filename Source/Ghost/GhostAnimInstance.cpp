@@ -1,5 +1,6 @@
 #include "GhostAnimInstance.h"
 #include "GhostCharacter.h"
+#include "GhostCombatComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -93,6 +94,16 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	if (const auto* Combat = Character->FindComponentByClass<UGhostCombatComponent>(); Combat && Combat->IsBusy())
+	{
+		// Combat owns DefaultSlot. Forget the previous gait so it can be reacquired on recovery.
+		ActiveMontage = nullptr;
+		LocomotionState = EState::Idle;
+		LastTurnAngle = 0.f;
+		ActiveClip = Combat->CurrentMove();
+		return;
+	}
+	if (LocomotionState == EState::Idle) ActiveClip = TEXT("AS_Idle_Seq");
 	const FVector Velocity = Character->GetVelocity();
 	const FVector Acceleration = Movement->GetCurrentAcceleration();
 	GroundSpeed = Velocity.Size2D();

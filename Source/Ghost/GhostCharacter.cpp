@@ -15,10 +15,26 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputActionValue.h"
 #include "Ghost.h"
+#include "GhostCombatComponent.h"
+#include "GhostBoneImpactComponent.h"
+#include "GhostHitDetectionComponent.h"
+#include "GhostHealthComponent.h"
+#include "GhostCombatFeedbackComponent.h"
+#include "GhostWarpComponent.h"
+#include "GhostWeaponFXComponent.h"
+#include "InputMappingContext.h"
+#include "InputAction.h"
 
 AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
+	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
+	CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
+	CreateDefaultSubobject<UGhostBoneImpactComponent>(TEXT("BoneImpact"));
+	CreateDefaultSubobject<UGhostCombatFeedbackComponent>(TEXT("ImpactCamera"));
+	CreateDefaultSubobject<UGhostWarpComponent>(TEXT("CombatWarp"));
+	CreateDefaultSubobject<UGhostWeaponFXComponent>(TEXT("WeaponFX"));
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
 
@@ -72,6 +88,21 @@ AGhostCharacter::AGhostCharacter()
 	Sword->SetStaticMesh(SwordMesh.Object);
 }
 
+void AGhostCharacter::BeginPlay()
+{
+	SheathedTransform = Sword->GetRelativeTransform();
+	Super::BeginPlay();
+}
+
+void AGhostCharacter::SetBladeDrawn(bool bDraw, const FTransform& Grip)
+{
+	if (bDraw)
+		Sword->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_r"));
+	else
+		Sword->AttachToComponent(Sheath, FAttachmentTransformRules::KeepRelativeTransform);
+	Sword->SetRelativeTransform(bDraw ? Grip : SheathedTransform);
+}
+
 bool AGhostCharacter::IsWalkingSlowly() const
 {
 	const APlayerController* Player = Cast<APlayerController>(GetController());
@@ -83,6 +114,11 @@ void AGhostCharacter::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!IsPlayerControlled() || !IsLocallyControlled())
 	{
+		return;
+	}
+	if (Combat->IsBusy())
+	{
+		TurnAngle = TurnDelay = TurnDuration = 0;
 		return;
 	}
 	UpdateFacing(DeltaSeconds);
@@ -135,11 +171,14 @@ void AGhostCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent)) {
 
 		// Jumping
-		EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
-		EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+		EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &AGhostCharacter::DoJumpStart);
+		EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &AGhostCharacter::DoJumpEnd);
+		BindCombatInputs(EnhancedInputComponent);
 
 		// Moving
 		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AGhostCharacter::Move);
+		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Completed, this, &AGhostCharacter::StopMoveInput);
+		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Canceled, this, &AGhostCharacter::StopMoveInput);
 
 		// Looking
 		EnhancedInputComponent->BindAction(MouseLookAction, ETriggerEvent::Triggered, this, &AGhostCharacter::Look);
@@ -173,6 +212,8 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 {
 	if (GetController() != nullptr)
 	{
+		CombatDirection = FRotator(0, GetControlRotation().Yaw, 0).RotateVector(FVector(Forward, Right, 0)).GetSafeNormal2D();
+		if (Combat->IsBusy()) return;
 		// Select the gait before movement and animation tick on the first input frame.
 		GetCharacterMovement()->MaxWalkSpeed = IsWalkingSlowly() ? WalkSpeed : RunSpeed;
 		// find out which way is forward
@@ -204,7 +245,7 @@ void AGhostCharacter::DoLook(float Yaw, float Pitch)
 void AGhostCharacter::DoJumpStart()
 {
 	// signal the character to jump
-	Jump();
+	if (!Combat->IsBusy()) Jump();
 }
 
 void AGhostCharacter::DoJumpEnd()
@@ -212,3 +253,37 @@ void AGhostCharacter::DoJumpEnd()
 	// signal the character to stop jumping
 	StopJumping();
 }
+
+void AGhostCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	const auto* PC = Cast<APlayerController>(GetController());
+	if (PC && CombatInput)
+		if (auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+			System->AddMappingContext(CombatInput, 1);
+}
+
+void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
+{
+	CombatInput = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Combat/Input/IMC_Combat.IMC_Combat"));
+	if (!CombatInput) return;
+	auto Bind = [&](const TCHAR* Name, void (AGhostCharacter::*Pressed)())
+	{
+		const FString Path = FString::Printf(TEXT("/Game/Combat/Input/%s.%s"), Name, Name);
+		const auto* Action = LoadObject<UInputAction>(nullptr, *Path);
+		if (Action) Input->BindAction(Action, ETriggerEvent::Started, this, Pressed);
+		return Action;
+	};
+	Bind(TEXT("IA_Light"), &AGhostCharacter::LightPressed);
+	if (const UInputAction* Heavy = Bind(TEXT("IA_Heavy"), &AGhostCharacter::HeavyPressed))
+	{
+		Input->BindAction(Heavy, ETriggerEvent::Completed, this, &AGhostCharacter::HeavyReleased);
+		Input->BindAction(Heavy, ETriggerEvent::Canceled, this, &AGhostCharacter::HeavyReleased);
+	}
+	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
+}
+
+void AGhostCharacter::LightPressed() { Combat->SubmitCommand(EGhostCommand::Light); }
+void AGhostCharacter::HeavyPressed() { Combat->SubmitCommand(EGhostCommand::Heavy); }
+void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
+void AGhostCharacter::DodgePressed() { Combat->SubmitCommand(EGhostCommand::Dodge); }

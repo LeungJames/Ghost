@@ -1,0 +1,45 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "GhostBoneImpactComponent.generated.h"
+
+struct FGhostHitContext;
+struct FGhostBoneImpactSettings;
+class USkeletalMeshComponent;
+
+/** A value-only snapshot passed to parallel pose evaluation. */
+struct FGhostBonePose
+{
+	FName Region;
+	FName Joints[3];
+	FVector Weights = FVector::ZeroVector;
+	FVector Axis = FVector::RightVector;
+	float Degrees = 0;
+};
+
+UCLASS(ClassGroup=Combat, meta=(BlueprintSpawnableComponent))
+class GHOST_API UGhostBoneImpactComponent : public UActorComponent
+{
+	GENERATED_BODY()
+public:
+	void PlayImpact(const FGhostHitContext& Contact, const FGhostBoneImpactSettings& Settings, bool bRecoil);
+	void ResetImpact();
+	static FTransform UnshakenHand(const USkeletalMeshComponent* Mesh);
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+private:
+	friend struct FGhostBoneAnimProxy;
+	bool Sample(FGhostBonePose& Pose);
+	void LogSample(float AppliedDegrees) const;
+	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Mesh;
+	FGhostBonePose Pulse;
+	FName MoveID;
+	FName HitBone;
+	double Started = 0;
+	float Duration = 0;
+	float Rebound = 0;
+};

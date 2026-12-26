@@ -20,7 +20,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
  *  Implements a controllable orbiting camera
  */
 UCLASS(abstract)
-class AGhostCharacter : public ACharacter
+class GHOST_API AGhostCharacter : public ACharacter
 {
 	GENERATED_BODY()
 
@@ -37,6 +37,21 @@ class AGhostCharacter : public ACharacter
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Katana", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UStaticMeshComponent> Sword;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<class UGhostCombatComponent> Combat;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UInputMappingContext> CombatInput;
+
+	FTransform SheathedTransform;
+	FVector CombatDirection = FVector::ZeroVector;
+	void StopMoveInput() { CombatDirection = FVector::ZeroVector; }
+	void BindCombatInputs(class UEnhancedInputComponent* Input);
+	void LightPressed();
+	void HeavyPressed();
+	void HeavyReleased();
+	void DodgePressed();
 
 	UPROPERTY(EditDefaultsOnly, Category="Movement", meta=(ClampMin="1"))
 	float WalkSpeed = 165.f;
@@ -73,6 +88,11 @@ public:
 
 	/** Constructor */
 	AGhostCharacter();
+	virtual void BeginPlay() override;
+	virtual void PawnClientRestart() override;
+	void SetBladeDrawn(bool bDraw, const FTransform& Grip);
+	UStaticMeshComponent* GetSword() const { return Sword; }
+	FVector GetCombatDirection() const { return CombatDirection; }
 	virtual void Tick(float DeltaSeconds) override;
 
 	bool IsWalkingSlowly() const;
