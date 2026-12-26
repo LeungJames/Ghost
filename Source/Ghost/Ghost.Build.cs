@@ -14,8 +14,10 @@ public class Ghost : ModuleRules
 			"Engine",
 			"InputCore",
 			"EnhancedInput",
+			"MotionWarping", "Niagara", "ProceduralMeshComponent",
 			"UMG",
-			"Slate"
+			"Slate", "SlateCore", "GameplayCameras", "CinematicCamera",
+			"AIModule", "GameplayTasks", "NavigationSystem", "StateTreeModule", "GameplayStateTreeModule"
 		});
 	}
 }

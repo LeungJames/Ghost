@@ -15,6 +15,12 @@
     }
   ],
   "Plugins": [
+    { "Name": "Niagara", "Enabled": true },
+    { "Name": "MotionWarping", "Enabled": true },
+    { "Name": "ProceduralMeshComponent", "Enabled": true },
+    { "Name": "GameplayCameras", "Enabled": true },
+    { "Name": "StateTree", "Enabled": true },
+    { "Name": "GameplayStateTree", "Enabled": true },
     {
       "Name": "ModelingToolsEditorMode",
       "Enabled": true,
