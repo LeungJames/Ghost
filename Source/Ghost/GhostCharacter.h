@@ -52,6 +52,8 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyPressed();
 	void HeavyReleased();
 	void DodgePressed();
+	void ToggleEnemy();
+	void ResetGym();
 
 	UPROPERTY(EditDefaultsOnly, Category="Movement", meta=(ClampMin="1"))
 	float WalkSpeed = 165.f;

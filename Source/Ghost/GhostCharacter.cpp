@@ -22,6 +22,7 @@
 #include "GhostCombatFeedbackComponent.h"
 #include "GhostWarpComponent.h"
 #include "GhostWeaponFXComponent.h"
+#include "GhostGymGameMode.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
 
@@ -281,9 +282,19 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Heavy, ETriggerEvent::Canceled, this, &AGhostCharacter::HeavyReleased);
 	}
 	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
+	Bind(TEXT("IA_ToggleEnemy"), &AGhostCharacter::ToggleEnemy);
+	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
 
 void AGhostCharacter::LightPressed() { Combat->SubmitCommand(EGhostCommand::Light); }
 void AGhostCharacter::HeavyPressed() { Combat->SubmitCommand(EGhostCommand::Heavy); }
 void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
 void AGhostCharacter::DodgePressed() { Combat->SubmitCommand(EGhostCommand::Dodge); }
+void AGhostCharacter::ToggleEnemy()
+{
+	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->ToggleEnemy();
+}
+void AGhostCharacter::ResetGym()
+{
+	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->ResetGym();
+}
