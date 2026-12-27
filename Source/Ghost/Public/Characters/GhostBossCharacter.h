@@ -14,6 +14,7 @@ class GHOST_API AGhostBossCharacter : public AGhostEnemyCharacter
 public:
 	AGhostBossCharacter();
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual FName SelectAttack(const APawn& Target, bool bPursuing) const override;
 	virtual void AttackStarted(FName MoveID) override;
 	virtual float AttackRecovery() const override;
@@ -26,6 +27,23 @@ public:
 	TObjectPtr<UGhostPoiseComponent> Poise;
 
 private:
+	// Updated by sight samples only. The StateTree is free to query selection repeatedly.
+	struct FObservation
+	{
+		TWeakObjectPtr<APawn> Target;
+		double AirborneSince = -1.;
+		double LandingAt = -1.;
+		FVector LandingPoint = FVector::ZeroVector;
+		FVector DodgeStart = FVector::ZeroVector;
+		double DodgeSeenAt = -1.;
+		int32 DodgeSide = 0;
+		bool bDodging = false;
+		bool bCountedDodge = false;
+		bool bRepeatedDodge = false;
+	};
+	FObservation Seen;
+	double NextLookAt = 0.;
+
 	TMap<FName, double> LastAttackTimes;
 	double SpecialReadyAt = 0.;
 	FName LastAttack;
