@@ -121,6 +121,7 @@ private:
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;
+	bool bOrbitDiveTarget = false;
 	bool bClashed = false, bCounterLeft = false, bCounterDive = false;
 	float CounterRemaining = 0.f;
 	uint32 ResetSerial = 0;

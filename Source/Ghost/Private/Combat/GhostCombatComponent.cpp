@@ -198,6 +198,9 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
 	const bool bCarryTarget = Active && (((Active->Action == EGhostAction::AirStrike || Active->Action == EGhostAction::Shoot) && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
+	const bool bOrbitDive = Set->OrbitProfile && Kind == EGhostAction::DiveLoop && Active &&
+		Active->Action == EGhostAction::DiveStart;
+	const bool bCarryOrbitDive = bOrbitDive && (bConfirmed || bOrbitDiveTarget);
 	const bool bContinueDive = Active && bCounterDive && (Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	const float Pushed = bLinkedInput && bConfirmed && !bClashed ? PushedDistance : 0.f;
@@ -253,6 +256,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		Anim->Montage_SetNextSection(Section, Section, Montage);
 	}
 	if (Move->DrawFrame >= 0 && Frame >= Move->DrawFrame) SetDrawn(true);
+	bOrbitDiveTarget = Kind == EGhostAction::DiveStart && bCarryTarget;
 	if (Kind == EGhostAction::AirStrike) ++AirHits;
 	if (Kind == EGhostAction::Dodge)
 	{
@@ -275,7 +279,17 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		Character->ConsumeMovementInputVector();
 		if (Kind == EGhostAction::DiveStart)
 		{
-			BeginDive(Move->VerticalSpeed, bCarryTarget);
+			// Give the blade pass its own window before starting the downward impulse.
+			if (Set->OrbitProfile)
+			{
+				SetHang(0);
+				Movement->Velocity.Z = 0.;
+			}
+			else BeginDive(Move->VerticalSpeed, bCarryTarget);
+		}
+		else if (bOrbitDive)
+		{
+			BeginDive(Move->VerticalSpeed, bCarryOrbitDive);
 		}
 		else if (Kind == EGhostAction::Shoot && Move->bAir && Move->VerticalSpeed < 0.f)
 		{

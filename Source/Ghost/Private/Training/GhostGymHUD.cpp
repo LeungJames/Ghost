@@ -237,7 +237,7 @@ void AGhostGymHUD::DrawHUD()
 	};
 	const float Left = Width * .5f - 480.f;
 	Rect(Width * .5f - 205.f, Height - 115.f, 410.f, 30.f, Panel);
-	Label(bCasting ? TEXT("Hold RMB / Y   Storm      F / RT   Missile      MMB / RS   Lock") : TEXT("Q / LB   Swap      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
+	Label(bCasting ? TEXT("Q / LB   Swap      F / RT   Missile      MMB / RS   Lock") : TEXT("Q / LB   Swap      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
 	Rect(Left, Height - 78.f, 960.f, 54.f, Panel);
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Hints); ++I)
 	{
@@ -506,7 +506,7 @@ void AGhostEclipseHUD::DrawHUD()
 		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
 		{TEXT("CTRL / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
 		{TEXT("SPACE / A"), TEXT("Jump")},
-		{bCasting ? TEXT("RMB / Y") : TEXT("Q / LB"), bCasting ? TEXT("Storm") : TEXT("Swap")},
+		{TEXT("Q / LB"), TEXT("Swap")},
 		{TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot")},
 		{TEXT("MMB / RS"), TEXT("Lock")},
 		{TEXT("T / D-PAD LEFT"), TEXT("Toggle AI")},

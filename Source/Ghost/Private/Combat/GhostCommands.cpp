@@ -191,10 +191,13 @@ bool UGhostCombatComponent::Consume(float From)
 		Next = Set->GroundHeavy;
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
-	if (Set->OrbitProfile && Pending.Input == C::Heavy)
-		if (auto* Blades = Character->FindComponentByClass<UGhostOrbitBladeComponent>())
-			Blades->LockReturn(Pending.PressLocation);
+	const bool bLock = Set->OrbitProfile && Pending.Input == C::Heavy;
+	const FVector Origin = Pending.PressLocation;
 	const bool bCounter = Pending.Technique == T::Counter;
 	Pending = {};
-	return StartMove(Set, Next, bCounter, true);
+	if (!StartMove(Set, Next, bCounter, true)) return false;
+	if (bLock)
+		if (auto* Blades = Character->FindComponentByClass<UGhostOrbitBladeComponent>())
+			Blades->LockReturn(Origin);
+	return true;
 }

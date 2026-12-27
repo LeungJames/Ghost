@@ -1,9 +1,12 @@
 #include "GhostSkillBuilder.h"
+#include "Combat/GhostPartyProfile.h"
+#include "Combat/GhostEquipmentComponent.h"
 #include "Combat/Data/GhostBladeTrajectoryProfile.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/StaticMesh.h"
 
 bool BuildGhostMoonArt();
+bool BuildGhostOrbitMoves(UGhostMoveSetDataAsset& Set);
 
 namespace GhostOrbitAssets
 {
@@ -35,5 +38,29 @@ bool BuildGhostOrbitBlades()
 {
 	if (!BuildGhostMoonArt()) return false;
 	auto* Profile = GhostOrbitAssets::Profile();
-	return Profile && Profile->Mesh && Profile->Inbound && Profile->Outbound;
+	if (!Profile || !Profile->Mesh || !Profile->Inbound || !Profile->Outbound) return false;
+
+	using namespace GhostSkillAssets;
+	const FString Path = TEXT("/Game/Combat/Data/DA_OrbitMoveSet");
+	auto* Set = FPackageName::DoesPackageExist(Path) ? Load<UGhostMoveSetDataAsset>(Path)
+		: NewObject<UGhostMoveSetDataAsset>(CreatePackage(*Path),TEXT("DA_OrbitMoveSet"),RF_Public|RF_Standalone|RF_Transactional);
+	if (!Set) return false;
+	const bool bBind = !Set->OrbitProfile;
+	if (bBind) Set->OrbitProfile = Profile;
+	if (!BuildGhostOrbitMoves(*Set) || (bBind && !GhostCombatAssets::Save(Set))) return false;
+	auto* Party = Load<UGhostPartyProfile>(TEXT("/Game/Combat/Data/DA_Party"));
+	if (!Party || !Party->Mage) return false;
+	const FString LoadoutPath = TEXT("/Game/Combat/Data/DA_MageLoadout");
+	const bool bAttach = !Party->MageLoadout;
+	if (bAttach)
+		Party->MageLoadout = FPackageName::DoesPackageExist(LoadoutPath) ? Load<UGhostLoadoutDataAsset>(LoadoutPath)
+			: NewObject<UGhostLoadoutDataAsset>(CreatePackage(*LoadoutPath),TEXT("DA_MageLoadout"),RF_Public|RF_Standalone|RF_Transactional);
+	auto* Slots = Party->MageLoadout.Get();
+	if (!Slots) return false;
+	if (!Slots->AdditionalMelee.Contains(Set))
+	{
+		Slots->AdditionalMelee.Add(Set);
+		if (!GhostCombatAssets::Save(Slots)) return false;
+	}
+	return !bAttach || GhostCombatAssets::Save(Party);
 }

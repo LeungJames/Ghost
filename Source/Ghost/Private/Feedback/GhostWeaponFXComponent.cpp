@@ -130,7 +130,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		}
 		return;
 	}
-	if (Move.Action == EGhostAction::Shoot) return;
+	if (Move.Action == EGhostAction::Shoot || Set.OrbitProfile) return;
 	const float FPS = Move.FPS()*Move.Rate;
 	int32 Index = INDEX_NONE;
 	V.Warning = 0.f;
