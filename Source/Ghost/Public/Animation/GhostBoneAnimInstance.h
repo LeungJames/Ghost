@@ -20,5 +20,5 @@ private:
 	friend struct FGhostBoneAnimProxy;
 	friend class UGhostBoneImpactComponent;
 	UPROPERTY(Transient) TObjectPtr<UGhostBoneImpactComponent> Impact;
-	TOptional<FTransform> HandBeforeImpact;
+	TMap<FName, FTransform> BeforeImpact;
 };

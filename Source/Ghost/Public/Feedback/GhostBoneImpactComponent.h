@@ -25,7 +25,7 @@ class GHOST_API UGhostBoneImpactComponent : public UActorComponent
 public:
 	void PlayImpact(const FGhostHitContext& Contact, const FGhostBoneImpactSettings& Settings, bool bRecoil);
 	void ResetImpact();
-	static FTransform UnshakenHand(const USkeletalMeshComponent* Mesh);
+	static FTransform UnshakenHand(const USkeletalMeshComponent* Mesh, FName Bone = TEXT("hand_r"));
 
 protected:
 	virtual void BeginPlay() override;

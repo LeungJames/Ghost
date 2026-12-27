@@ -16,7 +16,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		FAnimInstanceProxy::PreEvaluateAnimation(InInstance);
 		auto* Component = CastChecked<UGhostBoneAnimInstance>(InInstance)->Impact.Get();
 		bSampled = Component && Component->Sample(Snapshot);
-		Hand.Reset();
+		Limbs.Reset();
 		Applied = 0;
 	}
 
@@ -39,8 +39,12 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		{
 			return Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Bones.GetPoseBoneIndexForBoneName(Name)));
 		};
-		const auto Grip = Resolve(TEXT("hand_r"));
-		if (Grip.IsValid()) Hand = ComponentSpace(Pose, Grip);
+		static const FName Contacts[] = {TEXT("hand_r"), TEXT("hand_l"), TEXT("foot_r"), TEXT("foot_l")};
+		for (FName Name : Contacts)
+		{
+			const auto Joint = Resolve(Name);
+			if (Joint.IsValid()) Limbs.Add(Name, ComponentSpace(Pose, Joint));
+		}
 
 		// Convert the component-space impulse to each joint's parent space.
 		// Traverse from proximal to distal, always starting from the fresh input.
@@ -64,12 +68,12 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 	{
 		FAnimInstanceProxy::PostEvaluate(InInstance);
 		auto* Instance = CastChecked<UGhostBoneAnimInstance>(InInstance);
-		Instance->HandBeforeImpact = Hand;
+		Instance->BeforeImpact = Limbs;
 		if (bSampled && Instance->Impact) Instance->Impact->LogSample(Applied);
 	}
 
 	FGhostBonePose Snapshot;
-	TOptional<FTransform> Hand;
+	TMap<FName, FTransform> Limbs;
 	float Applied = 0;
 	bool bSampled = false;
 };
@@ -91,7 +95,7 @@ bool UGhostBoneAnimInstance::CanApply(UClass* AnimClass, const USkeleton* Skelet
 void UGhostBoneAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
-	HandBeforeImpact.Reset();
+	BeforeImpact.Reset();
 	auto* Owner = GetOwningActor();
 	Impact = Owner ? Owner->FindComponentByClass<UGhostBoneImpactComponent>() : nullptr;
 }

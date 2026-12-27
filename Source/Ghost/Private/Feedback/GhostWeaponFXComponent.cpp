@@ -43,14 +43,14 @@ void UGhostWeaponFXComponent::Play(USoundBase* Sound, float Volume, float Pitch)
 
 void UGhostWeaponFXComponent::Draw(bool bDraw)
 {
-	if (Combat && Combat->MoveSet)
-		Play(bDraw ? Combat->MoveSet->Style.Draw : Combat->MoveSet->Style.Sheathe, bDraw ? .52f : .32f);
+	if (Combat && Combat->CurrentSet())
+		Play(bDraw ? Combat->CurrentSet()->Style.Draw : Combat->CurrentSet()->Style.Sheathe, bDraw ? .52f : .32f);
 	Trail.Reset();
 }
 
 void UGhostWeaponFXComponent::AirChanged(bool bAir)
 {
-	if (Combat && Combat->MoveSet) Play(bAir ? Combat->MoveSet->Style.Jump : Combat->MoveSet->Style.Land, .75f);
+	if (Combat && Combat->CurrentSet()) Play(bAir ? Combat->CurrentSet()->Style.Jump : Combat->CurrentSet()->Style.Land, .75f);
 }
 
 void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect)
@@ -58,7 +58,7 @@ void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Trav
 	Swing = Move.Effects;
 	bSwingSound = Perfect != nullptr;
 	bArcSpawned = false;
-	bEcho = !Perfect && (Swing.bEcho || Travel > Combat->MoveSet->Style.EchoThreshold);
+	bEcho = !Perfect && (Swing.bEcho || Travel > Combat->CurrentSet()->Style.EchoThreshold);
 	EchoCount = 0;
 	EchoCooldown = 0;
 	if (Perfect)
@@ -86,7 +86,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		bSwingSound = true;
 	}
 	if (!Drawn || Swing.Start < 0 || To < Swing.Start || From > Swing.End) return;
-	const auto& Set = *Combat->MoveSet;
+	const auto& Set = *Combat->CurrentSet();
 	// Sample the same arc as the trace, so wrist recoil cannot kink the trail on thaw.
 	const FTransform Blade = Set.Grip * UGhostBoneImpactComponent::UnshakenHand(OwnerCharacter->GetMesh());
 	const FVector Base = Blade.TransformPosition(Set.BladeBase);
@@ -119,7 +119,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 
 bool UGhostWeaponFXComponent::CapturePose(int32 Slot, const FLinearColor& Tint)
 {
-	const auto& Style = Combat->MoveSet->Style;
+	const auto& Style = Combat->CurrentSet()->Style;
 	if (!Style.Silhouette) return false;
 	auto* Mesh = OwnerCharacter->GetMesh();
 	if (!Poses[Slot])
@@ -146,7 +146,7 @@ bool UGhostWeaponFXComponent::CapturePose(int32 Slot, const FLinearColor& Tint)
 
 void UGhostWeaponFXComponent::SpawnEcho()
 {
-	if (EchoCount >= MaxSwingEchoes || !CapturePose(EchoCount, Combat->MoveSet->Style.Tint)) return;
+	if (EchoCount >= MaxSwingEchoes || !CapturePose(EchoCount, Combat->CurrentSet()->Style.Tint)) return;
 	EchoAges[EchoCount++] = 0;
 	EchoCooldown = .052f;
 }
@@ -197,7 +197,7 @@ void UGhostWeaponFXComponent::Impact(const FGhostHitContext& Context, const UGho
 		if (System) Systems.Add(System);
 	}
 	auto* Receiver = Context.Victim->FindComponentByClass<UGhostWeaponFXComponent>();
-	const auto& Style = Combat->MoveSet->Style;
+	const auto& Style = Combat->CurrentSet()->Style;
 	if (Receiver && Style.Silhouette && Profile->FlashSeconds > 0)
 	{
 		auto* Mesh = Receiver->OwnerCharacter->GetMesh();
@@ -240,7 +240,7 @@ void UGhostWeaponFXComponent::EndPlay(const EEndPlayReason::Type Reason)
 void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
-	if (!Combat || !Combat->MoveSet) return;
+	if (!Combat || !Combat->CurrentSet()) return;
 	if (FlashLeft > 0)
 	{
 		FlashLeft -= Delta;

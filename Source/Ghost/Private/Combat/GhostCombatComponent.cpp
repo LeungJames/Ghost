@@ -5,6 +5,7 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Combat/GhostWarpComponent.h"
@@ -49,7 +50,13 @@ void UGhostCombatComponent::BeginPlay()
 			: TEXT("/Game/Combat/Data/DA_UnarmedEnemyMoveSet.DA_UnarmedEnemyMoveSet");
 		MoveSet = LoadObject<UGhostMoveSetDataAsset>(nullptr, Asset);
 	}
-	if (!ensure(MoveSet && Health && Trace)) SetComponentTickEnabled(false);
+	if (!ensure(MoveSet && Health && Trace))
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
+	if (Equipment) Equipment->Initialize(MoveSet);
 }
 
 void UGhostCombatComponent::EndPlay(const EEndPlayReason::Type Reason)
@@ -68,6 +75,18 @@ bool UGhostCombatComponent::IsBusy() const
 	return Active || IsStunned() || IsFrozen();
 }
 
+UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
+{
+	return Equipment ? Equipment->Selected() : MoveSet.Get();
+}
+
+void UGhostCombatComponent::CycleWeapon()
+{
+	if (!Equipment || IsStunned()) return;
+	Equipment->Cycle();
+	if (!Active) Equipment->Present(SelectedSet());
+}
+
 void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 {
 	if (IsStunned() || !MoveSet || !Movement || Command == EGhostCommand::None) return;
@@ -82,7 +101,7 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 	{
 		if ((bAir && bAirDodged) || (Active && Active->DodgeFrom < 0)) return;
 	}
-	else if (Active && !Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
+	else if (Active && !(Active->LinkFrom >= 0 && SelectedSet() != ActiveSet) && !Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
 		{ return B.Command == Command && Frame <= B.End; })) return;
 
 	const FVector Direction = Character->IsA<AGhostCharacter>()
@@ -101,20 +120,23 @@ bool UGhostCombatComponent::Consume(float From)
 	if (Pending.Input == EGhostCommand::None || IsFrozen() || IsStunned()) return false;
 	const bool bAir = Movement->IsFalling();
 	FName Next;
+	auto* Set = SelectedSet();
 	if (Pending.Input == EGhostCommand::Dodge)
 	{
 		if (Active && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
 		if (bAir && bAirDodged) return false;
-		const auto& Dodges = bAir ? MoveSet->AirDodges : MoveSet->GroundDodges;
+		if ((bAir ? Set->AirDodges : Set->GroundDodges).IsEmpty()) Set = MoveSet;
+		const auto& Dodges = bAir ? Set->AirDodges : Set->GroundDodges;
 		const FVector Dir = Pending.Direction.IsNearlyZero() ? -Character->GetActorForwardVector() : Pending.Direction;
 		const float LocalYaw = Character->GetActorQuat().UnrotateVector(Dir).Rotation().Yaw;
 		const int32 Sector = (FMath::RoundToInt(LocalYaw / 45.f) + 8) % 8;
 		if (Dodges.IsValidIndex(Sector)) Next = Dodges[Sector];
 	}
-	else if (!Active)
+	else if (!Active || Set != ActiveSet)
 	{
-		if (Pending.Input == EGhostCommand::Light) Next = bAir ? MoveSet->AirLight : MoveSet->GroundLight;
-		else Next = bAir ? MoveSet->AirHeavy : MoveSet->GroundHeavy;
+		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
+		if (Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
 	}
 	else
 	{
@@ -131,7 +153,7 @@ bool UGhostCombatComponent::Consume(float From)
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
 	Pending = {};
-	return TryStartMove(Next);
+	return StartMove(Set, Next);
 }
 
 void UGhostCombatComponent::SelectTarget()
@@ -189,7 +211,7 @@ void UGhostCombatComponent::SetDrawn(bool bDraw)
 	if (bDrawn == bDraw) return;
 	bDrawn = bDraw;
 	if (FX) FX->Draw(bDraw);
-	if (auto* Hero = Cast<AGhostCharacter>(Character)) Hero->SetBladeDrawn(bDraw, MoveSet->Grip);
+	if (auto* Hero = Cast<AGhostCharacter>(Character)) Hero->SetBladeDrawn(bDraw, CurrentSet()->Grip);
 	Trace->ResetTrace();
 }
 
@@ -203,7 +225,7 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 	{
 		const auto* Source = It->Combat.Get();
 		if (!Source || !Source->Active || Source->Active->Hits.IsEmpty() || !Source->Montage ||
-			!Source->MoveSet || !Source->Trace || Source->IsStunned() || Source->IsFrozen()) continue;
+			!Source->CurrentSet() || !Source->Trace || Source->IsStunned() || Source->IsFrozen()) continue;
 		const auto* Anim = It->GetMesh()->GetAnimInstance();
 		if (!Anim || !Anim->Montage_IsPlaying(Source->Montage)) continue;
 
@@ -214,7 +236,7 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 		for (int32 Index = 0; Index < Move.Hits.Num(); ++Index)
 		{
 			if (!Settings.IsInWindow(Move.Hits[Index].Start - CurrentFrame, PlaybackFPS)) continue;
-			if (!Source->Trace->WouldHit(*Source->MoveSet, Move, Index, CurrentFrame, *Character)) continue;
+			if (!Source->Trace->WouldHit(*Source->CurrentSet(), Move, Index, CurrentFrame, *Character)) continue;
 			Source->Trace->MarkEvaded(Index, Character);
 			bEvaded = true;
 		}
@@ -224,9 +246,20 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 
 bool UGhostCombatComponent::TryStartMove(FName ID)
 {
-	if (!MoveSet || !Movement || !Health) return false;
-	if (Health->IsDead() && MoveSet->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
-	const FGhostMoveDefinition* Move = MoveSet->Find(ID);
+	return StartMove(MoveSet, ID);
+}
+
+void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
+{
+	Dash(Character->GetActorForwardVector() * FMath::Sign(Move.Distance),
+		FMath::Abs(Move.Distance), Move.TravelSeconds, Move.StrengthCurve);
+}
+
+bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
+{
+	if (!Set || !Movement || !Health) return false;
+	if (Health->IsDead() && Set->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
+	const FGhostMoveDefinition* Move = Set->Find(ID);
 	auto* Anim = Character->GetMesh()->GetAnimInstance();
 	if (!Move || !Move->Animation || !Anim || Move->FPS() <= 0 || Move->Rate <= 0) return false;
 	const EGhostAction Kind = Move->Action;
@@ -237,7 +270,10 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
 	const bool bCarryTarget = Active && ((Active->Action == EGhostAction::AirStrike && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
+	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	FinishMove(true);
+	ActiveSet = Set;
+	if (Equipment) Equipment->Present(Set);
 	Playing = *Move;
 	Active = &Playing;
 	Frame = float(Move->StartFrame);
@@ -269,12 +305,12 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 	if (Kind == EGhostAction::AirStrike) ++AirHits;
 	if (Kind == EGhostAction::Dodge)
 	{
-		bPerfectDodge = EvadeIncomingAttacks(MoveSet->PerfectDodge);
+		bPerfectDodge = EvadeIncomingAttacks(Set->PerfectDodge);
 		if (bPerfectDodge)
 		{
-			Playing.InvulnerableSeconds = FMath::Max(Playing.InvulnerableSeconds, MoveSet->PerfectDodge.InvulnerableSeconds);
+			Playing.InvulnerableSeconds = FMath::Max(Playing.InvulnerableSeconds, Set->PerfectDodge.InvulnerableSeconds);
 			if (auto* Feedback = Character->FindComponentByClass<UGhostCombatFeedbackComponent>())
-				Feedback->PlayPerfectDodge(MoveSet->PerfectDodge);
+				Feedback->PlayPerfectDodge(Set->PerfectDodge);
 		}
 		if (bAir) bAirDodged = true;
 		SetHang(0);
@@ -297,16 +333,16 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 			{
 				const FVector Delta = Target->GetActorLocation() - Character->GetActorLocation();
 				AttackDirection = Delta.GetSafeNormal2D();
-				Travel = FMath::Min(Travel, FMath::Max(0.f, float(Delta.Size2D()) - 108.f));
+				Travel = FMath::Min(Travel, FMath::Max(0.f, float(Delta.Size2D()) - (73.f + Target->GetSimpleCollisionRadius())));
 			}
 			if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
 			Dash(AttackDirection, Travel, Move->TravelSeconds, Move->StrengthCurve);
 		}
-		else if (!bWarped && Move->Distance > 0)
-			Dash(Character->GetActorForwardVector(), Move->Distance, Move->TravelSeconds, Move->StrengthCurve);
+		else if (!bWarped && Move->TravelDelay <= 0.f)
+			BeginStep(*Move);
 	}
 	if (FX) FX->Start(*Move, bWarped ? Warp->GetTravelDistance() : Move->Distance,
-		bPerfectDodge ? &MoveSet->PerfectDodge : nullptr);
+		bPerfectDodge ? &Set->PerfectDodge : nullptr);
 	OnMoveStarted.Broadcast(ID);
 	if (bPerfectDodge) OnPerfectDodge.Broadcast();
 	return true;
@@ -339,7 +375,9 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 		bConfirmed = bChase = false;
 		SetDrawn(false);
 		if (!Movement->IsFalling()) Target.Reset();
+		if (Equipment) Equipment->Present(SelectedSet());
 	}
+	ActiveSet = nullptr;
 	Trace->ResetAttack();
 	OnMoveEnded.Broadcast(ID);
 }
@@ -359,6 +397,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	InterruptMove();
+	if (Equipment) Equipment->ResetSelection();
 	if (FX) FX->Reset();
 	if (Warp) Warp->Stop();
 	StunRemaining = Frame = 0;
@@ -517,6 +556,8 @@ void UGhostCombatComponent::TickMove(float Delta)
 	const auto& M = *Active;
 	const float From = Frame;
 	Frame = Anim->Montage_GetPosition(Montage) * M.FPS();
+	const float StepFrame = M.StartFrame + M.TravelDelay * M.FPS() * M.Rate;
+	if (M.TravelDelay > 0.f && From < StepFrame && Frame >= StepFrame) BeginStep(M);
 	if (M.DrawFrame >= 0 && From < M.DrawFrame && Frame >= M.DrawFrame) SetDrawn(true);
 	if (M.SheatheFrame >= 0 && From < M.SheatheFrame && Frame >= M.SheatheFrame) SetDrawn(false);
 	if (FX) FX->Sample(M, From, Frame, bDrawn);
@@ -529,13 +570,13 @@ void UGhostCombatComponent::TickMove(float Delta)
 			const float Yaw = FMath::FixedTurn(Character->GetActorRotation().Yaw, AttackDirection.Rotation().Yaw, 960.f*Delta);
 			Character->SetActorRotation(FRotator(0,Yaw,0));
 		}
-		Trace->Sample(*MoveSet, M, From, Frame, [this](const FGhostHitContext& Contact, const FGhostHitWindow& Hit)
+		Trace->Sample(*ActiveSet, M, From, Frame, [this](const FGhostHitContext& Contact, const FGhostHitWindow& Hit)
 			{ return ApplyHit(Contact, Hit); });
 	}
 	if (IsFrozen() || Consume(From)) return;
 	if (Frame >= M.EndFrame && M.Action != EGhostAction::DiveLoop)
 	{
-		if (M.Action == EGhostAction::DiveStart && TryStartMove(M.FollowUp)) return;
+		if (M.Action == EGhostAction::DiveStart && StartMove(ActiveSet, M.FollowUp)) return;
 		FinishMove(false);
 	}
 }
@@ -563,7 +604,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		{
 			Movement->SetMovementMode(MOVE_Falling);
 			Movement->Velocity = FVector(0,0,Target->GetCharacterMovement()->Velocity.Z);
-			TryStartMove(Active->FollowUp);
+			StartMove(ActiveSet, Active->FollowUp);
 		}
 	}
 	const bool bAir = Movement->IsFalling();
@@ -576,8 +617,8 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		SetHang(0);
 		if (Active && (Active->Action == EGhostAction::DiveStart || Active->Action == EGhostAction::DiveLoop))
 		{
-			const auto* Loop = Active->Action == EGhostAction::DiveStart ? MoveSet->Find(Active->FollowUp) : Active;
-			if (!Loop || !TryStartMove(Loop->FollowUp)) InterruptMove();
+			const auto* Loop = Active->Action == EGhostAction::DiveStart ? ActiveSet->Find(Active->FollowUp) : Active;
+			if (!Loop || !StartMove(ActiveSet, Loop->FollowUp)) InterruptMove();
 		}
 		else if (Active && Active->bAir) InterruptMove();
 	}

@@ -6,6 +6,7 @@
 #include "GhostCombatComponent.generated.h"
 
 class ACharacter;
+class UGhostEquipmentComponent;
 class UGhostHitDetectionComponent;
 class UGhostHealthComponent;
 class UAnimMontage;
@@ -38,6 +39,9 @@ public:
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
+	UFUNCTION(BlueprintCallable) void CycleWeapon();
+	UGhostMoveSetDataAsset* SelectedSet() const;
+	UGhostMoveSetDataAsset* CurrentSet() const { return ActiveSet ? ActiveSet.Get() : SelectedSet(); }
 	UFUNCTION(BlueprintCallable) bool TryStartMove(FName ID);
 	UFUNCTION(BlueprintCallable) void InterruptMove();
 	UFUNCTION(BlueprintCallable) bool ReceiveHit(AActor* Attacker, const FGhostHitWindow& Hit);
@@ -57,6 +61,8 @@ protected:
 
 private:
 	UPROPERTY(Transient) TObjectPtr<ACharacter> Character;
+	UPROPERTY(Transient) TObjectPtr<UGhostEquipmentComponent> Equipment;
+	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> ActiveSet;
 	UPROPERTY(Transient) TObjectPtr<UCharacterMovementComponent> Movement;
 	UPROPERTY(Transient) TObjectPtr<UGhostHitDetectionComponent> Trace;
 	UPROPERTY(Transient) TObjectPtr<UGhostHealthComponent> Health;
@@ -99,6 +105,8 @@ private:
 	void Dash(FVector Direction, float Distance, float Duration, UCurveFloat* Curve);
 	void SelectTarget();
 	bool Consume(float From);
+	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID);
+	void BeginStep(const FGhostMoveDefinition& Move);
 	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit);
 	void TickMove(float Delta);
 };

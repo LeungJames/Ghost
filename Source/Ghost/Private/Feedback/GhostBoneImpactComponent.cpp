@@ -17,7 +17,10 @@ static const FGhostBonePose& Chain(const USkeletalMeshComponent& Mesh, FName Bon
 {
 	static const FGhostBonePose Forearm = {
 		TEXT("Forearm_R"), {TEXT("lowerarm_r"), TEXT("hand_r")}, {.72, .28, 0}};
-	if (bRecoil) return Forearm;
+	static const FGhostBonePose LeftForearm = {
+		TEXT("Forearm_L"), {TEXT("lowerarm_l"), TEXT("hand_l")}, {.72, .28, 0}};
+	if (bRecoil && Bone == TEXT("hand_l")) return LeftForearm;
+	if (bRecoil && Bone == TEXT("hand_r")) return Forearm;
 
 	static const FGhostBonePose Zones[] = {
 		{TEXT("Torso"), {TEXT("spine_02"), TEXT("spine_04"), TEXT("spine_05")}, {.25, .45, .30}},
@@ -60,12 +63,12 @@ void UGhostBoneImpactComponent::ResetImpact()
 	Duration = 0;
 }
 
-FTransform UGhostBoneImpactComponent::UnshakenHand(const USkeletalMeshComponent* Mesh)
+FTransform UGhostBoneImpactComponent::UnshakenHand(const USkeletalMeshComponent* Mesh, FName Bone)
 {
 	const auto* Post = Cast<UGhostBoneAnimInstance>(Mesh->GetPostProcessInstance());
-	if (Post && Post->HandBeforeImpact.IsSet() && !Mesh->GetDisablePostProcessBlueprint())
-		return Post->HandBeforeImpact.GetValue() * Mesh->GetComponentTransform();
-	return Mesh->GetSocketTransform(TEXT("hand_r"));
+	if (Post && !Mesh->GetDisablePostProcessBlueprint())
+		if (const auto* Pose = Post->BeforeImpact.Find(Bone)) return *Pose * Mesh->GetComponentTransform();
+	return Mesh->GetSocketTransform(Bone);
 }
 
 void UGhostBoneImpactComponent::PlayImpact(const FGhostHitContext& Contact,
@@ -74,7 +77,7 @@ void UGhostBoneImpactComponent::PlayImpact(const FGhostHitContext& Contact,
 	ResetImpact();
 	if (!GhostBoneImpact::Enabled.GetValueOnGameThread() || !Mesh || Mesh->GetDisablePostProcessBlueprint()
 		|| !Cast<UGhostBoneAnimInstance>(Mesh->GetPostProcessInstance())) return;
-	Pulse = GhostBoneImpact::Chain(*Mesh, Contact.HitBone, bRecoil);
+	Pulse = GhostBoneImpact::Chain(*Mesh, bRecoil ? Contact.SourceBone : Contact.HitBone, bRecoil);
 	Pulse.Degrees = bRecoil ? FMath::Clamp(Settings.RecoilDegrees, 0.f, 6.f)
 		: FMath::Clamp(Settings.VictimDegrees, 0.f, 20.f);
 	if (Pulse.Degrees <= 0 || Settings.Duration <= 0) return;

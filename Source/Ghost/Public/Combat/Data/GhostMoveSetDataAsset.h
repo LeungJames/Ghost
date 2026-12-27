@@ -8,6 +8,7 @@
 #include "Combat/Data/GhostPerfectDodgeSettings.h"
 #include "GhostMoveSetDataAsset.generated.h"
 
+class UStaticMesh;
 class UAnimSequence;
 class UCameraRigAsset;
 class UCameraShakeAsset;
@@ -23,6 +24,16 @@ UENUM(BlueprintType)
 enum class EGhostHitShape : uint8 { Blade, Fist, Impact };
 
 USTRUCT(BlueprintType)
+struct GHOST_API FGhostWeaponPart
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMesh> Mesh;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Bone = TEXT("hand_r");
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FTransform Offset;
+};
+
+USTRUCT(BlueprintType)
 struct GHOST_API FGhostHitWindow
 {
 	GENERATED_BODY()
@@ -30,6 +41,9 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Start = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 End = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostHitShape Shape = EGhostHitShape::Blade;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Bone = TEXT("hand_r");
+	/** Nonzero impact origins are in cm from the attacker's feet, in facing space. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FVector OriginOffset = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1")) float Radius = 18;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float Damage = 15;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;
@@ -77,9 +91,12 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName FollowUp;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) float BufferSeconds = .2f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) int32 DodgeFrom = -1;
+	/** First frame which can branch to a different weapon's entry move. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) int32 LinkFrom = -1;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) float InvulnerableSeconds = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) float Distance = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) float TravelSeconds = .18f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0")) float TravelDelay = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) TObjectPtr<UCurveFloat> StrengthCurve;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) float VerticalSpeed = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) FGhostWarpSettings Warp;
@@ -106,6 +123,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) TArray<FName> GroundDodges;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) TArray<FName> AirDodges;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FTransform Grip;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FName DisplayName;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) TArray<FGhostWeaponPart> Parts;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TObjectPtr<UAnimSequence> Idle;
+	/** Optional eight-way loops, clockwise from forward. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TArray<TObjectPtr<UAnimSequence>> Walk;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TArray<TObjectPtr<UAnimSequence>> Run;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FVector BladeBase = FVector(0,0,5);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FVector BladeTip = FVector(0,0,103);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Moves, meta=(TitleProperty="ID"))

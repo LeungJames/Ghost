@@ -25,6 +25,11 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (Link.IsNone() || !Find(Link)) Error(ID, TEXT("Missing destination move"));
 	};
 	CheckLink(NAME_None, GroundLight);
+	for (const auto& Part : Parts)
+		if (!Part.Mesh || Part.Bone.IsNone()) Error(NAME_None, TEXT("Incomplete weapon attachment"));
+	for (const auto* Loops : {&Walk, &Run})
+		if (!Loops->IsEmpty() && (Loops->Num() != 8 || Loops->Contains(nullptr)))
+			Error(NAME_None, TEXT("Expected eight locomotion clips"));
 	for (const auto& It : Reactions.Moves)
 	{
 		const auto* Move = Find(It.Value);
@@ -42,6 +47,8 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (M.ID.IsNone() || Seen.Contains(M.ID)) Error(M.ID, TEXT("Missing or duplicate ID"));
 		Seen.Add(M.ID);
 		auto Valid = [&](int32 A, int32 B) { return A >= M.StartFrame && B >= A && B <= M.EndFrame; };
+		if (M.TravelDelay < 0.f || (M.Distance != 0.f && M.TravelSeconds <= 0.f))
+			Error(M.ID, TEXT("Invalid movement timing"));
 		if (M.Warp.bEnabled && M.Warp.Source.Get() == M.Animation && !M.Warp.IsValidFor(M))
 			Error(M.ID, TEXT("Invalid warp clip, distance or window"));
 		if (M.Effects.Start >= 0 && (!Valid(M.Effects.Start, M.Effects.End) || M.Effects.TrailSeconds <= 0))
@@ -62,7 +69,7 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			CheckLink(M.ID, B.Next);
 			if (!Valid(B.Start,B.End)) Error(M.ID,TEXT("Invalid branch window"));
 		}
-		for (int32 Frame : {M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
+		for (int32 Frame : {M.LinkFrom, M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
 			if (Frame != -1 && !Valid(Frame,Frame)) Error(M.ID,TEXT("Action marker out of range"));
 		if (M.Action == EGhostAction::Launcher || M.Action == EGhostAction::DiveStart || M.Action == EGhostAction::DiveLoop || !M.FollowUp.IsNone())
 			CheckLink(M.ID, M.FollowUp);

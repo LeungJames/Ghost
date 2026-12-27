@@ -16,6 +16,7 @@
 #include "InputActionValue.h"
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Combat/GhostHealthComponent.h"
@@ -29,6 +30,7 @@
 AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
 	CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
@@ -93,6 +95,12 @@ void AGhostCharacter::BeginPlay()
 {
 	SheathedTransform = Sword->GetRelativeTransform();
 	Super::BeginPlay();
+}
+
+void AGhostCharacter::SetKatanaVisible(bool bVisible)
+{
+	Sword->SetVisibility(bVisible);
+	Sheath->SetVisibility(bVisible);
 }
 
 void AGhostCharacter::SetBladeDrawn(bool bDraw, const FTransform& Grip)

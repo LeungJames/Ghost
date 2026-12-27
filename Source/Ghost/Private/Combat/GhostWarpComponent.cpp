@@ -122,7 +122,8 @@ void UGhostWarpComponent::UpdateTarget(UMotionWarpingComponent* Component)
 		return;
 	}
 	AimDirection = Heading;
-	const float Gap = float(Offset.Size2D()) - StandOff;
+	// Existing strike distances were tuned against the 35 cm sparring capsule.
+	const float Gap = float(Offset.Size2D()) - StandOff - (Other->GetSimpleCollisionRadius() - 35.f);
 	SetDestination(*Fighter, FMath::Max(0.f, FMath::Min(Gap, MaxDistance - GetDistanceMoved())));
 }
 

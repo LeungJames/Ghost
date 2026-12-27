@@ -92,6 +92,7 @@ public:
 	AGhostCharacter();
 	virtual void BeginPlay() override;
 	virtual void PawnClientRestart() override;
+	void SetKatanaVisible(bool bVisible);
 	void SetBladeDrawn(bool bDraw, const FTransform& Grip);
 	UStaticMeshComponent* GetSword() const { return Sword; }
 	FVector GetCombatDirection() const { return CombatDirection; }

@@ -25,6 +25,5 @@ public:
 
 private:
 	TMap<int32, TSet<TWeakObjectPtr<AActor>>> Victims;
-	FTransform Previous;
-	bool bHasPrevious = false;
+	TMap<FName, FTransform> Previous;
 };

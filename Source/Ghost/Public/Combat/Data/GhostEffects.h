@@ -21,6 +21,7 @@ struct GHOST_API FGhostHitContext
 	UPROPERTY(BlueprintReadOnly) FVector AttackDirection = FVector::ZeroVector;
 	/** Approximate contact bone projected from the gameplay capsule. */
 	UPROPERTY(BlueprintReadOnly) FName HitBone;
+	UPROPERTY(BlueprintReadOnly) FName SourceBone = TEXT("hand_r");
 	UPROPERTY(BlueprintReadOnly) FName MoveID;
 	UPROPERTY(BlueprintReadOnly) int32 HitIndex = INDEX_NONE;
 };
