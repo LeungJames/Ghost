@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostApproachComponent.h"
+#include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostGravityMarkComponent.h"
@@ -70,6 +71,7 @@ void UGhostCombatComponent::BeginPlay()
 	}
 	Targeting = Character->FindComponentByClass<UGhostTargetingComponent>();
 	CommandInput = Character->FindComponentByClass<UGhostCommandInputComponent>();
+	Chain = Character->FindComponentByClass<UGhostGrappleComponent>();
 	Approach = Character->FindComponentByClass<UGhostApproachComponent>();
 	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
 	if (Equipment) Equipment->Initialize(MoveSet);
@@ -88,7 +90,7 @@ bool UGhostCombatComponent::IsStunned() const
 
 bool UGhostCombatComponent::IsBusy() const
 {
-	return Active || (Approach && Approach->Running()) || IsStunned() || IsFrozen() || UGhostExecutionComponent::Occupied(GetOwner());
+	return Active || (Chain && Chain->Pulling()) || (Approach && Approach->Running()) || IsStunned() || IsFrozen() || UGhostExecutionComponent::Occupied(GetOwner());
 }
 
 UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
@@ -325,6 +327,11 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 
 void UGhostCombatComponent::FinishMove(bool bChain)
 {
+	if (Chain && Chain->Pulling())
+	{
+		Chain->Cancel();
+		SetHang(0);
+	}
 	if (Approach)
 	{
 		Approach->Cancel();
@@ -376,6 +383,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	if (Chain) Chain->Reset();
 	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	LastWindow = INDEX_NONE;
 	LastPush = 0.f;
@@ -691,6 +699,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		Thaw();
 		Delta = 0.f;
 	}
+	if (Chain && Chain->Pulling()) Chain->Advance(*this,Delta);
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
 	if (CounterRemaining > 0.f && (CounterRemaining -= Delta) <= 0.f) ClearCounter();
 	if (bChase && Active)
@@ -705,8 +714,9 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	}
 	const bool bAir = Movement->IsFalling();
 	if (FX && bWasAir != bAir && !Active && !IsStunned()) FX->AirChanged(bAir);
-	if (bWasAir && !bAir)
+	if (bWasAir && Movement->IsMovingOnGround())
 	{
+		if (Chain) Chain->Land();
 		bAirDodged = false;
 		AirHits = AirVolleys = 0;
 		if (!Active || !Active->bUninterruptible) Target.Reset();

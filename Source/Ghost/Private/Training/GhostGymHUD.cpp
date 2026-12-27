@@ -6,6 +6,7 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostGrappleComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
@@ -100,6 +101,17 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			DrawRect(Ink,Left*Unit,(Top+26.f)*Unit,194.f*Unit,22.f*Unit);
 			Label(TEXT("RMB / Y    Recall"), Left+10,Top+37,14,Violet);
 			Label(FString::Printf(TEXT("%.1fs"),LeftSeconds), Left+186,Top+37,14,LeftSeconds<.5f ? Amber : Violet,1);
+		}
+	}
+	if (!bMage)
+	{
+		const auto* Chain = Player.FindComponentByClass<UGhostGrappleComponent>();
+		const bool bAir = Player.GetMovementComponent()->IsFalling();
+		if (Chain)
+		{
+			const FString State = Chain->Pulling() ? TEXT("PULL") : bAir ? (Chain->AirSpent() ? TEXT("SPENT") : TEXT("AIR")) :
+				Chain->Cooldown() > .01f ? FString::Printf(TEXT("%.1fs"),Chain->Cooldown()) : TEXT("READY");
+			Label(TEXT("V / LS   CHAIN    ")+State, Left+7.f, Top+40.f, 13.f, Ice);
 		}
 	}
 	const auto* Rack = Player.FindComponentByClass<UGhostEquipmentComponent>();

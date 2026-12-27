@@ -81,6 +81,8 @@ protected:
 private:
 	friend class UGhostClashSubsystem;
 	friend class UGhostApproachComponent;
+	friend class UGhostGrappleComponent;
+	UPROPERTY(Transient) TObjectPtr<class UGhostGrappleComponent> Chain;
 	UPROPERTY(Transient) TObjectPtr<class UGhostApproachComponent> Approach;
 	friend class UGhostPartyComponent;
 	friend class UGhostOrbitBladeComponent;

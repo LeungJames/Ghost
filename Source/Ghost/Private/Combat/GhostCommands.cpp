@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostApproachComponent.h"
+#include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 
@@ -70,6 +71,12 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 {
 	using namespace GhostCommands;
 	if (UGhostExecutionComponent::Occupied(Character) || IsStunned() || !MoveSet || !Movement || Command == C::None) return;
+	if (Chain && Chain->Pulling())
+	{
+		if (Command != C::Dodge) return;
+		Chain->Cancel();
+		SetHang(0);
+	}
 	if (Approach && Approach->Running())
 	{
 		if (Command != C::Dodge && Command != C::Launch) return;
