@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Misc/PackageName.h"
+#include "Engine/World.h"
 
 UGhostEquipmentComponent::UGhostEquipmentComponent()
 {
@@ -41,6 +42,7 @@ UGhostMoveSetDataAsset* UGhostEquipmentComponent::Ranged() const
 void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* Alternate, UGhostLoadoutDataAsset* InLoadout)
 {
 	bQueuedChange = false;
+	WheelStart = -1.;
 	StopMorph();
 	auto* Base = Alternate ? Alternate : Primary.Get();
 	CurrentLoadout = Alternate ? InLoadout : Loadout.Get();
@@ -54,10 +56,21 @@ void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* Alternate, UGh
 	Present(Selected());
 }
 
-void UGhostEquipmentComponent::Cycle()
+const UGhostMoveSetDataAsset* UGhostEquipmentComponent::Neighbor(int32 Direction) const
 {
-	if (Slots.Num() < 2) return;
-	SelectedIndex = (SelectedIndex + 1) % Slots.Num();
+	return Slots.IsEmpty() ? nullptr : Slots[(SelectedIndex + FMath::Sign(Direction) + Slots.Num()) % Slots.Num()].Get();
+}
+
+float UGhostEquipmentComponent::WheelAlpha() const
+{
+	return 1.f - FMath::SmoothStep(.47f, .7f, float(GetWorld()->GetRealTimeSeconds() - WheelStart));
+}
+
+void UGhostEquipmentComponent::Cycle(int32 Direction)
+{
+	if (Slots.Num() < 2 || !Direction) return;
+	WheelStart = GetWorld()->GetRealTimeSeconds();
+	SelectedIndex = (SelectedIndex + FMath::Sign(Direction) + Slots.Num()) % Slots.Num();
 	Choices.Add(Slots[0], SelectedIndex);
 	bQueuedChange = Selected() != Displayed;
 }
@@ -65,6 +78,7 @@ void UGhostEquipmentComponent::Cycle()
 void UGhostEquipmentComponent::ResetSelection()
 {
 	bQueuedChange = false;
+	WheelStart = -1.;
 	StopMorph();
 	Choices.Reset();
 	SelectedIndex = 0;

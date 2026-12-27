@@ -15,7 +15,7 @@ class UCameraShakeAsset;
 class UCurveFloat;
 
 UENUM(BlueprintType)
-enum class EGhostCommand : uint8 { None, Light, Heavy, Dodge, Shoot };
+enum class EGhostCommand : uint8 { None, Light, Heavy, Dodge, Shoot, Launch };
 
 UENUM(BlueprintType)
 enum class EGhostTechnique : uint8 { Normal, Pause, ForwardForward, BackForward, Counter };
@@ -180,6 +180,7 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName Launcher;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0", Units="cm")) float PursuitLimit = 0.f;

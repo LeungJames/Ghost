@@ -131,8 +131,7 @@ void AGhostCharacter::SetBladeDrawn(bool bDraw, const FTransform& Grip)
 
 bool AGhostCharacter::IsWalkingSlowly() const
 {
-	const APlayerController* Player = Cast<APlayerController>(GetController());
-	return Player && Player->IsInputKeyDown(EKeys::LeftShift);
+	return bAnalogWalk;
 }
 
 void AGhostCharacter::Tick(float DeltaSeconds)
@@ -248,6 +247,7 @@ void AGhostCharacter::Look(const FInputActionValue& Value)
 
 void AGhostCharacter::StopMoveInput()
 {
+	bAnalogWalk = true;
 	CombatDirection = FVector::ZeroVector;
 	Combat->RecordDirection(FVector2D::ZeroVector);
 }
@@ -271,7 +271,13 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 			if (!Orbit || !Orbit->HasAnchor()) return;
 		}
 		// Select the gait before movement and animation tick on the first input frame.
-		GetCharacterMovement()->MaxWalkSpeed = IsWalkingSlowly() ? WalkSpeed : RunSpeed;
+		const float Amount = FMath::Min(1.f, float(FVector2D(Right, Forward).Size()));
+		if (Amount >= .55f) bAnalogWalk = false;
+		else if (Amount <= .42f) bAnalogWalk = true;
+		const float Speed = Amount <= .5f ? WalkSpeed * Amount * 2.f :
+			FMath::Lerp(WalkSpeed, RunSpeed, (Amount - .5f) * 2.f);
+		// CharacterMovement already scales max speed by the analog input.
+		GetCharacterMovement()->MaxWalkSpeed = Amount > SMALL_NUMBER ? Speed / Amount : RunSpeed;
 		// get forward vector
 		const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
 
@@ -339,8 +345,14 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	}
 	Bind(TEXT("IA_Execute"), &AGhostCharacter::ExecuteTarget);
 	Bind(TEXT("IA_SwitchFighter"), &AGhostCharacter::SwitchFighter);
-	Bind(TEXT("IA_TargetNext"), &AGhostCharacter::NextTarget);
-	Bind(TEXT("IA_TargetPrevious"), &AGhostCharacter::PreviousTarget);
+	Bind(TEXT("IA_WheelUp"), &AGhostCharacter::WheelUp);
+	Bind(TEXT("IA_WheelDown"), &AGhostCharacter::WheelDown);
+	Bind(TEXT("IA_PreviousWeapon"), &AGhostCharacter::PreviousWeapon);
+	if (const UInputAction* Launch = Bind(TEXT("IA_Launch"), &AGhostCharacter::LaunchPressed))
+	{
+		Input->BindAction(Launch, ETriggerEvent::Completed, this, &AGhostCharacter::LaunchReleased);
+		Input->BindAction(Launch, ETriggerEvent::Canceled, this, &AGhostCharacter::LaunchReleased);
+	}
 	Bind(TEXT("IA_Lock"), &AGhostCharacter::ToggleLock);
 	Bind(TEXT("IA_CycleWeapon"), &AGhostCharacter::CycleWeapon);
 	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
@@ -374,6 +386,21 @@ void AGhostCharacter::SwitchFighter()
 {
 	if (auto* Party = FindComponentByClass<UGhostPartyComponent>()) Party->TrySwitch();
 }
+void AGhostCharacter::WheelUp()
+{
+	const auto* PC = Cast<APlayerController>(Controller);
+	if (PC && (PC->IsInputKeyDown(EKeys::LeftAlt) || PC->IsInputKeyDown(EKeys::RightAlt))) PreviousTarget();
+	else PreviousWeapon();
+}
+void AGhostCharacter::WheelDown()
+{
+	const auto* PC = Cast<APlayerController>(Controller);
+	if (PC && (PC->IsInputKeyDown(EKeys::LeftAlt) || PC->IsInputKeyDown(EKeys::RightAlt))) NextTarget();
+	else CycleWeapon();
+}
+void AGhostCharacter::LaunchPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Launch); }
+void AGhostCharacter::LaunchReleased() { Combat->ReleaseLaunch(); }
+void AGhostCharacter::PreviousWeapon() { Combat->CycleWeapon(-1); }
 void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }
 void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Light); }
 void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Heavy); }

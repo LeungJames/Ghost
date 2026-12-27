@@ -5,6 +5,7 @@
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
@@ -101,6 +102,67 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			Label(FString::Printf(TEXT("%.1fs"),LeftSeconds), Left+186,Top+37,14,LeftSeconds<.5f ? Amber : Violet,1);
 		}
 	}
+	const auto* Rack = Player.FindComponentByClass<UGhostEquipmentComponent>();
+	if (Rack && Rack->WheelAlpha() > 0.f)
+	{
+		const float A = Rack->WheelAlpha();
+		const float Y = Canvas->SizeY / Unit - 182.f;
+		const int32 Count = Rack->SlotCount();
+		for (int32 Slot = Count > 2 ? -1 : 0; Slot <= 1; ++Slot)
+		{
+			const auto* Set = Rack->Neighbor(Slot);
+			if (!Set) continue;
+			const float X = Left + 105.f + Slot * 71.f;
+			const float CY = Y + FMath::Abs(Slot)*27.f;
+			const float S = Slot ? .66f : 1.f;
+			const FName Id = Set->DisplayName;
+			const bool bFist = Set->GroundLight == TEXT("Fist.JabL");
+			const FLinearColor Hue = bMage ? Violet : Id == TEXT("AXE") ? FLinearColor(1,.07f,.11f) : bFist ? Amber : Ice;
+			const FLinearColor Edge = Hue.CopyWithNewOpacity(A*(Slot ? .65f : 1.f));
+			auto Line = [&](float DX, float DY, float EX, float EY, float Weight)
+			{
+				DrawLine((X+DX*S)*Unit,(CY+DY*S)*Unit,(X+EX*S)*Unit,(CY+EY*S)*Unit,Edge,Weight*S*Unit);
+			};
+			for (int32 I=-32; I<=32; ++I)
+			{
+				const float L = (33.f-FMath::Abs(I))*S;
+				DrawRect(Ink.CopyWithNewOpacity(A*.88f),(X-L)*Unit,(CY+I*S)*Unit,2*L*Unit,S*Unit+1);
+			}
+			for (float Side : {-1.f,1.f})
+			{
+				Line(Side*34,0,0,-34,1.5f);
+				Line(Side*34,0,0,34,1.5f);
+			}
+			if (bFist)
+			{
+				for (int I=0; I<4; ++I) Line(-10+7*I,-9+FMath::Abs(I-1)*2,-10+7*I,2,5);
+				Line(-11,5,10,5,4); Line(-8,11,7,11,4);
+			}
+			else if (Set->OrbitProfile)
+			{
+				for (float Side : {-1.f,1.f})
+				{
+					Line(Side*10,-15,Side*5,3,4);
+					Line(Side*5,3,-Side*4,14,2);
+				}
+			}
+			else
+			{
+				Line(-13,14,12,-14,3);
+				if (Id == TEXT("AXE"))
+				{
+					Line(0,-14,14,0,6); Line(14,0,10,8,3); Line(-4,-17,1,-14,3);
+				}
+				else if (bMage) { Line(4,-12,9,-17,5); Line(12,-6,17,-11,5); }
+				else { Line(-13,1,0,12,3); Line(-5,5,6,-11,2); }
+			}
+			if (!Slot)
+			{
+				Label(Id.IsNone() ? TEXT("KATANA") : Id.ToString(), X, CY+53, 15, Edge,.5f);
+				if (Rack->HasQueuedChange()) Label(TEXT("QUEUED"),X,CY-49,12,Amber.CopyWithNewOpacity(A),.5f);
+			}
+		}
+	}
 	const float Age = Party->AssistAge();
 	if (Age >= 0.f && Age < 1.f)
 	{
@@ -130,7 +192,7 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			const float X = Mark.Z > 0. ? FMath::Clamp(float(Mark.X)/Unit,87.f,Center*2-87.f) : Center;
 			const float Y = Mark.Z > 0. ? FMath::Clamp(float(Mark.Y)/Unit+42.f,152.f,Canvas->SizeY/Unit-145.f) : 152.f;
 			DrawRect(Ink,(X-76)*Unit,(Y-12)*Unit,152*Unit,24*Unit);
-			Label(TEXT("C / LT   EXECUTE"),X,Y,16,Amber,.5f);
+			Label(TEXT("C / D-PAD DOWN   EXECUTE"),X,Y,16,Amber,.5f);
 		}
 }
 
@@ -243,13 +305,13 @@ void AGhostGymHUD::DrawHUD()
 	const FHint Hints[] = {
 		{ TEXT("LMB / X"), GhostHUD::LightHint(*Player, bInAir) },
 		{ TEXT("RMB / Y"), bInAir ? TEXT("Dive") : TEXT("Heavy") },
-		{ TEXT("CTRL / B"), bInAir ? TEXT("Air dodge") : TEXT("Dodge") },
+		{ TEXT("SHIFT / B"), bInAir ? TEXT("Air dodge") : TEXT("Dodge") },
 		{ TEXT("SPACE / A"), TEXT("Jump") },
-		{ TEXT("T / D-PAD LEFT"), TEXT("Toggle AI") }, { TEXT("R / D-PAD RIGHT"), TEXT("Reset") }
+		{ TEXT("T / VIEW"), TEXT("Toggle AI") }, { TEXT("R / MENU"), TEXT("Reset") }
 	};
 	const float Left = Width * .5f - 480.f;
 	Rect(Width * .5f - 205.f, Height - 115.f, 410.f, 30.f, Panel);
-	Label(bCasting ? TEXT("Q / LB   Swap      F / RT   Missile      MMB / RS   Lock") : TEXT("Q / LB   Swap      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
+	Label(bCasting ? TEXT("WHEEL   Swap      CTRL / LT   Launch      F / RT   Missile      MMB / RS   Lock") : TEXT("WHEEL   Swap      CTRL / LT   Launch      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
 	Rect(Left, Height - 78.f, 960.f, 54.f, Panel);
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Hints); ++I)
 	{
@@ -509,23 +571,24 @@ void AGhostEclipseHUD::DrawHUD()
 	const auto* Movement = Player->GetMovementComponent();
 	const bool bAir = Movement && Movement->IsFalling();
 	if (Gym->IsHorde())
-		Label(TEXT("WHEEL / RS LEFT + RIGHT     Cycle target"), Center, Height - 90.f, 15.f, Ice.CopyWithNewOpacity(Alpha), .5f);
+		Label(TEXT("ALT + WHEEL / RS LEFT + RIGHT     Cycle target"), Center, Height - 90.f, 15.f, Ice.CopyWithNewOpacity(Alpha), .5f);
 	struct FHint { const TCHAR* Key; const TCHAR* Action; };
 	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
 	const bool bCasting = Team && Team->IsMage();
 	const FHint Hints[] = {
 		{TEXT("LMB / X"), GhostHUD::LightHint(*Player, bAir)},
 		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
-		{TEXT("CTRL / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
+		{TEXT("SHIFT / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
 		{TEXT("SPACE / A"), TEXT("Jump")},
-		{TEXT("Q / LB"), TEXT("Swap")},
+		{TEXT("WHEEL"), TEXT("Swap")},
+		{TEXT("CTRL / LT"), TEXT("Launch")},
 		{TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot")},
 		{TEXT("MMB / RS"), TEXT("Lock")},
-		{TEXT("T / D-PAD LEFT"), TEXT("Toggle AI")},
-		{TEXT("R / D-PAD RIGHT"), TEXT("Reset")},
+		{TEXT("T / VIEW"), TEXT("Toggle AI")},
+		{TEXT("R / MENU"), TEXT("Reset")},
 		{TEXT("H / D-PAD UP"), TEXT("HUD")}
 	};
-	constexpr float Cell = 119.f;
+	constexpr float Cell = 108.f;
 	constexpr float Strip = Cell * UE_ARRAY_COUNT(Hints);
 	const float Left = Center - Strip * .5f;
 	Rect(Left, Height - 72.f, Strip, 48.f, FLinearColor(.006f,.009f,.018f,.74f * Alpha));

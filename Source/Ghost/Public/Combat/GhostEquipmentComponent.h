@@ -29,7 +29,11 @@ public:
 	UGhostEquipmentComponent();
 	UPROPERTY(EditDefaultsOnly, Category=Equipment) TObjectPtr<UGhostLoadoutDataAsset> Loadout;
 	void Initialize(UGhostMoveSetDataAsset* InPrimary);
-	void Cycle();
+	void Cycle(int32 Direction = 1);
+	int32 SlotCount() const { return Slots.Num(); }
+	const UGhostMoveSetDataAsset* Neighbor(int32 Direction) const;
+	bool HasQueuedChange() const { return bQueuedChange; }
+	float WheelAlpha() const;
 	void SetFighter(UGhostMoveSetDataAsset* Alternate, UGhostLoadoutDataAsset* InLoadout);
 	void ResetSelection();
 	void Present(UGhostMoveSetDataAsset* Set);
@@ -47,6 +51,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Primary;
 	UPROPERTY(Transient) TObjectPtr<UGhostLoadoutDataAsset> CurrentLoadout;
 	UPROPERTY(Transient) TMap<TObjectPtr<UGhostMoveSetDataAsset>, int32> Choices;
+	double WheelStart = -1.;
 	int32 SelectedIndex = 0;
 	bool bQueuedChange = false;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> MorphSurface;

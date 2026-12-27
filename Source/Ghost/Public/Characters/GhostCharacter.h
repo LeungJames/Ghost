@@ -53,7 +53,13 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyPressed();
 	void HeavyReleased();
 	void DodgePressed();
+	void WheelUp();
+	void WheelDown();
+	void PreviousWeapon();
 	void CycleWeapon();
+	void LaunchPressed();
+	void LaunchReleased();
+	bool bAnalogWalk = true;
 	void SwitchFighter();
 	void ExecuteTarget();
 	void ShootPressed();

@@ -43,6 +43,23 @@ bool CreateInputs()
 	auto* Context = FPackageName::DoesPackageExist(Path) ? Load<UInputMappingContext>(Path) : Create<UInputMappingContext>(Path);
 	if (!Context) return false;
 	bool bChanged = false;
+	// Only remove the retired action/key pairs. Leave user-supplied bindings alone.
+	auto Retire = [&](const TCHAR* Name, FKey Key)
+	{
+		const auto* Mapping = Context->GetMappings().FindByPredicate([&](const FEnhancedActionKeyMapping& Item)
+			{ return Item.Action && Item.Action->GetFName() == Name && Item.Key == Key; });
+		if (!Mapping) return;
+		Context->UnmapKey(Mapping->Action, Key);
+		bChanged = true;
+	};
+	Retire(TEXT("IA_CycleWeapon"), EKeys::Q);
+	Retire(TEXT("IA_CycleWeapon"), EKeys::Gamepad_LeftShoulder);
+	Retire(TEXT("IA_TargetNext"), EKeys::MouseScrollUp);
+	Retire(TEXT("IA_TargetPrevious"), EKeys::MouseScrollDown);
+	Retire(TEXT("IA_ResetGym"), EKeys::Gamepad_DPad_Right);
+	Retire(TEXT("IA_ToggleEnemy"), EKeys::Gamepad_DPad_Left);
+	Retire(TEXT("IA_Dodge"), EKeys::LeftControl);
+	Retire(TEXT("IA_Execute"), EKeys::Gamepad_LeftTrigger);
 	auto Map = [&](const TCHAR* Name, FKey Key, FKey Pad)
 	{
 		const FString ID = Root + Name;
@@ -60,16 +77,21 @@ bool CreateInputs()
 	};
 	return Map(TEXT("IA_Light"), EKeys::LeftMouseButton, EKeys::Gamepad_FaceButton_Left)
 		&& Map(TEXT("IA_Heavy"), EKeys::RightMouseButton, EKeys::Gamepad_FaceButton_Top)
-		&& Map(TEXT("IA_Dodge"), EKeys::LeftControl, EKeys::Gamepad_FaceButton_Right)
-		&& Map(TEXT("IA_ToggleEnemy"), EKeys::T, EKeys::Gamepad_DPad_Left)
-		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_DPad_Right)
-		&& Map(TEXT("IA_Execute"), EKeys::C, EKeys::Gamepad_LeftTrigger)
+		&& Map(TEXT("IA_Dodge"), EKeys::LeftShift, EKeys::Gamepad_FaceButton_Right)
+		&& Map(TEXT("IA_ToggleEnemy"), EKeys::T, EKeys::Gamepad_Special_Left)
+		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_Special_Right)
+		&& Map(TEXT("IA_Execute"), EKeys::C, EKeys::Gamepad_DPad_Down)
 		&& Map(TEXT("IA_SwitchFighter"), EKeys::E, EKeys::Gamepad_RightShoulder)
-		&& Map(TEXT("IA_CycleWeapon"), EKeys::Q, EKeys::Gamepad_LeftShoulder)
+		&& Map(TEXT("IA_CycleWeapon"), EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Right)
+		&& Map(TEXT("IA_PreviousWeapon"), EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Left)
+		&& Map(TEXT("IA_Ignite"), EKeys::Q, EKeys::Gamepad_LeftShoulder)
+		&& Map(TEXT("IA_Launch"), EKeys::LeftControl, EKeys::Gamepad_LeftTrigger)
+		&& Map(TEXT("IA_Grapple"), EKeys::V, EKeys::Gamepad_LeftThumbstick)
+		&& Map(TEXT("IA_Grapple"), EKeys::ThumbMouseButton2, EKeys::Gamepad_LeftThumbstick)
 		&& Map(TEXT("IA_Shoot"), EKeys::F, EKeys::Gamepad_RightTrigger)
 		&& Map(TEXT("IA_Shoot"), EKeys::ThumbMouseButton, EKeys::Gamepad_RightTrigger)
-		&& Map(TEXT("IA_TargetNext"), EKeys::MouseScrollUp, EKeys::MouseScrollUp)
-		&& Map(TEXT("IA_TargetPrevious"), EKeys::MouseScrollDown, EKeys::MouseScrollDown)
+		&& Map(TEXT("IA_WheelUp"), EKeys::MouseScrollUp, EKeys::MouseScrollUp)
+		&& Map(TEXT("IA_WheelDown"), EKeys::MouseScrollDown, EKeys::MouseScrollDown)
 		&& Map(TEXT("IA_Lock"), EKeys::MiddleMouseButton, EKeys::Gamepad_RightThumbstick)
 		&& (!bChanged || Save(Context));
 }
@@ -246,4 +268,32 @@ bool BuildGhostCombatAssets()
 {
 	using namespace GhostCombatAssets;
 	return CreateInputs() && CreateSet(false) && CreateSet(true);
+}
+
+namespace GhostCombatAssets
+{
+static bool UpgradeCommands()
+{
+	if (!CreateInputs()) return false;
+	struct FEntry { const TCHAR* Asset; FName Launcher; };
+	const FEntry Entries[] = {
+		{TEXT("Katana"), TEXT("Katana.Ground.Launcher")}, {TEXT("Gauntlet"), TEXT("Fist.Launcher")},
+		{TEXT("Mage"), TEXT("Mage.Lift")}, {TEXT("Orbit"), TEXT("Orbit.Lift")}
+	};
+	for (const auto& Entry : Entries)
+	{
+		auto* Set = Load<UGhostMoveSetDataAsset>(FString::Printf(TEXT("/Game/Combat/Data/DA_%sMoveSet"), Entry.Asset));
+		if (!Set) return false;
+		const bool bNew = Set->Launcher.IsNone();
+		if (bNew) Set->Launcher = Entry.Launcher;
+		const auto* Move = Set->Find(Set->Launcher);
+		if (!Move || Move->Action != EGhostAction::Launcher || (bNew && !Save(Set))) return false;
+	}
+	return true;
+}
+static FAutoConsoleCommand CommandUpgrade(TEXT("Ghost.BuildCommands"), TEXT("Migrate combat bindings and direct launch entries"),
+	FConsoleCommandDelegate::CreateLambda([]{
+		const bool bSuccess = UpgradeCommands();
+		UE_LOG(LogTemp, Display, TEXT("Ghost.BuildCommands %s"), bSuccess ? TEXT("PASS") : TEXT("FAIL"));
+	}));
 }

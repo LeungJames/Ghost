@@ -87,7 +87,13 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	if (Command == C::Heavy) Request.PressLocation = Character->GetActorLocation();
 	const auto Gesture = bFresh && CommandInput
 		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
-	if (bAir && Command == C::Light && !HasAirStrikeRemaining())
+	if (Command == C::Launch)
+	{
+		if (bAir || Set->Launcher.IsNone() || (Active && Active->LinkFrom < 0)) return;
+		bLaunchDown = true;
+		Request.Press = ++LaunchPress;
+	}
+	else if (bAir && Command == C::Light && !HasAirStrikeRemaining())
 	{
 		// Only a fresh plain tap during free fall may open a ground combo.
 		if (Active || bShootDown || IsMotion(Gesture)) return;
@@ -146,6 +152,11 @@ bool UGhostCombatComponent::Consume(float From)
 		else if (const auto* Skill = Set->FindSkill(T::Counter, Pending.Input, bAir))
 			Next = CounterFromLeft() || Skill->Alternate.IsNone() ? Skill->Move : Skill->Alternate;
 	}
+	else if (Pending.Input == C::Launch)
+	{
+		if (bAir || (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom))) return false;
+		Next = Set->Launcher;
+	}
 	else if (Pending.Input == C::Dodge)
 	{
 		if (Active && !CanCounter() && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
@@ -191,6 +202,7 @@ bool UGhostCombatComponent::Consume(float From)
 	if (bShoot && Set->GroundFire.IsNone() && !bAir && Pending.Technique == T::Normal && Targeting &&
 		Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)
 		Next = Set->GroundHeavy;
+	bStandaloneLaunch = Pending.Input == C::Launch;
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
 	const bool bLock = Set->OrbitProfile && Pending.Input == C::Heavy;

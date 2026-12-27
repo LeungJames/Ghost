@@ -52,7 +52,8 @@ public:
 	void ResetDirection();
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
 	UFUNCTION(BlueprintCallable) void ReleaseShoot() { bShootDown = false; }
-	UFUNCTION(BlueprintCallable) void CycleWeapon();
+	UFUNCTION(BlueprintCallable) void CycleWeapon(int32 Direction = 1);
+	void ReleaseLaunch() { bLaunchDown = false; }
 	UGhostMoveSetDataAsset* SelectedSet() const;
 	UGhostMoveSetDataAsset* CurrentSet() const { return ActiveSet ? ActiveSet.Get() : SelectedSet(); }
 	UFUNCTION(BlueprintCallable) bool TryStartMove(FName ID);
@@ -118,7 +119,8 @@ private:
 		int32 Order() const;
 	};
 	FBufferedCommand Pending;
-	uint32 HeavyPress = 0, MovePress = 0;
+	uint32 HeavyPress = 0, MovePress = 0, LaunchPress = 0;
+	bool bLaunchDown = false, bStandaloneLaunch = false;
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;

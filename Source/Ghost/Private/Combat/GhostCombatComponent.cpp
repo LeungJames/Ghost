@@ -94,10 +94,10 @@ UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
 	return Equipment ? Equipment->Selected() : MoveSet.Get();
 }
 
-void UGhostCombatComponent::CycleWeapon()
+void UGhostCombatComponent::CycleWeapon(int32 Direction)
 {
 	if (!Equipment || IsStunned() || UGhostExecutionComponent::Occupied(Character)) return;
-	Equipment->Cycle();
+	Equipment->Cycle(Direction);
 	if (!Active) Equipment->Present(SelectedSet());
 }
 
@@ -371,7 +371,7 @@ void UGhostCombatComponent::ResetCombat()
 	if (FX) FX->Reset();
 	if (Warp) Warp->Stop();
 	StunRemaining = Frame = 0;
-	bAirDodged = bHeavyDown = bWasAir = bChase = false;
+	bAirDodged = bLaunchDown = bHeavyDown = bWasAir = bChase = false;
 	AirHits = AirVolleys = 0;
 	AttackDirection = FVector::ZeroVector;
 	OnCombatReset.Broadcast();
@@ -543,7 +543,8 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	if (!Active || Montage.Get() != SourceMontage) return true;
 	if (!bConfirmed)
 	{
-		if (Active->Action == EGhostAction::Launcher && bHeavyDown && MovePress == HeavyPress && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
+		if (Active->Action == EGhostAction::Launcher &&
+			(bStandaloneLaunch ? bLaunchDown && MovePress == LaunchPress : bHeavyDown && MovePress == HeavyPress) && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
 			bChase = true;
 			Target = Victim->Character;
