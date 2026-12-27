@@ -51,6 +51,7 @@ private:
 		float Distance = 0.f;
 		float Side = 1.f;
 		float Settle = 0.f;
+		bool bDuel = false;
 	};
 	struct FParticipant
 	{
@@ -70,6 +71,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<ACharacter> Hero;
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
 	UPROPERTY(Transient) FGhostExecutionScene Scene;
+	UPROPERTY() TObjectPtr<UAnimSequence> DuelParry;
+	UPROPERTY() TObjectPtr<UAnimSequence> DuelKneel;
+	UPROPERTY() TObjectPtr<UAnimSequence> DuelReturn;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
 	TArray<TWeakObjectPtr<UNiagaraComponent>> Effects;
 	TArray<TWeakObjectPtr<class UAudioComponent>> Voices;
@@ -90,6 +94,8 @@ private:
 	void Release(FParticipant& Fighter, ACharacter* Partner, bool bHoldDeath);
 	bool Pose(FParticipant& Fighter, const FGhostExecutionTrack& Track, bool bVictim);
 	void Strike();
+	void StageDuel();
+	void DuelBeat(float Before);
 	void Finish(bool bCompleted);
 	void ClearDeathPoses(bool bAll);
 	void EffectsAt(float Before);

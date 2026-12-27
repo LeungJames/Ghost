@@ -15,6 +15,8 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
+#include "Characters/GhostRivalCharacter.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Combat/GhostTargetingComponent.h"
@@ -554,6 +556,7 @@ void AGhostEclipseHUD::DrawHUD()
 
 	const bool bFull = Mode == EMode::Full;
 	const auto* Boss = Cast<AGhostBossCharacter>(Enemy);
+	const auto* Rival = Cast<AGhostRivalCharacter>(Enemy);
 	const float Unit = FMath::Min(Canvas->SizeX / 1280.f, Canvas->SizeY / 720.f);
 	const float Width = Canvas->SizeX / Unit;
 	const float Height = Canvas->SizeY / Unit;
@@ -607,7 +610,7 @@ void AGhostEclipseHUD::DrawHUD()
 		}
 		Stroke(Outer, Y - 7.f, Outer + Sign * 7.f, Y - 22.f, Edge, 3.f);
 		Stroke(Outer + Sign * 6.f, Y - 7.f, Outer + Sign * 13.f, Y - 22.f, Color, 1.5f);
-		Label(bRight ? (Boss ? TEXT("WARDEN") : Enemy->IsA<AGhostRangedEnemyCharacter>() ? TEXT("PYROMANCER") : TEXT("BOXER")) : GhostHUD::WeaponLabel(*Player), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
+		Label(bRight ? (Boss ? TEXT("WARDEN") : Rival ? TEXT("WANING MOON") : Enemy->IsA<AGhostRangedEnemyCharacter>() ? TEXT("PYROMANCER") : TEXT("BOXER")) : GhostHUD::WeaponLabel(*Player), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
 		Label(FString::Printf(TEXT("%.0f / %.0f"), Stats->Health, Stats->MaxHealth),
 			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
 	};
@@ -625,6 +628,18 @@ void AGhostEclipseHUD::DrawHUD()
 	DrawClash(*Player, Unit);
 	DrawParty(*Player, Unit, 44.f, bFull ? Y+14.f : Y+36.f);
 	if (!bFull) Label(GhostHUD::WeaponLabel(*Player), 44.f, Y + 22.f, 14.f, Ice);
+	if (Rival)
+	{
+		const float End = Width-44.f, PY = Y + Thickness+7.f;
+		const auto* Guard = Rival->Guard.Get();
+		const float Fill = Guard->GetRatio()*Length;
+		Rect(End-Length-2.f,PY-2.f,Length+4.f,9.f,Ink);
+		Rect(End-Length,PY,Length,5.f,FLinearColor(.06f,.064f,.08f));
+		Rect(End-Fill,PY,Fill,5.f,Guard->IsGuarding() ? White : FLinearColor(.38f,.48f,.63f));
+		Label(Rival->IsSecondPhase() ? TEXT("PHASE II") : TEXT("PHASE I"),End,PY+19.f,14.f,Rose,1.f);
+		Label(Guard->IsBroken() ? TEXT("GUARD BREAK") : Guard->IsGuarding() ? TEXT("GUARDING") : TEXT("POSTURE"),
+			End-Length,PY+19.f,14.f,Guard->IsBroken() ? Rose : Ice);
+	}
 	if (Boss)
 	{
 		const float End = Width - 44.f;
@@ -638,7 +653,7 @@ void AGhostEclipseHUD::DrawHUD()
 	}
 	const bool bDown = Health->IsDead() || Gym->AliveCount() == 0;
 	const TCHAR* Status = Gym->BetweenWaves() ? TEXT("NEXT WAVE") : bDown ? TEXT("K.O.   /   RESETTING")
-		: Gym->IsPassive() ? TEXT("TRAINING DUMMY") : Gym->IsHorde() ? TEXT("HORDE") : Boss ? TEXT("DUEL") : TEXT("SPARRING");
+		: Gym->IsPassive() ? TEXT("TRAINING DUMMY") : Gym->IsHorde() ? TEXT("HORDE") : (Boss || Rival) ? TEXT("DUEL") : TEXT("SPARRING");
 	const float SY = bFull ? 40.f : 30.f;
 	Label(Status, Center, SY, bFull ? 16.f : 14.f, bDown ? Rose : White, .5f);
 	if (!bFull) return;

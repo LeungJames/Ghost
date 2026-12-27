@@ -88,6 +88,33 @@ static void Bolt(FBatch& Light, FVector Point, FVector Eye, float Strength, floa
 	}
 }
 
+static void BindBlade(FBatch& Light,const ACharacter& Target,FVector Eye,float Frame,float Remaining)
+{
+	const auto* Combat = Target.FindComponentByClass<UGhostCombatComponent>();
+	if (!Combat || !Combat->MoveSet || Remaining<=0.f) return;
+	const auto& Set = *Combat->MoveSet;
+	const FTransform Grip = Set.Grip * Target.GetMesh()->GetSocketTransform(TEXT("hand_r"));
+	const FVector Hilt = Grip.TransformPosition(Set.BladeBase);
+	const FVector Blade = Grip.TransformVector(Set.BladeTip-Set.BladeBase);
+	const FVector Right = Grip.GetUnitAxis(EAxis::X), Up = Grip.GetUnitAxis(EAxis::Y);
+	const float Reach = FMath::SmoothStep(5.f,30.f,Frame);
+	const float Pressure = 1.f-FMath::SmoothStep(0.f,18.f,Remaining);
+	for (int32 Side : {-1,1})
+	{
+		FVector Previous = Hilt;
+		for (int32 I=1; I<=60; ++I)
+		{
+			const double T = I/60.;
+			const double Phase = T*UE_TWO_PI*3.5 + Side*Frame*.15;
+			const double Radius = (12.-Pressure*9.)*FMath::Sin(T*UE_PI)*Side;
+			const FVector P = Hilt+Blade*(T*Reach)+(Right*FMath::Cos(Phase)+Up*FMath::Sin(Phase))*Radius;
+			Line(Light,Previous,P,Eye,3.f,Violet,Reach*.53f);
+			Line(Light,Previous,P,Eye,1.13f,Crystal,Reach*(.46f+.5f*Pressure));
+			Previous = P;
+		}
+	}
+}
+
 static void Blade(FBatch& Ink, FBatch& Light, FVector Origin, FVector Front, FVector Side,
 	float T, float Radius, FLinearColor Edge)
 {
@@ -190,6 +217,7 @@ void UGhostExecutionComponent::DrawEffects()
 	const float Density = GhostFeedback::ParticleScale();
 	if (Scene.IsMage())
 	{
+		if (Stage.bDuel) BindBlade(Light,*Target,Eye,Frame,-K);
 		const float Warm = FMath::SmoothStep(0.f,16.f,Frame);
 		const float Fade = Warm*(1.f-FMath::SmoothStep(0.f,16.f,K));
 		const bool bVoid = Scene.Style == EGhostExecutionStyle::VoidCollapse;

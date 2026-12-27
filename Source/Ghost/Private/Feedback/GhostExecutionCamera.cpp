@@ -13,6 +13,9 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const float Elapsed = Frame-Finish;
 	const float Orbit = FMath::SmoothStep(1.f,Finish,Frame);
 	const float Push = FMath::SmoothStep(-7.f,0.f,Elapsed)*(1.f-FMath::SmoothStep(2.f,14.f,Elapsed));
+	const float Duel = Stage.bDuel && !bMagic ? 1.f : 0.f;
+	const float Bind = Duel*(1.f-FMath::SmoothStep(0.f,7.f,FMath::Abs(Frame-Scene.MatchFrame)));
+	const float Kneel = Duel*FMath::SmoothStep(2.f,17.f,Elapsed);
 	const float Cover = FMath::SmoothStep(0.f,8.f,Frame) *
 		(1.f-FMath::SmoothStep(float(Scene.LastFrame)-15.f,float(Scene.LastFrame),Frame));
 
@@ -22,15 +25,16 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const float Separation = float(FVector::Dist2D(A,B));
 	const float Weight = bMagic ? FMath::Lerp(.40f,.46f,Orbit) : .5f;
 	FVector Focus = FMath::Lerp(A,B,Weight);
+	Focus += Z*Bind*19 + (B-A)*(.16*Kneel);
 	if (bKilled) Focus = FMath::Lerp(Focus,KillPoint,(bMagic ? .06f : .35f)*Push);
 	Focus -= Z*(FMath::SmoothStep(3.f,21.f,Elapsed)*(bBoss ? 108.f : 60.f));
 	const float Yaw = Stage.Side * FMath::Lerp(9.f,FMath::Clamp(Scene.OrbitAngle,30.f,55.f),Orbit);
-	const FVector Travel = Stage.Forward.RotateAngleAxis(Yaw,Z);
+	const FVector Travel = Stage.Forward.RotateAngleAxis(Yaw+Stage.Side*Duel*Orbit*11.f,Z);
 	// Keep the caster in the near third, including the longest staff-to-target span.
 	const float ExtraWidth = bMagic ? Separation*.56f : Separation*.37f;
 	const float Radius = (bMagic ? (bBoss ? 490.f : 397.f) : bBoss ? 418.f : 273.f) + ExtraWidth - Push*(bBoss ? 64.f : 42.f);
 	const float Lift = bMagic ? FMath::Lerp(148.f,54.f,Orbit) : FMath::Lerp(bBoss ? 68.f : 55.f,bBoss ? -32.f : 18.f,Orbit);
-	const FVector Desired = Focus - Travel*Radius + Z*Lift;
+	const FVector Desired = Focus - Travel*(Radius-19.f*Bind) + Z*(Lift-Kneel*16.f);
 	const float Blend = Cover*Strength;
 	FVector Eye = FMath::Lerp(View.Location,Desired,Blend);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostExecutionCamera),false,Hero);
@@ -45,7 +49,7 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const FQuat Aim = (Focus - Eye).Rotation().Quaternion();
 	View.Rotation = FQuat::Slerp(View.Rotation.Quaternion(),Aim,Blend).Rotator();
 	View.Location = Eye;
-	View.FOV = FMath::Lerp(View.FOV,(bMagic ? 76.f : bBoss ? 71.f : 65.f) - Push*7.f,Blend);
+	View.FOV = FMath::Lerp(View.FOV,(bMagic ? 76.f : bBoss ? 71.f : 65.f) - Push*7.f - Bind*4.f,Blend);
 	if (GhostFeedback::ScreenFX() && Elapsed >= 0.f && Elapsed < 2.3f)
 	{
 		const float Flash = 1.f-FMath::SmoothStep(.26f,2.3f,Elapsed);

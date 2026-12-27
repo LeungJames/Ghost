@@ -2,6 +2,7 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "Characters/GhostBossCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostPoiseComponent.h"
@@ -56,6 +57,7 @@ bool UGhostExecutionComponent::Eligible(ACharacter* Target)
 	const auto* Enemy = Cast<AGhostEnemyCharacter>(Target);
 	if (!IsValid(Enemy) || !Enemy->Health || Enemy->Health->IsDead() || Occupied(Enemy) ||
 		!Enemy->GetCharacterMovement()->IsMovingOnGround()) return false;
+	if (const auto* Guard = Enemy->FindComponentByClass<UGhostGuardComponent>()) return Guard->CanExecute();
 	const auto* Boss = Cast<AGhostBossCharacter>(Enemy);
 	const float Fraction = Boss ? .10f : .20f;
 	return Enemy->Health->Health <= Enemy->Health->MaxHealth*Fraction &&
@@ -112,6 +114,7 @@ bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& 
 	const float Limit = bMagic ? Profile->MagicRange : bBoss ? Profile->GiantRange : Profile->SwordRange;
 	FStaging Plan;
 	Plan.Target = &Target;
+	Plan.bDuel = Target.FindComponentByClass<UGhostGuardComponent>() != nullptr;
 	Plan.Origin = Hero->GetActorLocation();
 	Plan.TargetOrigin = Target.GetActorLocation();
 	const FVector Offset = Plan.TargetOrigin - Plan.Origin;
@@ -120,7 +123,8 @@ bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& 
 	if (Plan.Distance < 1 || Plan.Distance > Limit || FMath::Abs(Rise) > (bMagic ? 160. : 24.)) return false;
 	Plan.Forward = Offset.GetSafeNormal2D();
 	Plan.Right = FVector::CrossProduct(FVector::UpVector,Plan.Forward);
-	const bool bBehind = !bMagic && !bBoss && Target.GetActorForwardVector().Dot(Plan.Forward) > .25;
+	// A final face-to-face interception needs a frontal pair, even after a flank.
+	const bool bBehind = !Plan.bDuel && !bMagic && !bBoss && Target.GetActorForwardVector().Dot(Plan.Forward) > .25;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostExecutionSight), false, Hero);
 	Params.AddIgnoredActor(&Target);
 	if (GetWorld()->LineTraceTestByChannel(UGhostTargetingComponent::AimPoint(*Hero),
@@ -156,7 +160,7 @@ bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& 
 	auto Clearance = [&](float Side)
 	{
 		// The orbit subtracts its rotated forward vector from the focus.
-		const float Orbit = FMath::Clamp(Shot.OrbitAngle,30.f,55.f);
+		const float Orbit = FMath::Clamp(Shot.OrbitAngle,30.f,55.f) + (Result.bDuel && !bMagic ? 11.f : 0.f);
 		const float Reach = bMagic ? 397.f + Result.Distance*.56f : 273.f + Result.Distance*.37f;
 		const FVector End = Point - Plan.Forward.RotateAngleAxis(Side * Orbit,FVector::UpVector)*Reach + FVector::UpVector*54;
 		FHitResult Wall;
@@ -172,6 +176,15 @@ FVector UGhostExecutionComponent::Location(const FStaging& Plan, const FGhostExe
 	float Time, bool bVictim)
 {
 	FVector Root = (bVictim ? Shot.Victim : Shot.Hero).Position(Time);
+	if (Plan.bDuel && bVictim && !Shot.IsMage() && Time > Shot.KillFrame)
+	{
+		// Preserve the paired approach. A kneeling pose is floor relative, while
+		// the ordinary defeat track would translate the root into a prone body.
+		const FVector Mark = Shot.Victim.Position(Shot.KillFrame);
+		Root.X = Mark.X;
+		Root.Y = Mark.Y;
+		Root.Z = Mark.Z * (1.-FMath::SmoothStep(double(Shot.KillFrame),Shot.KillFrame+5.,double(Time)));
+	}
 	if (!bVictim && Shot.MatchFrame > 0)
 	{
 		// Absorb range error into the approach only. From the first contact onward preserve both root curves.

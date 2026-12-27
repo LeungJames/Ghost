@@ -14,10 +14,12 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostCombatTime.h"
 #include "Feedback/GhostHitFlashComponent.h"
+#include "Feedback/GhostRivalVisualComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "Misc/PackageName.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace GhostExecutions
 {
@@ -30,6 +32,12 @@ UGhostExecutionComponent::UGhostExecutionComponent()
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 	PrimaryComponentTick.TickGroup = TG_PrePhysics;
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Parry(TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_Hit_Seq"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Return(TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_End_Seq"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Kneel(TEXT("/Game/AnimationPacks/Witch_Animation_Set/Animations/knockdown_knee_start"));
+	DuelParry = Parry.Object;
+	DuelReturn = Return.Object;
+	DuelKneel = Kneel.Object;
 }
 
 void UGhostExecutionComponent::BeginPlay()
@@ -129,6 +137,7 @@ bool UGhostExecutionComponent::TryExecute()
 		!Eligible(Target) || Combat->IsStunned() || !Profile || !Profile->Scenes.IsValidIndex(Plan.Index)) return false;
 	Stage = Plan;
 	Scene = Profile->Scenes[Plan.Index];
+	if (Stage.bDuel && !Scene.IsMage()) StageDuel();
 	Frame = 0.f;
 	bKilled = false;
 	bExecuting = true;
@@ -153,6 +162,63 @@ bool UGhostExecutionComponent::TryExecute()
 	OnExecutionChanged.Broadcast(true,Target);
 	if (bExecuting) EffectsAt(-1.f);
 	return bExecuting;
+}
+
+void UGhostExecutionComponent::StageDuel()
+{
+	// Only edit the private copy. The scene asset and its root curves remain
+	// available to ordinary humanoids in the other gyms.
+	if (!DuelParry || !DuelReturn || !DuelKneel || Scene.Hero.Segments.Num()!=1 ||
+		Scene.Victim.Segments.Num()!=1 || Scene.MatchFrame+8>=Scene.KillFrame) return;
+	auto Prefix = [](FGhostExecutionSegment& Track, int32 End)
+	{
+		const float T = float(End-Track.Begin)/float(Track.End-Track.Begin);
+		Track.LastKey = FMath::RoundToInt(FMath::Lerp(float(Track.FirstKey),float(Track.LastKey),T));
+		Track.End = End;
+	};
+	auto Original = Scene.Victim.Segments[0];
+	Prefix(Original,Scene.KillFrame);
+	const int32 Deflect = Scene.MatchFrame+6;
+	Original.FirstKey = FMath::RoundToInt(FMath::Lerp(float(Original.FirstKey),float(Original.LastKey),float(Deflect)/Scene.KillFrame));
+	Original.Begin = Deflect;
+	Scene.Victim.Segments.Reset();
+	auto Insert = [](FGhostExecutionTrack& Track,UAnimSequence* Clip,int32 Start,int32 End,int32 Last)
+	{
+		auto& S = Track.Segments.AddDefaulted_GetRef();
+		S.Begin = Start;
+		S.End = End;
+		S.Clip = Clip;
+		S.LastKey = FMath::Min(Last,Clip->GetNumberOfSampledKeys()-1);
+	};
+	Insert(Scene.Victim,DuelParry,0,Deflect,18);
+	Scene.Victim.Segments.Add(Original);
+	Insert(Scene.Victim,DuelKneel,Scene.KillFrame,Scene.LastFrame,MAX_int32);
+	const int32 Withdraw = Scene.KillFrame+7;
+	if (Scene.LastFrame-Withdraw>6)
+	{
+		Prefix(Scene.Hero.Segments[0],Withdraw);
+		Insert(Scene.Hero,DuelReturn,Withdraw,Scene.LastFrame,MAX_int32);
+	}
+}
+
+void UGhostExecutionComponent::DuelBeat(float Before)
+{
+	auto* Target = Other.Body.Get();
+	if (!Target) return;
+	const bool bMagic = Scene.IsMage();
+	const float Cross = bMagic && !Scene.Beats.IsEmpty() ? Scene.Beats[0] : Scene.MatchFrame;
+	if (Before<Cross && Frame>=Cross)
+	{
+		const FVector At = Target->GetMesh()->GetSocketLocation(TEXT("hand_r")) - Stage.Forward*17.;
+		if (auto* Visual = Target->FindComponentByClass<UGhostRivalVisualComponent>())
+			Visual->ExecutionBeat(false,bMagic,At);
+	}
+	const float Stow = Scene.LastFrame-5.f;
+	if (!bMagic && Before<Stow && Frame>=Stow && Combat->MoveSet)
+	{
+		if (auto* Player = Cast<AGhostCharacter>(Hero)) Player->SetBladeDrawn(false,Combat->MoveSet->Grip);
+		if (auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>()) FX->Draw(false);
+	}
 }
 
 bool UGhostExecutionComponent::Pose(FParticipant& Fighter, const FGhostExecutionTrack& Track, bool bVictim)
@@ -190,6 +256,9 @@ void UGhostExecutionComponent::Strike()
 	bKilled = true;
 	const float Damage = Victim->Health->Health;
 	KillPoint = Target->GetMesh()->GetSocketLocation(TEXT("spine_04"));
+	if (Stage.bDuel)
+		if (auto* Visual = Target->FindComponentByClass<UGhostRivalVisualComponent>())
+			Visual->ExecutionBeat(true,Scene.IsMage(),KillPoint);
 	FGhostResolvedHit Hit;
 	Hit.AttackSerial = ++Combat->AttackSerial;
 	Hit.bFirstInWindow = Hit.bKilled = true;
@@ -273,7 +342,11 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 		if (Combat->Equipment) Combat->Equipment->Present(Combat->SelectedSet());
 	}
 	if (Target)
+	{
 		if (auto* Flash = Target->FindComponentByClass<UGhostHitFlashComponent>()) Flash->ClearExecution();
+		if (Stage.bDuel && !bCompleted)
+			if (auto* Visual = Target->FindComponentByClass<UGhostRivalVisualComponent>()) Visual->Disarm(false);
+	}
 	Release(Lead,Target,false);
 	Release(Other,Hero,bCompleted && bKilled);
 	ClearEffects();
@@ -314,6 +387,7 @@ void UGhostExecutionComponent::TickComponent(float Delta, ELevelTick Type, FActo
 		Finish(false);
 		return;
 	}
+	if (Stage.bDuel) DuelBeat(Before);
 	if (Before < Scene.KillFrame && Frame >= Scene.KillFrame) Strike();
 	if (!bExecuting) return;
 	EffectsAt(Before);
