@@ -29,6 +29,7 @@ private:
 	FTransform PlayerStartTransform = FTransform::Identity;
 	FTransform EnemyStartTransform = FTransform::Identity;
 	FTimerHandle ResetTimer;
+	FRotator OpeningView = FRotator(-13,-48,0);
 
 	UFUNCTION()
 	void OnFighterHealthChanged(float Current, float Maximum);

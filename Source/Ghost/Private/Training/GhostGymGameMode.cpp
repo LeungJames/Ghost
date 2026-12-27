@@ -1,6 +1,7 @@
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
+#include "Characters/GhostBossCharacter.h"
 #include "Training/GhostGymHUD.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -33,11 +34,11 @@ void AGhostGymGameMode::BeginPlay()
 		Volume->Settings.bOverride_MotionBlurAmount = true;
 		Volume->Settings.MotionBlurAmount = 0.f;
 	}
-	// A three-quarter view separates the fighters during the opening exchange.
-	if (auto* PC = GetWorld()->GetFirstPlayerController()) PC->SetControlRotation(FRotator(-13,-48,0));
 	Enemy = Cast<AGhostEnemyCharacter>(UGameplayStatics::GetActorOfClass(this, AGhostEnemyCharacter::StaticClass()));
 	if (ensure(Enemy.IsValid()))
 	{
+		if (Enemy->IsA<AGhostBossCharacter>()) OpeningView = FRotator(-8,-10,0);
+		if (auto* PC = GetWorld()->GetFirstPlayerController()) PC->SetControlRotation(OpeningView);
 		EnemyStartTransform = Enemy->GetActorTransform();
 		Enemy->Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostGymGameMode::OnFighterHealthChanged);
 	}
@@ -77,7 +78,7 @@ void AGhostGymGameMode::ToggleEnemy()
 void AGhostGymGameMode::ResetGym()
 {
 	GetWorldTimerManager().ClearTimer(ResetTimer);
-	auto Restore = [](ACharacter* Fighter, const FTransform& Start)
+	auto Restore = [this](ACharacter* Fighter, const FTransform& Start)
 	{
 		if (!Fighter)
 		{
@@ -101,7 +102,7 @@ void AGhostGymGameMode::ResetGym()
 		Fighter->SetActorLocationAndRotation(Start.GetLocation(), Start.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 		if (AController* Controller = Fighter->GetController())
 		{
-			Controller->SetControlRotation(Fighter->IsPlayerControlled() ? FRotator(-13,-48,0) : Start.Rotator());
+			Controller->SetControlRotation(Fighter->IsPlayerControlled() ? OpeningView : Start.Rotator());
 		}
 	};
 	Restore(UGameplayStatics::GetPlayerCharacter(this, 0), PlayerStartTransform);
@@ -149,5 +150,8 @@ void AGhostEclipseGameMode::SetPlayerDefaults(APawn* PlayerPawn)
 void AGhostEclipseGameMode::BeginPlay()
 {
 	Super::BeginPlay();
-	GhostEclipse::TintArmor(GetEnemy(), FLinearColor(.086f,.095f,.11f), FLinearColor(.51f,.014f,.024f));
+	if (Cast<AGhostBossCharacter>(GetEnemy()))
+		GhostEclipse::TintArmor(GetEnemy(), FLinearColor(.045f,.054f,.073f), FLinearColor(.34f,.034f,.016f));
+	else
+		GhostEclipse::TintArmor(GetEnemy(), FLinearColor(.086f,.095f,.11f), FLinearColor(.51f,.014f,.024f));
 }

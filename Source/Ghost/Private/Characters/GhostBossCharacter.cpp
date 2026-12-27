@@ -20,7 +20,8 @@ AGhostBossCharacter::AGhostBossCharacter()
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 225.f, 0.f);
 	GetCharacterMovement()->MaxWalkSpeed = 475.f;
 	ChaseStopDistance = 150.f;
-	Health->MaxHealth = 1500.f;
+	Health->MaxHealth = 2200.f;
+	WindupTurnRate = 135.f;
 	Poise = CreateDefaultSubobject<UGhostPoiseComponent>(TEXT("Poise"));
 }
 
@@ -63,17 +64,32 @@ FName AGhostBossCharacter::SelectAttack(const APawn& Target, bool bPursuing) con
 	const bool bPhaseTwo = IsSecondPhase();
 	const double Distance = FVector::Dist2D(GetActorLocation(), Target.GetActorLocation());
 	const double Now = GetWorld()->GetTimeSeconds();
-	// Prefer unseen and then least recently used attacks. Asset order breaks ties deterministically.
-	double Oldest = TNumericLimits<double>::Max();
+	const auto* Movement = Target.GetMovementComponent();
+	const bool bAirborne = Movement && Movement->IsFalling();
+	// The StateTree can query multiple times before commitment. Keep the scores stable
+	// across those queries, then vary them on the next attack to avoid a fixed rotation.
+	FRandomStream Variation(AttackCount);
+	double BestScore = -1.;
 	FName Best;
 	for (const auto& Choice : Set->Attacks)
 	{
 		if (Distance < Choice.MinRange || Distance > Choice.MaxRange || (Choice.bSecondPhaseOnly && !bPhaseTwo)) continue;
 		const double* Last = LastAttackTimes.Find(Choice.MoveID);
-		if (!Last) return Choice.MoveID;
-		if (Now - *Last >= Choice.Cooldown && *Last < Oldest)
+		if (Last && Now - *Last < Choice.Cooldown) continue;
+		if (bAirborne)
 		{
-			Oldest = *Last;
+			const auto* Move = Set->Find(Choice.MoveID);
+			if (Move && Move->Hits.ContainsByPredicate([](const FGhostHitWindow& Hit) { return Hit.LaunchSpeed > 0.f; }))
+				return Choice.MoveID;
+		}
+		// Introduce new moves in asset order. Vary the order by about one attack,
+		// so an older option cannot repeatedly lose to a more recent one.
+		double Score = TNumericLimits<double>::Max();
+		if (Last)
+			Score = Choice.MoveID == LastAttack ? 0. : Now - *Last + Variation.FRandRange(0.f, 4.5f);
+		if (Score > BestScore)
+		{
+			BestScore = Score;
 			Best = Choice.MoveID;
 		}
 	}
@@ -84,6 +100,8 @@ void AGhostBossCharacter::AttackStarted(FName MoveID)
 {
 	const auto* Set = CastChecked<UGhostBossMoveSet>(Combat->MoveSet.Get());
 	LastAttackTimes.Add(MoveID, GetWorld()->GetTimeSeconds());
+	LastAttack = MoveID;
+	++AttackCount;
 	const auto* Choice = Set->Attacks.FindByPredicate([MoveID](const auto& Entry) { return Entry.MoveID == MoveID; });
 	Recovery = Choice ? Choice->Recovery : 0.f;
 }
@@ -97,6 +115,8 @@ float AGhostBossCharacter::AttackRecovery() const
 void AGhostBossCharacter::ResetAI()
 {
 	LastAttackTimes.Reset();
+	LastAttack = NAME_None;
+	AttackCount = 0;
 	Recovery = 0.f;
 	Super::ResetAI();
 }

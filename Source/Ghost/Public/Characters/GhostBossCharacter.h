@@ -27,5 +27,7 @@ public:
 
 private:
 	TMap<FName, double> LastAttackTimes;
+	FName LastAttack;
+	int32 AttackCount = 0;
 	float Recovery = 0.f;
 };

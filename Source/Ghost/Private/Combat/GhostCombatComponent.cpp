@@ -108,8 +108,16 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 	{
 		if ((bAir && bAirDodged) || (Active && Active->DodgeFrom < 0)) return;
 	}
-	else if (Active && !(Active->LinkFrom >= 0 && (bShoot ? Equipment->Ranged() : SelectedSet()) != ActiveSet) && !Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
-		{ return B.Command == Command && Frame <= B.End; })) return;
+	else if (Active)
+	{
+		const auto* Destination = bShoot ? Equipment->Ranged() : SelectedSet();
+		if (Destination != ActiveSet)
+		{
+			if (Active->LinkFrom < 0) return;
+		}
+		else if (!Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
+			{ return B.Command == Command && Frame <= B.End; })) return;
+	}
 
 	const FVector Direction = Character->IsA<AGhostCharacter>()
 		? CastChecked<AGhostCharacter>(Character)->GetCombatDirection() : Character->GetLastMovementInputVector();
@@ -144,13 +152,7 @@ bool UGhostCombatComponent::Consume(float From)
 	else if (!Active || Set != ActiveSet)
 	{
 		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
-		if (bShoot)
-		{
-			const FVector Forward = Character->GetControlRotation().Vector().GetSafeNormal2D();
-			const bool bRetreat = Pending.Direction.Dot(Forward) < -.5;
-			Next = bAir ? Set->AirLight : (bRetreat ? Set->GroundHeavy : Set->GroundLight);
-		}
-		else if (Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		if (bShoot || Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
 		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
 	}
 	else
@@ -165,7 +167,7 @@ bool UGhostCombatComponent::Consume(float From)
 		}
 	}
 	if (Next.IsNone()) return false;
-	if (bShoot && Active && !bAir && Pending.Direction.Dot(Character->GetControlRotation().Vector().GetSafeNormal2D()) < -.5)
+	if (bShoot && !bAir && Targeting && Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)
 		Next = Set->GroundHeavy;
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
@@ -459,7 +461,8 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 	{
 		InterruptMove();
 		Movement->StopMovementImmediately();
-		if (const FName* Death = MoveSet->Reactions.Moves.Find(EGhostReactionType::Death)) TryStartMove(*Death);
+		if (MoveSet)
+			if (const FName* Death = MoveSet->Reactions.Moves.Find(EGhostReactionType::Death)) TryStartMove(*Death);
 		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
 		Freeze(Hit.HitStop);
 		return true;
@@ -654,7 +657,12 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 			const auto* Loop = Active->Action == EGhostAction::DiveStart ? ActiveSet->Find(Active->FollowUp) : Active;
 			if (!Loop || !StartMove(ActiveSet, Loop->FollowUp)) InterruptMove();
 		}
-		else if (Active && Active->bAir) InterruptMove();
+		else if (Active && Active->bAir)
+		{
+			const bool bContinueFire = bShootDown;
+			InterruptMove();
+			bShootDown = bContinueFire;
+		}
 	}
 	bWasAir = bAir;
 	StunRemaining = FMath::Max(0.f, StunRemaining - Delta);
@@ -668,6 +676,10 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		Pending.Remaining -= Delta;
 		if (Pending.Remaining < -UE_SMALL_NUMBER) Pending = {};
 	}
+	// A held trigger outlives the short tap buffer, including when pressed during a melee windup.
+	if (bShootDown && !IsStunned() && Pending.Input == EGhostCommand::None &&
+		(!Active || (Active->Action != EGhostAction::Shoot && Active->LinkFrom >= 0 && Frame >= Active->LinkFrom)))
+		SubmitCommand(EGhostCommand::Shoot);
 	if (Active) TickMove(Delta);
 	if (Target.IsValid())
 	{
@@ -685,6 +697,7 @@ FString UGhostCombatComponent::DebugString() const
 		for (const auto& H : Active->Hits) Windows += FString::Printf(TEXT(" hit %d-%d"), H.Start, H.End);
 		if (!Active->Branches.IsEmpty()) Windows += FString::Printf(TEXT(" link %d-%d"), Active->Branches[0].Start, Active->Branches[0].End);
 		Windows += FString::Printf(TEXT(" dodge %d"), Active->DodgeFrom);
+		if (Active->LinkFrom >= 0) Windows += FString::Printf(TEXT(" swap %d"), Active->LinkFrom);
 		if (bPerfectDodge) Windows += TEXT(" PERFECT DODGE");
 	}
 	return FString::Printf(TEXT("%s f%.1f | %s %.0fms | %s%s%s | stun %.2f stop %.2f"),

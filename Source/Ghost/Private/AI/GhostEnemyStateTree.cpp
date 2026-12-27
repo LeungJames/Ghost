@@ -128,7 +128,24 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 	{
 		if (Data.bStartedPunch)
 		{
-			return Enemy->Combat->IsBusy() ? EStatus::Running : EStatus::Succeeded;
+			if (!Enemy->Combat->IsBusy()) return EStatus::Succeeded;
+			if (Enemy->WindupTurnRate > 0.f && !Enemy->Combat->IsFrozen())
+			{
+				const auto* Move = Enemy->Combat->CurrentSet()->Find(Enemy->Combat->CurrentMove());
+				if (Move && !Move->Hits.IsEmpty())
+				{
+					// Direction must already be stable throughout the predictive dodge window.
+					const float FPS = Move->FPS() * Move->Rate;
+					const float Lock = FMath::Min(Move->StartFrame + Move->TravelDelay * FPS, Move->Hits[0].Start - .25f * FPS);
+					if (Enemy->Combat->GetFrame() < Lock)
+					{
+						const float Desired = (Target->GetActorLocation() - Enemy->GetActorLocation()).Rotation().Yaw;
+						const float Yaw = FMath::FixedTurn(Enemy->GetActorRotation().Yaw, Desired, Enemy->WindupTurnRate * DeltaTime);
+						Enemy->SetActorRotation(FRotator(0, Yaw, 0));
+					}
+				}
+			}
+			return EStatus::Running;
 		}
 		const FName Attack = GhostEnemy::FindAttack(*AI, *Enemy, Target);
 		if (Attack.IsNone())
@@ -141,7 +158,7 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 		Enemy->SetActorRotation(FRotator(0.f, Yaw, 0.f));
 		if (FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, DesiredYaw)) <= 8.f)
 		{
-			// Commit before the windup so a sidestep can evade the entire attack.
+			// Begin the chosen windup. Once committed, the step cannot follow a sidestep.
 			Data.bStartedPunch = Enemy->Combat->TryStartMove(Attack);
 			if (!Data.bStartedPunch)
 			{

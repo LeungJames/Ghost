@@ -3,6 +3,9 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
+#include "Engine/DirectionalLight.h"
+#include "Components/DirectionalLightComponent.h"
+#include "EngineUtils.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -22,6 +25,8 @@ AGhostEclipseArena::AGhostEclipseArena()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickGroup = TG_PostUpdateWork;
+	RippleSettings.Add(TEXT("Fist.Land"), FVector2D(265,.45));
+	RippleSettings.Add(TEXT("Fist.Breaker"), FVector2D(185,.32));
 	RippleSettings.Add(TEXT("Katana.Air.DiveLand"), FVector2D(300,.45));
 	RippleSettings.Add(TEXT("Katana.Ground.Heavy"), FVector2D(200,.35));
 	RippleSettings.Add(TEXT("Katana.Ground.Finisher"), FVector2D(150,.28));
@@ -59,6 +64,13 @@ AGhostEclipseArena::AGhostEclipseArena()
 void AGhostEclipseArena::BeginPlay()
 {
 	Super::BeginPlay();
+	// Older Eclipse maps predate explicit forward-light priorities. Use the shadow key for translucency.
+	for (TActorIterator<ADirectionalLight> Light(GetWorld()); Light; ++Light)
+	{
+		auto* Sun = Light->FindComponentByClass<UDirectionalLightComponent>();
+		if (Sun && Sun->CastShadows && Sun->ForwardShadingPriority == 0)
+			Sun->SetForwardShadingPriority(1);
+	}
 	Ground = Mirror->CreateDynamicMaterialInstance(0);
 	for (auto& C : Limits) Barriers.Add(C->CreateDynamicMaterialInstance(0));
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>())

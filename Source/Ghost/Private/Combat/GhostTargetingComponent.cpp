@@ -84,6 +84,15 @@ ACharacter* UGhostTargetingComponent::SelectTarget(FVector Direction, bool bRang
 	return Best;
 }
 
+FRotator UGhostTargetingComponent::MovementRotation() const
+{
+	const auto* Fighter = CastChecked<ACharacter>(GetOwner());
+	const auto* Focus = GetLockedTarget();
+	const double Yaw = Focus ? (Focus->GetActorLocation() - Fighter->GetActorLocation()).Rotation().Yaw
+		: Fighter->GetControlRotation().Yaw;
+	return FRotator(0, Yaw, 0);
+}
+
 void UGhostTargetingComponent::ToggleLock()
 {
 	if (IsComponentTickEnabled())
@@ -142,7 +151,11 @@ void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActo
 	const float Height = FMath::Max(0.f, Enemy->GetSimpleCollisionHalfHeight() - Player->GetSimpleCollisionHalfHeight());
 	const double Yaw = Distance > 1.f ? Offset.Rotation().Yaw : PC->GetControlRotation().Yaw;
 	const float Pitch = FMath::Clamp(-13.f + FMath::RadiansToDegrees(FMath::Atan2(float(Offset.Z), Distance + 400.f)), -35.f, 5.f);
-	PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), FRotator(Pitch,Yaw,0), Delta, 12.f));
+	// Frame the pair at an angle in close quarters. Input stays relative to the opponent.
+	const float Orbit = FMath::GetMappedRangeValueClamped(FVector2D(110, 750), FVector2D(49, 14), Distance);
+	const float Bias = FMath::Min(100.f, Distance * .46f * FMath::Sin(FMath::DegreesToRadians(Orbit)));
+	const FRotator View(Pitch, Yaw - Orbit, 0);
+	PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), View, Delta, 12.f));
 	if (const auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>(); Combat && !Combat->IsBusy())
 	{
 		const double Facing = FMath::FixedTurn(Player->GetActorRotation().Yaw, Yaw, 720. * Delta);
@@ -152,7 +165,8 @@ void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActo
 	{
 		const float Extra = FMath::Clamp(Height * 1.45f + Distance * .075f, 0.f, 320.f);
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, RestLength + Extra, Delta, 6.f);
-		const FVector Raised = RestOffset + FVector::UpVector * FMath::Min(95.f, 28.f + Height * .4f);
+		const FVector Raised = RestOffset + FVector::UpVector * FMath::Min(95.f, 28.f + Height * .4f)
+			+ View.RotateVector(FVector::RightVector) * Bias;
 		Boom->TargetOffset = FMath::VInterpTo(Boom->TargetOffset, Raised, Delta, 6.f);
 	}
 }

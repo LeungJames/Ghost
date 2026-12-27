@@ -6,6 +6,7 @@ bool BuildGhostArsenal();
 bool BuildGhostGuns();
 bool BuildGhostGuards();
 bool BuildGhostBoss();
+bool BuildGhostBossGym();
 bool BuildGhostCameraAssets();
 bool BuildGhostEnemyAssets();
 bool BuildGhostGymAssets();
@@ -19,6 +20,13 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		ArenaCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildBossGym"),
+			TEXT("Create the Warden duel in a separate Eclipse map."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostGuards() && BuildGhostGuns() && BuildGhostArsenal() && BuildGhostBoss() && BuildGhostBossGym();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildBossGym %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		BossCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildBoss"),
 			TEXT("Add missing Warden animation and attack assets."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -66,6 +74,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> ArenaCommand;
 	TUniquePtr<FAutoConsoleCommand> BossCommand;
 	TUniquePtr<FAutoConsoleCommand> ArsenalCommand;
 	TUniquePtr<FAutoConsoleCommand> EclipseCommand;

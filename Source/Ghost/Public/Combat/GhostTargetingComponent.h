@@ -17,6 +17,7 @@ public:
 
 	UFUNCTION(BlueprintCallable) void ToggleLock();
 	UFUNCTION(BlueprintCallable) void ResetLock();
+	FRotator MovementRotation() const;
 	UFUNCTION(BlueprintPure) ACharacter* GetLockedTarget() const;
 	ACharacter* SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous) const;
 

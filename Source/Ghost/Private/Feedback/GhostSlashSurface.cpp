@@ -1,6 +1,7 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "GameFramework/Character.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Kismet/GameplayStatics.h"
@@ -64,7 +65,7 @@ namespace GhostSlash
 
 void UGhostWeaponFXComponent::DrawSurface()
 {
-	const auto& Style = Combat->MoveSet->Style;
+	const auto& Style = Combat->CurrentSet()->Style;
 	if (!Style.Slash || !Style.Glow) return;
 	if (!Surface)
 	{
@@ -79,7 +80,8 @@ void UGhostWeaponFXComponent::DrawSurface()
 		Surface->RegisterComponent();
 	}
 	GhostSlash::FBatch Ink, Light;
-	const FLinearColor Ice(.43f,.94f,1.f), Blue(.013f,.095f,1.f);
+	const FLinearColor EdgeColor = FMath::Lerp(Style.Tint, FLinearColor::White, .45f);
+	const FLinearColor Core = Style.Tint * Style.Tint * Style.Tint;
 	const float Duration = FMath::Max(.01f, Swing.TrailSeconds);
 	// A thin ribbon follows exactly the evaluated blade even if the primary arc is off.
 	for (int32 I = 0; I < Trail.Num(); ++I)
@@ -89,7 +91,7 @@ void UGhostWeaponFXComponent::DrawSurface()
 		const float Fade = A * FMath::Min(1.f, I / 2.f);
 		Ink.Point(FMath::Lerp(Edge.Base,Edge.Tip,.48), Style.Tint, 0);
 		Ink.Point(FMath::Lerp(Edge.Base,Edge.Tip,.91), Style.Tint, Fade * .33f);
-		Ink.Point(Edge.Tip, Ice, Fade * .75f);
+		Ink.Point(Edge.Tip, EdgeColor, Fade * .75f);
 		if (I) Ink.Bridge(3);
 	}
 	if (ArcAge >= 0)
@@ -98,7 +100,7 @@ void UGhostWeaponFXComponent::DrawSurface()
 		const float Alpha = 1.f - FMath::SmoothStep(.34f,1.f,Age);
 		const float Head = FMath::Min(1.f, .45f + Age * 2.65f);
 		const float Tail = FMath::Max(0.f, Age * 1.16f - .57f);
-		const float Radius = Swing.ReachScale * 141.f;
+		const float Radius = Swing.ReachScale * 141.f * OwnerCharacter->GetMesh()->GetComponentScale().GetAbsMax();
 		// Tapered fan, split luminous edge and a few torn filaments. Axis follows
 		// the attack plane from the move asset. Shape is independent of hit radius.
 		for (int32 I = 0; I <= 54; ++I)
@@ -112,14 +114,14 @@ void UGhostWeaponFXComponent::DrawSurface()
 			const FVector Tip = ArcOrigin + Radial * R;
 			const float Noise = FMath::Sin(89*U + Age*28) * FMath::Cos(27*U - Age*13);
 			const float A = Alpha * FMath::Min(1.f,Weight * 5);
-			Ink.Point(Tip - Radial*Width*(1.1 + .24*Noise), Blue, 0);
-			Ink.Point(Tip - Radial*Width*.64, Blue, A*.42f);
+			Ink.Point(Tip - Radial*Width*(1.1 + .24*Noise), Core, 0);
+			Ink.Point(Tip - Radial*Width*.64, Core, A*.42f);
 			Ink.Point(Tip - Radial*Width*.27, Style.Tint, A*.85f);
-			Ink.Point(Tip - Radial*Width*.09, Ice, A);
+			Ink.Point(Tip - Radial*Width*.09, EdgeColor, A);
 			Ink.Point(Tip, FLinearColor::White, A);
 			Ink.Point(Tip + Radial*3, Style.Tint, 0);
 			Light.Point(Tip - Radial*Width*.50, Style.Tint, 0);
-			Light.Point(Tip, Ice, A*.84f);
+			Light.Point(Tip, EdgeColor, A*.84f);
 			Light.Point(Tip + Radial*9, Style.Tint, 0);
 			if (I) { Ink.Bridge(6); Light.Bridge(3); }
 		}
@@ -134,7 +136,7 @@ void UGhostWeaponFXComponent::DrawSurface()
 				const FVector P = ArcOrigin + Radial * (Radius + 12.f - K*6.f + Age * 22.f + 5.f*T);
 				const float A = Alpha * FMath::Sin(T*UE_PI) * (1.f - FMath::SmoothStep(.94f,1.05f,U));
 				Light.Point(P, Style.Tint, A);
-				Light.Point(P + Radial * (1.9f*A), Ice, A);
+				Light.Point(P + Radial * (1.9f*A), EdgeColor, A);
 				if (I) Light.Bridge(2);
 			}
 		}
@@ -143,6 +145,7 @@ void UGhostWeaponFXComponent::DrawSurface()
 	const FVector ToView = Cam ? -Cam->GetCameraRotation().Vector() : -GetOwner()->GetActorForwardVector();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, ToView).GetSafeNormal();
 	const FVector Up = FVector::CrossProduct(ToView, Right).GetSafeNormal();
+	const FLinearColor Ice(.43f,.94f,1.f);
 	for (const FContact& Hit : Contacts)
 	{
 		const float Age = Hit.Age, S = Hit.Size;

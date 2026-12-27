@@ -3,12 +3,47 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostPoiseComponent.h"
+#include "Combat/GhostTargetingComponent.h"
+#include "Characters/GhostBossCharacter.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+
+namespace GhostHUD
+{
+	static FString WeaponLabel(const APawn& Player)
+	{
+		const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
+		const auto* Melee = Combat ? Combat->SelectedSet() : nullptr;
+		if (!Melee || Melee->DisplayName.IsNone()) return TEXT("KATANA");
+		const auto* Source = Combat->CurrentSet();
+		const auto* Active = Source ? Source->Find(Combat->CurrentMove()) : nullptr;
+		if (Active && Active->Action == EGhostAction::Shoot)
+			return Source->DisplayName.ToString() + TEXT("  /  ") + Melee->DisplayName.ToString();
+		return Melee->DisplayName.ToString();
+	}
+}
+
+void AGhostGymHUD::DrawLock(const APawn& Player, float Unit)
+{
+	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();
+	const auto* Locked = Targeting ? Targeting->GetLockedTarget() : nullptr;
+	if (!Locked) return;
+	const FVector Point = Project(UGhostTargetingComponent::AimPoint(*Locked));
+	if (Point.Z <= 0.f) return;
+	for (const float X : {-1.f, 1.f})
+		for (const float Y : {-1.f, 1.f})
+		{
+			DrawLine(Point.X+X*4*Unit, Point.Y+Y*10*Unit, Point.X+X*10*Unit, Point.Y+Y*4*Unit,
+				FLinearColor(0,0,0,.72f), 4.f*Unit);
+			DrawLine(Point.X+X*4*Unit, Point.Y+Y*10*Unit, Point.X+X*10*Unit, Point.Y+Y*4*Unit,
+				FLinearColor(.65f,1.f,1.f), 1.6f*Unit);
+		}
+}
 
 void AGhostGymHUD::DrawHUD()
 {
@@ -66,7 +101,8 @@ void AGhostGymHUD::DrawHUD()
 		return Stats->IsDead();
 	};
 
-	const bool bPlayerDown = HealthBar(Player, TEXT("KATANA"), Jade, false);
+	DrawLock(*Player, Unit);
+	const bool bPlayerDown = HealthBar(Player, *GhostHUD::WeaponLabel(*Player), Jade, false);
 	const bool bEnemyDown = HealthBar(Enemy, TEXT("BOXER"), Coral, true);
 	const TCHAR* Status = bPlayerDown || bEnemyDown ? TEXT("K.O.   /   RESETTING")
 		: (Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING"));
@@ -77,13 +113,15 @@ void AGhostGymHUD::DrawHUD()
 	const auto* Movement = Player->GetMovementComponent();
 	const bool bInAir = Movement && (Movement->IsFalling() || Movement->IsFlying());
 	const FHint Hints[] = {
-		{ TEXT("LMB / X"), bInAir ? TEXT("Air slash") : TEXT("Light") },
+		{ TEXT("LMB / X"), bInAir ? TEXT("Air light") : TEXT("Light") },
 		{ TEXT("RMB / Y"), bInAir ? TEXT("Dive") : TEXT("Heavy") },
 		{ TEXT("CTRL / B"), bInAir ? TEXT("Air dodge") : TEXT("Dodge") },
 		{ TEXT("SPACE / A"), TEXT("Jump") },
 		{ TEXT("T / D-PAD LEFT"), TEXT("Toggle AI") }, { TEXT("R / D-PAD RIGHT"), TEXT("Reset") }
 	};
 	const float Left = Width * .5f - 480.f;
+	Rect(Width * .5f - 205.f, Height - 115.f, 410.f, 30.f, Panel);
+	Label(TEXT("Q / LB   Swap      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
 	Rect(Left, Height - 78.f, 960.f, 54.f, Panel);
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Hints); ++I)
 	{
@@ -173,6 +211,7 @@ void AGhostEclipseHUD::DrawHUD()
 	if (Mode == EMode::Hidden) return;
 
 	const bool bFull = Mode == EMode::Full;
+	const auto* Boss = Cast<AGhostBossCharacter>(Enemy);
 	const float Unit = FMath::Min(Canvas->SizeX / 1280.f, Canvas->SizeY / 720.f);
 	const float Width = Canvas->SizeX / Unit;
 	const float Height = Canvas->SizeY / Unit;
@@ -226,16 +265,29 @@ void AGhostEclipseHUD::DrawHUD()
 		}
 		Stroke(Outer, Y - 7.f, Outer + Sign * 7.f, Y - 22.f, Edge, 3.f);
 		Stroke(Outer + Sign * 6.f, Y - 7.f, Outer + Sign * 13.f, Y - 22.f, Color, 1.5f);
-		Label(bRight ? TEXT("BOXER") : TEXT("KATANA"), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
+		Label(bRight ? (Boss ? TEXT("WARDEN") : TEXT("BOXER")) : GhostHUD::WeaponLabel(*Player), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
 		Label(FString::Printf(TEXT("%.0f / %.0f"), Stats->Health, Stats->MaxHealth),
 			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
 	};
 	Bar(PlayerMeter, Health, false);
 	Bar(EnemyMeter, Enemy->Health, true);
 
+	DrawLock(*Player, Unit);
+	if (!bFull) Label(GhostHUD::WeaponLabel(*Player), 44.f, Y + 22.f, 14.f, Ice);
+	if (Boss)
+	{
+		const float End = Width - 44.f;
+		const float PY = Y + Thickness + 7.f;
+		const float PoiseWidth = Boss->Poise->GetRatio() * Length;
+		const FLinearColor Gold(1.f,.64f,.19f);
+		Rect(End - Length - 2.f, PY - 2.f, Length + 4.f, 9.f, Ink);
+		Rect(End - PoiseWidth, PY, PoiseWidth, 5.f, Gold);
+		Label(Boss->IsSecondPhase() ? TEXT("PHASE II") : TEXT("PHASE I"), End, PY + 19.f, 14.f, Rose, 1.f);
+		Label(Boss->Poise->IsBroken() ? TEXT("STAGGERED") : TEXT("POISE"), End-Length, PY + 19.f, 14.f, Gold);
+	}
 	const bool bDown = Health->IsDead() || Enemy->Health->IsDead();
 	const TCHAR* Status = bDown ? TEXT("K.O.   /   RESETTING")
-		: Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING");
+		: Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : Boss ? TEXT("DUEL") : TEXT("SPARRING");
 	const float SY = bFull ? 40.f : 30.f;
 	Label(Status, Center, SY, bFull ? 16.f : 14.f, bDown ? Rose : White, .5f);
 	if (!bFull) return;
@@ -252,15 +304,18 @@ void AGhostEclipseHUD::DrawHUD()
 	const bool bAir = Movement && Movement->IsFalling();
 	struct FHint { const TCHAR* Key; const TCHAR* Action; };
 	const FHint Hints[] = {
-		{TEXT("LMB / X"), bAir ? TEXT("Air slash") : TEXT("Light")},
+		{TEXT("LMB / X"), bAir ? TEXT("Air light") : TEXT("Light")},
 		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
 		{TEXT("CTRL / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
 		{TEXT("SPACE / A"), TEXT("Jump")},
+		{TEXT("Q / LB"), TEXT("Swap")},
+		{TEXT("F / RT"), TEXT("Shoot")},
+		{TEXT("MMB / RS"), TEXT("Lock")},
 		{TEXT("T / D-PAD LEFT"), TEXT("Toggle AI")},
 		{TEXT("R / D-PAD RIGHT"), TEXT("Reset")},
 		{TEXT("H / D-PAD UP"), TEXT("HUD")}
 	};
-	constexpr float Cell = 138.f;
+	constexpr float Cell = 119.f;
 	constexpr float Strip = Cell * UE_ARRAY_COUNT(Hints);
 	const float Left = Center - Strip * .5f;
 	Rect(Left, Height - 72.f, Strip, 48.f, FLinearColor(.006f,.009f,.018f,.74f * Alpha));

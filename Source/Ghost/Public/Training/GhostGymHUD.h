@@ -12,6 +12,8 @@ class GHOST_API AGhostGymHUD : public AHUD
 public:
 	virtual void DrawHUD() override;
 	virtual void ShowDebugInfo(float& YL, float& YPos) override;
+protected:
+	void DrawLock(const APawn& Player, float Unit);
 };
 
 UCLASS()

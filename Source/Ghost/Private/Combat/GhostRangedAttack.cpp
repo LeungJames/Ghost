@@ -35,6 +35,11 @@ namespace GhostGun
 		{
 			const float Pitch = Shot.Bone == TEXT("hand_l") ? 1.035f : .965f;
 			UGameplayStatics::PlaySoundAtLocation(&Owner, Shot.ShotSound, Start, .86f, Pitch);
+#if !UE_BUILD_SHIPPING
+			if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
+				UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=0.860 pitch=%.3f"),
+					GFrameCounter, *Shot.ShotSound->GetName(), Pitch);
+#endif
 		}
 		if (!Shot.TracerMaterial) return;
 		// A short-lived world-space flash and tracer share a single additive mesh.

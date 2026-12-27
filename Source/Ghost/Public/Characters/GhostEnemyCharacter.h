@@ -34,6 +34,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="1", Units="cm"))
 	float PunchRange = 150.f;
 
+	/** Maximum degrees per second before the first step or telegraph lock, whichever comes first. */
+	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="0"))
+	float WindupTurnRate = 0.f;
+
 	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="0", Units="cm"))
 	float ChaseStopDistance = 115.f;
 

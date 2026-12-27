@@ -367,6 +367,7 @@ bool Populate(UWorld* World, UStaticMesh* Cube)
 		C->SetLightColor(Color);
 		C->SetIntensity(Intensity);
 		C->SetCastShadows(Shadows);
+		if (Shadows) C->SetForwardShadingPriority(1);
 	};
 	Sun(TEXT("Silver"),{-52,-38,0},{.72f,.85f,1},5.35f,true);
 	Sun(TEXT("Eclipse rim"),{-16,115,0},{1,.12f,.055f},4.8f,false);

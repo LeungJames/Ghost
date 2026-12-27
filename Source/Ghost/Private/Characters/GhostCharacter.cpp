@@ -12,6 +12,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/Controller.h"
 #include "EnhancedInputComponent.h"
+#include "EnhancedPlayerInput.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputActionValue.h"
 #include "Ghost/Ghost.h"
@@ -184,12 +185,13 @@ void AGhostCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		// Jumping
 		EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &AGhostCharacter::DoJumpStart);
 		EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &AGhostCharacter::DoJumpEnd);
-		BindCombatInputs(EnhancedInputComponent);
 
 		// Moving
 		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AGhostCharacter::Move);
 		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Completed, this, &AGhostCharacter::StopMoveInput);
 		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Canceled, this, &AGhostCharacter::StopMoveInput);
+
+		BindCombatInputs(EnhancedInputComponent);
 
 		// Looking
 		EnhancedInputComponent->BindAction(MouseLookAction, ETriggerEvent::Triggered, this, &AGhostCharacter::Look);
@@ -223,14 +225,11 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 {
 	if (GetController() != nullptr)
 	{
-		CombatDirection = FRotator(0, GetControlRotation().Yaw, 0).RotateVector(FVector(Forward, Right, 0)).GetSafeNormal2D();
+		const FRotator YawRotation = Targeting->MovementRotation();
+		CombatDirection = YawRotation.RotateVector(FVector(Forward, Right, 0)).GetSafeNormal2D();
 		if (Combat->IsBusy()) return;
 		// Select the gait before movement and animation tick on the first input frame.
 		GetCharacterMovement()->MaxWalkSpeed = IsWalkingSlowly() ? WalkSpeed : RunSpeed;
-		// find out which way is forward
-		const FRotator Rotation = GetController()->GetControlRotation();
-		const FRotator YawRotation(0, Rotation.Yaw, 0);
-
 		// get forward vector
 		const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
 
@@ -303,7 +302,18 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
 
-void AGhostCharacter::ShootPressed() { Combat->SubmitCommand(EGhostCommand::Shoot); }
+void AGhostCharacter::ShootPressed()
+{
+	// Started can run before the movement action's Triggered delegate on the same input frame.
+	const auto* PC = Cast<APlayerController>(Controller);
+	const auto* Input = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
+	if (Input && MoveAction)
+	{
+		const FVector2D Axis = Input->GetActionValue(MoveAction).Get<FVector2D>();
+		CombatDirection = Targeting->MovementRotation().RotateVector(FVector(Axis.Y, Axis.X, 0)).GetSafeNormal2D();
+	}
+	Combat->SubmitCommand(EGhostCommand::Shoot);
+}
 void AGhostCharacter::ShootReleased() { Combat->ReleaseShoot(); }
 void AGhostCharacter::ToggleLock() { Targeting->ToggleLock(); }
 void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }

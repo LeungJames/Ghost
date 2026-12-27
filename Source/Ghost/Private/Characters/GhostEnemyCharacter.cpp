@@ -19,6 +19,10 @@ AGhostEnemyCharacter::AGhostEnemyCharacter()
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	bUseControllerRotationYaw = false;
 	GetCapsuleComponent()->InitCapsuleSize(35.f, 90.f);
+	// A close lock can put the spring arm's probe inside a large opponent.
+	// Only scenery should push the camera forward.
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	GetMesh()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->bOrientRotationToMovement = true;
