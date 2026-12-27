@@ -1,9 +1,11 @@
 #include "GhostWeaponFXComponent.h"
 #include "GhostBoneImpactComponent.h"
 #include "GhostCombatComponent.h"
+#include "GhostPerfectDodgeSettings.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -17,6 +19,8 @@ UGhostWeaponFXComponent::UGhostWeaponFXComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+	Poses.SetNum(PerfectEchoSlot + 1);
+	PoseMaterials.SetNum(PerfectEchoSlot + 1);
 }
 
 void UGhostWeaponFXComponent::BeginPlay()
@@ -49,13 +53,21 @@ void UGhostWeaponFXComponent::AirChanged(bool bAir)
 	if (Combat && Combat->MoveSet) Play(bAir ? Combat->MoveSet->Style.Jump : Combat->MoveSet->Style.Land, .75f);
 }
 
-void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel)
+void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect)
 {
 	Swing = Move.Effects;
-	bSwingSound = bArcSpawned = false;
-	bEcho = Swing.bEcho || Travel > Combat->MoveSet->Style.EchoThreshold;
+	bSwingSound = Perfect != nullptr;
+	bArcSpawned = false;
+	bEcho = !Perfect && (Swing.bEcho || Travel > Combat->MoveSet->Style.EchoThreshold);
 	EchoCount = 0;
 	EchoCooldown = 0;
+	if (Perfect)
+	{
+		ResetPerfectDodge();
+		Play(Swing.Sound, 1.f, Swing.Pitch * .72f);
+		PerfectEchoAt = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, Perfect->EchoDelay);
+		PerfectEchoLifetime = Perfect->EchoLifetime;
+	}
 	if (bEcho) SpawnEcho();
 }
 
@@ -105,32 +117,67 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	}
 }
 
-void UGhostWeaponFXComponent::SpawnEcho()
+bool UGhostWeaponFXComponent::CapturePose(int32 Slot, const FLinearColor& Tint)
 {
 	const auto& Style = Combat->MoveSet->Style;
-	if (!Style.Silhouette || EchoCount >= 3) return;
+	if (!Style.Silhouette) return false;
 	auto* Mesh = OwnerCharacter->GetMesh();
-	if (!Poses.IsValidIndex(EchoCount))
+	if (!Poses[Slot])
 	{
 		auto* Pose = NewObject<UPoseableMeshComponent>(GetOwner());
 		auto* Mat = UMaterialInstanceDynamic::Create(Style.Silhouette, Pose);
-		Poses.Add(Pose);
-		PoseMaterials.Add(Mat);
+		Poses[Slot] = Pose;
+		PoseMaterials[Slot] = Mat;
 		Pose->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Pose->SetGenerateOverlapEvents(false);
 		Pose->SetCanEverAffectNavigation(false);
 		Pose->SetCastShadow(false);
 		Pose->SetSkinnedAssetAndUpdate(Mesh->GetSkeletalMeshAsset());
-		for (int32 Slot = 0; Slot < Pose->GetNumMaterials(); ++Slot) Pose->SetMaterial(Slot, Mat);
+		for (int32 Index = 0; Index < Pose->GetNumMaterials(); ++Index) Pose->SetMaterial(Index, Mat);
 		Pose->RegisterComponent();
 	}
-	auto* Pose = Poses[EchoCount].Get();
+	auto* Pose = Poses[Slot].Get();
 	Pose->SetWorldTransform(Mesh->GetComponentTransform());
 	Pose->CopyPoseFromSkeletalComponent(Mesh);
 	Pose->SetVisibility(true);
-	PoseMaterials[EchoCount]->SetVectorParameterValue(TEXT("Tint"), Style.Tint);
+	PoseMaterials[Slot]->SetVectorParameterValue(TEXT("Tint"), Tint);
+	return true;
+}
+
+void UGhostWeaponFXComponent::SpawnEcho()
+{
+	if (EchoCount >= MaxSwingEchoes || !CapturePose(EchoCount, Combat->MoveSet->Style.Tint)) return;
 	EchoAges[EchoCount++] = 0;
 	EchoCooldown = .052f;
+}
+
+void UGhostWeaponFXComponent::UpdatePerfectEcho()
+{
+	if (PerfectEchoLifetime <= 0.f) return;
+	const float Age = float(GetWorld()->GetTimeSeconds() - PerfectEchoAt);
+	if (Age < -UE_KINDA_SMALL_NUMBER) return;
+	if (Age >= PerfectEchoLifetime)
+	{
+		ResetPerfectDodge();
+		return;
+	}
+	// This tick runs after the mesh update. Copy once and leave the pose fixed in world space.
+	if (!Poses[PerfectEchoSlot] || !Poses[PerfectEchoSlot]->IsVisible())
+	{
+		if (!CapturePose(PerfectEchoSlot, FLinearColor(.36f, .92f, 1.f)))
+		{
+			ResetPerfectDodge();
+			return;
+		}
+	}
+	const float Fade = 1.f - FMath::SmoothStep(0.f, PerfectEchoLifetime, Age);
+	PoseMaterials[PerfectEchoSlot]->SetScalarParameterValue(TEXT("Opacity"), .68f * Fade);
+}
+
+void UGhostWeaponFXComponent::ResetPerfectDodge()
+{
+	PerfectEchoLifetime = 0.f;
+	if (IsValid(Poses[PerfectEchoSlot])) Poses[PerfectEchoSlot]->SetVisibility(false);
 }
 
 void UGhostWeaponFXComponent::Impact(const FGhostHitContext& Context, const UGhostImpactProfile* Profile)
@@ -174,6 +221,7 @@ void UGhostWeaponFXComponent::RestoreOverlay()
 void UGhostWeaponFXComponent::Reset()
 {
 	EndSwing();
+	ResetPerfectDodge();
 	for (auto& Pose : Poses) if (IsValid(Pose)) Pose->SetVisibility(false);
 	for (auto& System : Systems) if (System.IsValid()) System->DeactivateImmediate();
 	Systems.Reset();
@@ -199,11 +247,12 @@ void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActor
 		if (FlashLeft <= 0) RestoreOverlay();
 		else Overlay->SetScalarParameterValue(TEXT("Opacity"), .85f * FlashLeft / FlashDuration);
 	}
-	if (bEcho && EchoCount < 3 && !Combat->IsFrozen() && (EchoCooldown -= Delta) <= 0)
+	UpdatePerfectEcho();
+	if (bEcho && EchoCount < MaxSwingEchoes && !Combat->IsFrozen() && (EchoCooldown -= Delta) <= 0)
 		SpawnEcho();
-	for (int32 I = 0; I < Poses.Num(); ++I)
+	for (int32 I = 0; I < MaxSwingEchoes; ++I)
 	{
-		if (!Poses[I]->IsVisible()) continue;
+		if (!Poses[I] || !Poses[I]->IsVisible()) continue;
 		const float Fade = 1 - (EchoAges[I] += Delta) / .19f;
 		if (Fade <= 0) Poses[I]->SetVisibility(false);
 		else PoseMaterials[I]->SetScalarParameterValue(TEXT("Opacity"), .42f * Fade);

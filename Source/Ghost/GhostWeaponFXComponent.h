@@ -9,6 +9,7 @@ class UProceduralMeshComponent;
 class UPoseableMeshComponent;
 class UGhostCombatComponent;
 class ACharacter;
+struct FGhostPerfectDodgeSettings;
 
 /** Samples the attacker's evaluated pose and keeps short world-space effects alive through hit stop. */
 UCLASS(ClassGroup=Combat)
@@ -17,9 +18,10 @@ class GHOST_API UGhostWeaponFXComponent : public UActorComponent
 	GENERATED_BODY()
 public:
 	UGhostWeaponFXComponent();
-	void Start(const FGhostMoveDefinition& Move, float Travel);
+	void Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect = nullptr);
 	void Sample(const FGhostMoveDefinition& Move, float From, float To, bool Drawn);
 	void EndSwing();
+	void ResetPerfectDodge();
 	void Reset();
 	void Impact(const FGhostHitContext& Context, const UGhostImpactProfile* Profile);
 	void Draw(bool bDraw);
@@ -50,11 +52,18 @@ private:
 	TArray<TWeakObjectPtr<class UNiagaraComponent>> Systems;
 	FVector ArcOrigin, Forward, Side;
 	float ArcAge = -1.f, FlashLeft = 0.f, FlashDuration = 0.f;
-	float EchoAges[3] = {}, EchoCooldown = 0.f;
+	// Keep the longer perfect-dodge pose separate so later attacks can reuse all three swing poses.
+	static constexpr int32 MaxSwingEchoes = 3;
+	static constexpr int32 PerfectEchoSlot = MaxSwingEchoes;
+	float EchoAges[MaxSwingEchoes] = {}, EchoCooldown = 0.f;
+	double PerfectEchoAt = 0.;
+	float PerfectEchoLifetime = 0.f;
 	int32 EchoCount = 0;
 	bool bSwingSound = false, bEcho = false, bHasGeometry = false, bArcSpawned = false;
 	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f);
+	bool CapturePose(int32 Slot, const FLinearColor& Tint);
 	void SpawnEcho();
+	void UpdatePerfectEcho();
 	void DrawSurface();
 	void RestoreOverlay();
 };

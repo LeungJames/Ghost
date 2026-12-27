@@ -3,6 +3,7 @@
 #include "Ghost.h"
 #include "GhostCharacter.h"
 #include "GhostCombatFeedbackComponent.h"
+#include "GhostEnemyCharacter.h"
 #include "GhostHealthComponent.h"
 #include "GhostHitDetectionComponent.h"
 #include "GhostWeaponFXComponent.h"
@@ -14,6 +15,7 @@
 #include "Core/CameraRigAsset.h"
 #include "Core/CameraShakeAsset.h"
 #include "Engine/OverlapResult.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/RootMotionSource.h"
 #include "GameFramework/HUD.h"
@@ -191,6 +193,35 @@ void UGhostCombatComponent::SetDrawn(bool bDraw)
 	Trace->ResetTrace();
 }
 
+bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSettings& Settings)
+{
+	if (!Character->IsPlayerControlled() || Settings.WindowSeconds <= 0.f) return false;
+
+	// Query live moves only on dodge start. A cancelled montage can never leave a stale threat.
+	bool bEvaded = false;
+	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		const auto* Source = It->Combat.Get();
+		if (!Source || !Source->Active || Source->Active->Hits.IsEmpty() || !Source->Montage ||
+			!Source->MoveSet || !Source->Trace || Source->IsStunned() || Source->IsFrozen()) continue;
+		const auto* Anim = It->GetMesh()->GetAnimInstance();
+		if (!Anim || !Anim->Montage_IsPlaying(Source->Montage)) continue;
+
+		const auto& Move = *Source->Active;
+		const float FPS = Move.FPS();
+		const float CurrentFrame = Anim->Montage_GetPosition(Source->Montage) * FPS;
+		const float PlaybackFPS = FPS * Anim->Montage_GetEffectivePlayRate(Source->Montage);
+		for (int32 Index = 0; Index < Move.Hits.Num(); ++Index)
+		{
+			if (!Settings.IsInWindow(Move.Hits[Index].Start - CurrentFrame, PlaybackFPS)) continue;
+			if (!Source->Trace->WouldHit(*Source->MoveSet, Move, Index, CurrentFrame, *Character)) continue;
+			Source->Trace->MarkEvaded(Index, Character);
+			bEvaded = true;
+		}
+	}
+	return bEvaded;
+}
+
 bool UGhostCombatComponent::TryStartMove(FName ID)
 {
 	if (!MoveSet || !Movement || !Health) return false;
@@ -211,7 +242,7 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 	Active = &Playing;
 	Frame = float(Move->StartFrame);
 	bConfirmed = bChase = false;
-	Trace->ResetTrace();
+	Trace->ResetAttack();
 	const bool bAim = !bReaction && !Move->Hits.IsEmpty() && Character->IsA<AGhostCharacter>();
 	if (bAim)
 	{
@@ -238,6 +269,13 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 	if (Kind == EGhostAction::AirStrike) ++AirHits;
 	if (Kind == EGhostAction::Dodge)
 	{
+		bPerfectDodge = EvadeIncomingAttacks(MoveSet->PerfectDodge);
+		if (bPerfectDodge)
+		{
+			Playing.InvulnerableSeconds = FMath::Max(Playing.InvulnerableSeconds, MoveSet->PerfectDodge.InvulnerableSeconds);
+			if (auto* Feedback = Character->FindComponentByClass<UGhostCombatFeedbackComponent>())
+				Feedback->PlayPerfectDodge(MoveSet->PerfectDodge);
+		}
 		if (bAir) bAirDodged = true;
 		SetHang(0);
 		SetDrawn(false);
@@ -267,8 +305,10 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 		else if (!bWarped && Move->Distance > 0)
 			Dash(Character->GetActorForwardVector(), Move->Distance, Move->TravelSeconds, Move->StrengthCurve);
 	}
-	if (FX) FX->Start(*Move, bWarped ? Warp->GetTravelDistance() : Move->Distance);
+	if (FX) FX->Start(*Move, bWarped ? Warp->GetTravelDistance() : Move->Distance,
+		bPerfectDodge ? &MoveSet->PerfectDodge : nullptr);
 	OnMoveStarted.Broadcast(ID);
+	if (bPerfectDodge) OnPerfectDodge.Broadcast();
 	return true;
 }
 
@@ -278,6 +318,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 	const FName ID = Active->ID;
 	const float Blend = Active->BlendOut;
 	Active = nullptr;
+	bPerfectDodge = false;
 	if (Warp) Warp->Stop();
 	if (FX) FX->EndSwing();
 	if (MotionID)
@@ -299,13 +340,14 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 		SetDrawn(false);
 		if (!Movement->IsFalling()) Target.Reset();
 	}
-	Trace->ResetTrace();
+	Trace->ResetAttack();
 	OnMoveEnded.Broadcast(ID);
 }
 
 void UGhostCombatComponent::InterruptMove()
 {
 	Thaw();
+	if (FX) FX->ResetPerfectDodge();
 	if (BoneImpact) BoneImpact->ResetImpact();
 	FinishMove(false);
 	Pending = {};
@@ -501,6 +543,7 @@ void UGhostCombatComponent::TickMove(float Delta)
 void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
+	if (bPerfectDodge && (Health->IsDead() || !Character->IsPlayerControlled())) InterruptMove();
 	if (IsFrozen())
 	{
 		if (FreezeStarted == GFrameCounter) return;
@@ -567,6 +610,7 @@ FString UGhostCombatComponent::DebugString() const
 		for (const auto& H : Active->Hits) Windows += FString::Printf(TEXT(" hit %d-%d"), H.Start, H.End);
 		if (!Active->Branches.IsEmpty()) Windows += FString::Printf(TEXT(" link %d-%d"), Active->Branches[0].Start, Active->Branches[0].End);
 		Windows += FString::Printf(TEXT(" dodge %d"), Active->DodgeFrom);
+		if (bPerfectDodge) Windows += TEXT(" PERFECT DODGE");
 	}
 	return FString::Printf(TEXT("%s f%.1f | %s %.0fms | %s%s%s | stun %.2f stop %.2f"),
 		*CurrentMove().ToString(), Frame, *UEnum::GetValueAsString(Pending.Input), Pending.Remaining*1000,

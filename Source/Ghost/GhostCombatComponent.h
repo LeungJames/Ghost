@@ -17,6 +17,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FGhostNativeContactEvent, const FGhostHitCon
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGhostContactEvent, const FGhostHitContext&, Contact);
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGhostMoveEvent, FName, ID);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGhostPerfectDodgeEvent);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGhostImpactEvent, AActor*, Other, float, Damage);
 
 UCLASS(ClassGroup=Combat, meta=(BlueprintSpawnableComponent))
@@ -28,6 +29,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category=Combat) TObjectPtr<UGhostMoveSetDataAsset> MoveSet;
 	UPROPERTY(BlueprintAssignable) FGhostMoveEvent OnMoveStarted;
 	UPROPERTY(BlueprintAssignable) FGhostMoveEvent OnMoveEnded;
+	/** Fired once per successful dodge even if several attacks would connect. */
+	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnPerfectDodge;
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnHit;
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnReceivedHit;
 	UPROPERTY(BlueprintAssignable) FGhostContactEvent OnContact;
@@ -40,6 +43,7 @@ public:
 	UFUNCTION(BlueprintCallable) bool ReceiveHit(AActor* Attacker, const FGhostHitWindow& Hit);
 	UFUNCTION(BlueprintCallable) void ResetCombat();
 	UFUNCTION(BlueprintPure) bool IsBusy() const;
+	UFUNCTION(BlueprintPure) bool IsPerfectDodging() const { return bPerfectDodge; }
 	UFUNCTION(BlueprintPure) bool IsStunned() const;
 	UFUNCTION(BlueprintPure) bool IsFrozen() const { return FreezeRemaining > 0; }
 	UFUNCTION(BlueprintPure) FName CurrentMove() const { return Active ? Active->ID : NAME_None; }
@@ -76,6 +80,7 @@ private:
 	uint32 HeavyPress = 0, MovePress = 0;
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
+	bool bPerfectDodge = false;
 	int32 AirHits = 0;
 	float Frame = 0, StunRemaining = 0, FreezeRemaining = 0, HangRemaining = 0;
 	float NormalGravity = 1;
@@ -85,6 +90,7 @@ private:
 	bool bMovementWasEnabled = true, bWasPaused = false;
 
 	void FinishMove(bool bChain);
+	bool EvadeIncomingAttacks(const FGhostPerfectDodgeSettings& Settings);
 	void SetDrawn(bool bDraw);
 	void SetHang(float Duration, float Speed = 0);
 	void BeginDive(float Speed, bool bCarryTarget);

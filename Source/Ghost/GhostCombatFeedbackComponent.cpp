@@ -1,14 +1,19 @@
 #include "GhostCombatFeedbackComponent.h"
 
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Core/CameraRigAsset.h"
 #include "Core/CameraShakeAsset.h"
 #include "Engine/World.h"
 #include "GameFramework/GameplayCameraRigComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "GameFramework/WorldSettings.h"
 #include "Ghost.h"
 #include "GhostCharacter.h"
+#include "GhostPerfectDodgeCameraModifier.h"
+#include "GhostPerfectDodgeSettings.h"
+#include "GhostWeaponFXComponent.h"
 #include "TimerManager.h"
 
 UGhostCombatFeedbackComponent::UGhostCombatFeedbackComponent()
@@ -32,6 +37,7 @@ void UGhostCombatFeedbackComponent::BeginPlay()
 void UGhostCombatFeedbackComponent::OnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController)
 {
 	ReleaseCamera();
+	if (auto* FX = Pawn->FindComponentByClass<UGhostWeaponFXComponent>()) FX->ResetPerfectDodge();
 	APlayerController* Player = Cast<APlayerController>(NewController);
 	AGhostCharacter* Character = Cast<AGhostCharacter>(Pawn);
 	if (!bUseGameplayCamera || !Character || !Player || !Player->IsLocalPlayerController())
@@ -111,8 +117,62 @@ void UGhostCombatFeedbackComponent::BlendOutModifier()
 	}
 }
 
+void UGhostCombatFeedbackComponent::PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings)
+{
+	const auto* Pawn = Cast<APawn>(GetOwner());
+	auto* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (!Player || !Player->IsLocalPlayerController()) return;
+
+	// Both effects use game seconds, including the slow portion of the FOV pulse.
+	EndSlowMotion();
+	RemoveDodgeCamera();
+	UWorld* World = GetWorld();
+	if (Settings.SlowMoSeconds > 0.f && Settings.TimeDilation > 0.f && Settings.TimeDilation < 1.f)
+	{
+		AWorldSettings* WorldSettings = World->GetWorldSettings();
+		SlowWorld = WorldSettings;
+		OriginalTimeDilation = WorldSettings->TimeDilation;
+		AppliedTimeDilation = WorldSettings->SetTimeDilation(OriginalTimeDilation * Settings.TimeDilation);
+		World->GetTimerManager().SetTimer(SlowMotionTimer, this, &UGhostCombatFeedbackComponent::EndSlowMotion,
+			Settings.SlowMoSeconds, false);
+	}
+
+	if (APlayerCameraManager* Manager = Player->PlayerCameraManager;
+		IsValid(Manager) && Settings.FOVSeconds > 0.f && Settings.FOVBoost != 0.f)
+	{
+		DodgeCamera = Cast<UGhostPerfectDodgeCameraModifier>(
+			Manager->AddNewCameraModifier(UGhostPerfectDodgeCameraModifier::StaticClass()));
+		if (DodgeCamera)
+		{
+			DodgeCamera->Start(Settings.FOVBoost, Settings.FOVSeconds);
+			World->GetTimerManager().SetTimer(DodgeCameraTimer, this, &UGhostCombatFeedbackComponent::RemoveDodgeCamera,
+				Settings.FOVSeconds, false);
+		}
+	}
+}
+
+void UGhostCombatFeedbackComponent::EndSlowMotion()
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(SlowMotionTimer);
+	// Another system may have taken control of time dilation since this dodge began.
+	if (SlowWorld.IsValid() && SlowWorld->TimeDilation == AppliedTimeDilation)
+	{
+		SlowWorld->SetTimeDilation(OriginalTimeDilation);
+	}
+	SlowWorld.Reset();
+}
+
+void UGhostCombatFeedbackComponent::RemoveDodgeCamera()
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(DodgeCameraTimer);
+	if (IsValid(DodgeCamera)) DodgeCamera->Stop();
+	DodgeCamera = nullptr;
+}
+
 void UGhostCombatFeedbackComponent::ResetFeedback()
 {
+	EndSlowMotion();
+	RemoveDodgeCamera();
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(ModifierTimer);

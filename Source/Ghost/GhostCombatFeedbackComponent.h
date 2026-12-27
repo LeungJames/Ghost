@@ -9,9 +9,12 @@
 
 class AController;
 class APawn;
+class AWorldSettings;
 class UCameraRigAsset;
 class UCameraShakeAsset;
 class UGameplayCameraRigComponent;
+class UGhostPerfectDodgeCameraModifier;
+struct FGhostPerfectDodgeSettings;
 
 /** Local visual feedback. The character's spring arm remains responsible for input and collision. */
 UCLASS(ClassGroup=Camera, meta=(BlueprintSpawnableComponent))
@@ -23,6 +26,7 @@ public:
 	UGhostCombatFeedbackComponent();
 
 	void PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale);
+	void PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings);
 	void ResetFeedback();
 
 protected:
@@ -51,9 +55,20 @@ private:
 	FCameraRigInstanceID ActiveModifier;
 	FTimerHandle ModifierTimer;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UGhostPerfectDodgeCameraModifier> DodgeCamera;
+
+	TWeakObjectPtr<AWorldSettings> SlowWorld;
+	float OriginalTimeDilation = 1.f;
+	float AppliedTimeDilation = 1.f;
+	FTimerHandle SlowMotionTimer;
+	FTimerHandle DodgeCameraTimer;
+
 	UFUNCTION()
 	void OnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 
 	void ReleaseCamera();
 	void BlendOutModifier();
+	void EndSlowMotion();
+	void RemoveDodgeCamera();
 };

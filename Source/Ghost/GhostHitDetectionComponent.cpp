@@ -1,15 +1,135 @@
 #include "GhostHitDetectionComponent.h"
 #include "GhostBoneImpactComponent.h"
+#include "Animation/AnimSequence.h"
+#include "BonePose.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "DrawDebugHelpers.h"
+#include "Misc/MemStack.h"
+#include "MotionWarpingComponent.h"
+
+namespace GhostHitDetection
+{
+	// Prediction and live traces use the same grip, blade spacing and angular subdivision.
+	template <typename TSweep>
+	bool SweepHand(const UGhostMoveSetDataAsset& Set, const FGhostHitWindow& Hit,
+		const FTransform& Previous, const FTransform& Now, float First, float Last, TSweep&& Sweep)
+	{
+		const bool bBlade = Hit.Shape == EGhostHitShape::Blade;
+		const int32 Points = bBlade ? FMath::Clamp(FMath::CeilToInt(FVector::Distance(Set.BladeBase, Set.BladeTip) / Hit.Radius), 2, 24) : 1;
+		const int32 Steps = bBlade ? FMath::Max(1, FMath::CeilToInt(Previous.GetRotation().AngularDistance(Now.GetRotation()) / .32)) : 1;
+		auto PoseAt = [&](float Alpha)
+		{
+			FTransform Hand;
+			Hand.Blend(Previous, Now, Alpha);
+			return bBlade ? Set.Grip * Hand : Hand;
+		};
+		FTransform Before = PoseAt(First);
+		for (int32 Step = 1; Step <= Steps; ++Step)
+		{
+			const FTransform After = PoseAt(FMath::Lerp(First, Last, float(Step)/Steps));
+			for (int32 Point = 0; Point < Points; ++Point)
+			{
+				const FVector Local = bBlade ? FMath::Lerp(Set.BladeBase, Set.BladeTip, double(Point)/(Points-1)) : FVector::ZeroVector;
+				if (Sweep(Before.TransformPosition(Local), After.TransformPosition(Local))) return true;
+			}
+			Before = After;
+		}
+		return false;
+	}
+}
 
 void UGhostHitDetectionComponent::ResetTrace()
 {
 	bHasPrevious = false;
+}
+
+void UGhostHitDetectionComponent::ResetAttack()
+{
+	ResetTrace();
 	Victims.Reset();
+}
+
+void UGhostHitDetectionComponent::MarkEvaded(int32 HitIndex, AActor* Victim)
+{
+	if (IsValid(Victim)) Victims.FindOrAdd(HitIndex).Add(Victim);
+}
+
+bool UGhostHitDetectionComponent::WouldHit(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move,
+	int32 HitIndex, float CurrentFrame, const ACharacter& Defender) const
+{
+	const auto* Attacker = Cast<ACharacter>(GetOwner());
+	const auto* Capsule = Defender.GetCapsuleComponent();
+	if (!Attacker || Attacker == &Defender || !GetWorld() || !Capsule || !Capsule->IsQueryCollisionEnabled()
+		|| !Move.Hits.IsValidIndex(HitIndex) || !Move.Animation || Move.Rate <= 0.f) return false;
+	if (const auto* Resolved = Victims.Find(HitIndex))
+	{
+		for (const auto& Actor : *Resolved)
+			if (Actor.Get() == &Defender) return false;
+	}
+
+	const auto& Hit = Move.Hits[HitIndex];
+	const float FPS = Move.FPS();
+	if (FPS <= 0.f || Hit.Radius <= 0.f || Hit.Start < Move.StartFrame || Hit.Start > Hit.End
+		|| Hit.End > Move.EndFrame || Hit.End >= Move.Animation->GetNumberOfSampledKeys()) return false;
+	const FVector Origin = Attacker->GetActorLocation();
+	const FVector Forward = Attacker->GetActorForwardVector().GetSafeNormal2D();
+	const FVector Center = Capsule->GetComponentLocation();
+	if (Hit.Shape != EGhostHitShape::Impact && Forward.Dot(Center - Origin) <= 0.) return false;
+	FCollisionQueryParams Visibility(SCENE_QUERY_STAT(GhostDodge), false, Attacker);
+	Visibility.AddIgnoredActor(&Defender);
+	if (GetWorld()->LineTraceTestByChannel(Origin, Center, ECC_Visibility, Visibility)) return false;
+
+	// Test where the defender was at dodge startup, before their dash carries them clear.
+	const FVector Axis = Capsule->GetUpVector() * Capsule->GetScaledCapsuleHalfHeight_WithoutHemisphere();
+	const float Reach = Hit.Radius + Capsule->GetScaledCapsuleRadius();
+	auto Intersects = [&](FVector Start, FVector End)
+	{
+		FVector Weapon, Body;
+		FMath::SegmentDistToSegmentSafe(Start, End, Center - Axis, Center + Axis, Weapon, Body);
+		return FVector::DistSquared(Weapon, Body) <= FMath::Square(Reach);
+	};
+
+	// Enemy attacks use a forward constant-force step. Count only its unplayed portion.
+	auto TravelAt = [&](float Frame)
+	{
+		if (Move.TravelSeconds <= 0.f) return 0.f;
+		const float Elapsed = (Frame - Move.StartFrame) / (FPS * Move.Rate);
+		return Move.Distance * FMath::Clamp(Elapsed / Move.TravelSeconds, 0.f, 1.f);
+	};
+	const float Traveled = TravelAt(CurrentFrame);
+	auto OffsetAt = [&](float Frame) { return Forward * (TravelAt(Frame) - Traveled); };
+	if (Hit.Shape == EGhostHitShape::Impact)
+		return Intersects(Origin + OffsetAt(Hit.Start), Origin + OffsetAt(Hit.End));
+
+	// Extract just the hand chain, preserving the sequence's root lock and mesh retargeting.
+	const auto* Mesh = Attacker->GetMesh();
+	auto* Asset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+	if (!Asset || !Move.Animation->GetSkeleton()) return false;
+	const int32 HandIndex = Asset->GetRefSkeleton().FindBoneIndex(TEXT("hand_r"));
+	if (HandIndex == INDEX_NONE) return false;
+	TArray<FBoneIndexType> Chain { static_cast<FBoneIndexType>(HandIndex) };
+	Asset->GetRefSkeleton().EnsureParentsExistAndSort(Chain);
+	const FBoneContainer Bones(Chain, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *Asset);
+	const FCompactPoseBoneIndex Hand = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(HandIndex));
+	FTransform Before;
+	for (int32 Frame = Hit.Start; Frame <= Hit.End; ++Frame)
+	{
+		FMemMark Mark(FMemStack::Get());
+		FCSPose<FCompactPose> Pose;
+		UMotionWarpingUtilities::ExtractComponentSpacePose(Move.Animation, Bones, Frame / FPS, false, Pose);
+		FTransform After = Pose.GetComponentSpaceTransform(Hand) * Mesh->GetComponentTransform();
+		After.AddToTranslation(OffsetAt(Frame));
+		if (Frame == Hit.Start) Before = After;
+		if (GhostHitDetection::SweepHand(Set, Hit, Before, After, 0.f, 1.f, Intersects)) return true;
+		Before = After;
+	}
+	return false;
 }
 
 void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move,
@@ -69,6 +189,7 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 				}
 				if (OnHit(Contact, Hit)) HitActors.Add(Other);
 			}
+			return false; // Live attacks may contact multiple targets in the same swing.
 		};
 
 		if (Hit.Shape == EGhostHitShape::Impact)
@@ -77,28 +198,8 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 			continue;
 		}
 
-		const bool bBlade = Hit.Shape == EGhostHitShape::Blade;
-		const int32 Points = bBlade ? FMath::Clamp(FMath::CeilToInt(FVector::Distance(Set.BladeBase,Set.BladeTip)/Hit.Radius), 2, 24) : 1;
-		const int32 Steps = bBlade ? FMath::Max(1, FMath::CeilToInt(Previous.GetRotation().AngularDistance(Now.GetRotation()) / .32)) : 1;
-		auto PoseAt = [&](float Alpha)
-		{
-			FTransform Hand;
-			Hand.Blend(Previous, Now, Alpha);
-			return bBlade ? Set.Grip * Hand : Hand;
-		};
 		auto AlphaAt = [&](float Frame) { return FMath::Clamp((Frame - From)/FMath::Max(.001f, To-From), 0.f, 1.f); };
-		const float First = AlphaAt(Hit.Start), Last = AlphaAt(Hit.End + 1);
-		FTransform Before = PoseAt(First);
-		for (int32 Step = 1; Step <= Steps; ++Step)
-		{
-			const FTransform After = PoseAt(FMath::Lerp(First, Last, float(Step)/Steps));
-			for (int32 Point = 0; Point < Points; ++Point)
-			{
-				const FVector Local = bBlade ? FMath::Lerp(Set.BladeBase, Set.BladeTip, double(Point)/(Points-1)) : FVector::ZeroVector;
-				Sweep(Before.TransformPosition(Local), After.TransformPosition(Local));
-			}
-			Before = After;
-		}
+		GhostHitDetection::SweepHand(Set, Hit, Previous, Now, AlphaAt(Hit.Start), AlphaAt(Hit.End + 1), Sweep);
 	}
 	Previous = Now;
 	bHasPrevious = true;

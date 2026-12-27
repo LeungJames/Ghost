@@ -5,6 +5,7 @@
 #include "GhostWarpSettings.h"
 #include "GhostReactionSettings.h"
 #include "GhostEffects.h"
+#include "GhostPerfectDodgeSettings.h"
 #include "GhostMoveSetDataAsset.generated.h"
 
 class UAnimSequence;
@@ -99,6 +100,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundHit;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirHit;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FGhostReactionSet Reactions;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FGhostPerfectDodgeSettings PerfectDodge;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Effects) FGhostWeaponStyle Style;
 	/** Clockwise from forward, in 45 degree steps. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) TArray<FName> GroundDodges;
