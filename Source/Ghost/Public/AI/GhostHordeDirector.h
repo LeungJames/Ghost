@@ -19,8 +19,10 @@ public:
 	void ResetFormation();
 	void Suspend(bool bPause);
 	bool Destination(const AGhostEnemyCharacter& Fighter, FVector& Out) const;
+	void PathFailed(const AGhostEnemyCharacter& Fighter);
 	FName ProposedAttack(const AGhostHordeFighter& Fighter, const APawn& Player) const;
 	void Commit(AGhostHordeFighter& Fighter, FName Move);
+	void FinishAttack(const AGhostHordeFighter& Fighter, FName Move);
 	static bool Telegraph(const AGhostEnemyCharacter& Fighter, float& Progress);
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
@@ -29,19 +31,27 @@ private:
 	{
 		TWeakObjectPtr<AGhostHordeFighter> Actor;
 		FVector Goal = FVector::ZeroVector;
+		FVector ProgressFrom = FVector::ZeroVector;
 		FName Committed;
 		double Ready = 0., AssignedUntil = 0.;
-		float Angle = 0.f;
+		double LastProgress = 0., RerouteUntil = 0., FeintUntil = 0.;
+		float Angle = 0.f, FeintAngle = 0.f;
+		int32 Side = 1;
 		int32 Turns = 0;
 		int32 VisibleTicks = 0;
-		bool bHasTurn = false;
+		bool bHasTurn = false, bHasGoal = false;
 	};
 	TArray<FSlot> Slots;
-	/** Predicted impact times survive the casting animation while bolts are flying. */
-	TArray<double> Arrivals;
-	/** End of all committed danger, including trailing melee frames and delayed bolts. */
-	double LastDangerEnd = -1.;
-	double SpecialReadyAt = 0., QuietUntil = 0.;
+	/** A volley may be interrupted between shots. Only released windows survive cancellation. */
+	struct FArrival
+	{
+		TWeakObjectPtr<AGhostHordeFighter> Actor;
+		int32 ReleaseFrame;
+		double At, End;
+		bool bSpecial;
+	};
+	TArray<FArrival> Arrivals;
+	double LastBoltAt = -1., SpecialReadyAt = 0.;
 	bool bPreferCaster = false;
 	bool bSuspended = false;
 	void Assign(bool bRanged, const APawn& Player, double Now);

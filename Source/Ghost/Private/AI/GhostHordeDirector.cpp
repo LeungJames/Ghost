@@ -62,7 +62,8 @@ namespace GhostHorde
 
 	static bool CanAct(const AGhostHordeFighter& Fighter)
 	{
-		return !Fighter.IsPassive() && !Fighter.Combat->IsBusy() && !Fighter.GetCharacterMovement()->IsFalling();
+		return !Fighter.Health->IsDead() && !Fighter.IsPassive() && !Fighter.Combat->IsBusy()
+			&& !Fighter.GetCharacterMovement()->IsFalling();
 	}
 
 	static bool ClearShotFrom(const AGhostHordeFighter& Fighter, const APawn& Player, FVector From)
@@ -80,6 +81,24 @@ namespace GhostHorde
 	{
 		return ClearShotFrom(Fighter,Player,UGhostTargetingComponent::AimPoint(Fighter));
 	}
+
+	// Leave a navigable retreat corridor, preferring the back of the view.
+	// Along a wall this becomes a side exit rather than a gap into the wall.
+	static FVector EscapeRoute(UNavigationSystemV1& Nav, const APawn& Player, FVector Center, double Heading)
+	{
+		const FVector Lift = FVector::UpVector * Player.GetSimpleCollisionHalfHeight();
+		const auto Probe = FCollisionShape::MakeSphere(Player.GetSimpleCollisionRadius());
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostEscape), false, &Player);
+		for (const double Offset : {180.,135.,-135.,90.,-90.,45.,-45.,0.})
+		{
+			const FVector Point = Center + FRotator(0,Heading + Offset,0).Vector()*380.;
+			FNavLocation Goal;
+			if (!Nav.ProjectPointToNavigation(Point,Goal,FVector(38,38,95))) continue;
+			if (!Player.GetWorld()->SweepTestByChannel(Center+Lift,Point+Lift,FQuat::Identity,ECC_Pawn,Probe,Query))
+				return Point;
+		}
+		return Center;
+	}
 }
 
 UGhostHordeDirector::UGhostHordeDirector()
@@ -92,26 +111,29 @@ void UGhostHordeDirector::ResetFormation()
 {
 	Slots.Reset();
 	Arrivals.Reset();
-	LastDangerEnd = -1.;
+	LastBoltAt = -1.;
 	bSuspended = false;
 	auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
 	const auto* Gym = CastChecked<AGhostGymGameMode>(GetOwner());
 	if (Gym->GetWave() == 1)
 	{
-		SpecialReadyAt = QuietUntil = 0.;
+		SpecialReadyAt = 0.;
 		bPreferCaster = false;
 	}
 	for (auto& Enemy : Gym->GetEnemies())
 	{
 		auto* Fighter = Cast<AGhostHordeFighter>(Enemy.Get());
 		if (!Fighter) continue;
+		if (auto* Mage = Cast<AGhostRangedEnemyCharacter>(Fighter)) Mage->ResetSight();
 		auto& Slot = Slots.AddDefaulted_GetRef();
 		Slot.Actor = Fighter;
-		Slot.Goal = Fighter->GetActorLocation();
+		Slot.ProgressFrom = Slot.Goal = Fighter->GetActorLocation();
+		Slot.LastProgress = GetWorld()->GetTimeSeconds();
 		Slot.Angle = Player ? float(FMath::FindDeltaAngleDegrees(Player->GetControlRotation().Yaw,
 			(Slot.Goal - Player->GetActorLocation()).Rotation().Yaw)) : 0.f;
 		const float Arc = Fighter->IsRanged() ? 36.f : 63.f;
 		Slot.Angle = FMath::Clamp(Slot.Angle,-Arc,Arc);
+		Slot.Side = Slot.Angle > 0.f ? -1 : 1;
 		Slot.Ready = GetWorld()->GetTimeSeconds() + (Fighter->IsRanged() ? .80 : .42);
 	}
 }
@@ -120,11 +142,15 @@ void UGhostHordeDirector::Suspend(bool bPause)
 {
 	bSuspended = bPause;
 	Arrivals.Reset();
+	LastBoltAt = -1.;
 	for (auto& Slot : Slots)
 	{
-		Slot.bHasTurn = false;
+		Slot.bHasGoal = Slot.bHasTurn = false;
 		Slot.Committed = NAME_None;
 		Slot.VisibleTicks = 0;
+		Slot.RerouteUntil = Slot.FeintUntil = 0.;
+		Slot.LastProgress = GetWorld()->GetTimeSeconds();
+		if (auto* Mage = Cast<AGhostRangedEnemyCharacter>(Slot.Actor.Get())) Mage->ResetSight();
 		if (bPause && Slot.Actor.IsValid())
 		{
 			Slot.Goal = Slot.Actor->GetActorLocation() - FVector::UpVector * Slot.Actor->GetSimpleCollisionHalfHeight();
@@ -138,12 +164,32 @@ void UGhostHordeDirector::Suspend(bool bPause)
 bool UGhostHordeDirector::Destination(const AGhostEnemyCharacter& Fighter, FVector& Out) const
 {
 	for (const auto& Slot : Slots)
-		if (Slot.Actor.Get() == &Fighter)
+		if (Slot.Actor.Get() == &Fighter && Slot.bHasGoal)
 		{
 			Out = Slot.Goal;
 			return true;
 		}
 	return false;
+}
+
+void UGhostHordeDirector::PathFailed(const AGhostEnemyCharacter& Fighter)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (auto& Slot : Slots)
+	{
+		if (Slot.Actor.Get() != &Fighter || !Slot.Committed.IsNone()) continue;
+		// A blocked approach yields its turn. Failing a subsequent idle sidestep
+		// must not keep renewing that penalty when an attack is already in range.
+		if (Slot.bHasTurn) Slot.Ready = FMath::Max(Slot.Ready, Now + .85);
+		Slot.bHasGoal = Slot.bHasTurn = false;
+		Slot.FeintUntil = 0.;
+		Slot.Side = -Slot.Side;
+		Slot.RerouteUntil = Now + .68;
+		Slot.ProgressFrom = Fighter.GetActorLocation();
+		Slot.LastProgress = Now;
+		if (auto* AI = Fighter.GetController(); AI && GhostHorde::CanAct(*Slot.Actor)) AI->StopMovement();
+		return;
+	}
 }
 
 double UGhostHordeDirector::Arrival(const FGhostMoveDefinition& Move, const FGhostHitWindow& Hit, double Distance)
@@ -157,10 +203,11 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 {
 	if (bSuspended || !GhostHorde::CanAct(Fighter)) return NAME_None;
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now < QuietUntil) return NAME_None;
 	const auto* Slot = Slots.FindByPredicate([&](const FSlot& S){ return S.Actor.Get() == &Fighter; });
-	if (!Slot || !Slot->bHasTurn || !Slot->Committed.IsNone() || Slot->VisibleTicks < 2
+	if (!Slot || !Slot->bHasTurn || Now >= Slot->AssignedUntil || !Slot->Committed.IsNone() || Slot->VisibleTicks < 2
 		|| !GhostHorde::FView(Player).Readable(Fighter)) return NAME_None;
+	for (const auto& Booking : Arrivals)
+		if (Booking.bSpecial && Now < Booking.End + FGhostThreat::GroupSeparation) return NAME_None;
 	const double Distance = Fighter.GetHorizontalDistanceTo(&Player);
 	FName ID;
 	if (Fighter.IsRanged())
@@ -175,6 +222,7 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 		}
 	}
 	else if (Distance <= 144.) ID = TEXT("Enemy.Punch");
+	else if (Now < Slot->FeintUntil) return NAME_None;
 	else if (Distance >= 187. && Distance <= 310. && Slot->Turns % 2 == 0) ID = TEXT("Enemy.Lunge");
 	const auto* Set = Fighter.Combat->CurrentSet();
 	const auto* Move = Set && !ID.IsNone() ? Set->Find(ID) : nullptr;
@@ -189,7 +237,9 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 		{
 			const double Start = Now + Arrival(*Threat,Threat->Hits[0],Distance);
 			// No old volley may arrive during the tell or overlap the response window.
-			if (LastDangerEnd <= Now && Start - LastDangerEnd >= FGhostThreat::GroupSeparation &&
+			double DangerEnd = LastBoltAt;
+			for (const auto& Booking : Arrivals) DangerEnd = FMath::Max(DangerEnd,Booking.End);
+			if (DangerEnd <= Now && Start - DangerEnd >= FGhostThreat::GroupSeparation &&
 				!GhostHorde::HasEnemyBolt(GetWorld()))
 				return Variant;
 		}
@@ -199,8 +249,13 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 	for (const auto& Hit : Move->Hits)
 	{
 		const double At = Now + Arrival(*Move, Hit, Distance);
-		for (double Booked : Arrivals)
-			if (FMath::Abs(Booked - At) < .65) return NAME_None;
+		for (const auto& Booking : Arrivals)
+			if (FMath::Abs(Booking.At - At) < .65) return NAME_None;
+		// A retreat can delay a bolt past its original reservation.
+		if (const auto* Hero = Cast<ACharacter>(&Player))
+			for (TActorIterator<AGhostCombatProjectile> It(GetWorld()); It; ++It)
+				if (It->IsEnemyBoltInFlight() && FMath::Abs(Now + It->TimeToContact(*Hero) - At) < .65)
+					return NAME_None;
 	}
 	return ID;
 }
@@ -208,30 +263,62 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID)
 {
 	const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
-	const auto* Move = Fighter.Combat->CurrentSet()->Find(MoveID);
-	if (!Move || !Player) return;
+	const auto* Set = Fighter.Combat->CurrentSet();
+	const auto* Move = Set ? Set->Find(MoveID) : nullptr;
+	if (bSuspended || !Move || !Player || Move->Hits.IsEmpty()) return;
 	const double Now = GetWorld()->GetTimeSeconds();
 	for (auto& Slot : Slots)
-		if (Slot.Actor.Get() == &Fighter)
+		if (Slot.Actor.Get() == &Fighter && Slot.Committed.IsNone())
 		{
 			Slot.Committed = MoveID;
+			Slot.bHasTurn = Slot.bHasGoal = false;
 			++Slot.Turns;
 			const float FPS = FMath::Max(1.f,Move->FPS()*Move->Rate);
+			const bool bSpecial = FGhostThreat::IsSpecial(*Move);
 			for (const auto& Hit : Move->Hits)
 			{
 				const double At = Now + Arrival(*Move, Hit, Fighter.GetHorizontalDistanceTo(Player));
-				Arrivals.Add(At);
-				LastDangerEnd = FMath::Max(LastDangerEnd, At + (Hit.End + 1. - Hit.Start) / FPS);
+				Arrivals.Add({Slot.Actor,Hit.Start,At,At + (Hit.End + 1. - Hit.Start) / FPS,bSpecial});
 			}
-			if (FGhostThreat::IsSpecial(*Move))
+			if (bSpecial)
 			{
 				SpecialReadyAt = Now + FGhostThreat::GroupCooldown;
 				bPreferCaster = !Fighter.IsRanged();
-				QuietUntil = Now + (Move->Hits.Last().End + 1.f - Move->StartFrame) /
-					FMath::Max(1.f,Move->FPS()*Move->Rate) + FGhostThreat::GroupSeparation;
 			}
 			return;
 		}
+}
+
+void UGhostHordeDirector::FinishAttack(const AGhostHordeFighter& Fighter, FName MoveID)
+{
+	for (auto& Slot : Slots)
+	{
+		if (Slot.Actor.Get() != &Fighter || MoveID.IsNone() || Slot.Committed != MoveID) continue;
+		const float Frame = Fighter.Combat->GetFrame();
+		const double Now = GetWorld()->GetTimeSeconds();
+		for (int32 I = Arrivals.Num()-1; I >= 0; --I)
+		{
+			auto& Booking = Arrivals[I];
+			if (Booking.Actor != Slot.Actor) continue;
+			// Perfect dodge resolves a red sigil *before* its release. Retain the
+			// player's response interval without reserving the cancelled spell.
+			if (Frame < Booking.ReleaseFrame)
+			{
+				if (Booking.bSpecial && Booking.At - Now <= .25)
+					Booking.At = Booking.End = Now;
+				else
+				{
+					Arrivals.RemoveAtSwap(I);
+					continue;
+				}
+			}
+			Booking.Actor.Reset();
+		}
+		Slot.Committed = NAME_None;
+		Slot.bHasTurn = false;
+		Slot.Ready = Now + Fighter.AttackRecovery();
+		return;
+	}
 }
 
 void UGhostHordeDirector::Assign(bool bRanged, const APawn& Player, double Now)
@@ -245,9 +332,7 @@ void UGhostHordeDirector::Assign(bool bRanged, const APawn& Player, double Now)
 		if (!Slot.Committed.IsNone())
 		{
 			if (Fighter->Combat->CurrentMove() == Slot.Committed && !Fighter->Health->IsDead()) return;
-			Slot.Committed = NAME_None;
-			Slot.bHasTurn = false;
-			Slot.Ready = Now + Fighter->AttackRecovery();
+			FinishAttack(*Fighter, Slot.Committed);
 		}
 		if (Slot.bHasTurn)
 		{
@@ -257,15 +342,28 @@ void UGhostHordeDirector::Assign(bool bRanged, const APawn& Player, double Now)
 		}
 		if (Now < Slot.Ready || Slot.VisibleTicks < 2 || !GhostHorde::CanAct(*Fighter)) continue;
 		const double Distance = Fighter->GetHorizontalDistanceTo(&Player);
-		// A temporarily blocked lane can break ties but must not cost an entire round.
-		const double Penalty = bRanged && Distance > 204. && !GhostHorde::ClearShot(*Fighter, Player) ? 1400. : 0.;
-		const double Score = Slot.Turns * 4000. + Distance + Penalty;
+		// Prefer a clear line over forcing the other caster to wait behind cover.
+		const double Penalty = bRanged && Distance > 204. && !GhostHorde::ClearShot(*Fighter, Player) ? 4700. : 0.;
+		const double Wait = FMath::Min(4., Now-Slot.Ready);
+		const double Score = Slot.Turns * 4000. + Distance + Penalty - Wait*180.;
 		if (Score < Best) { Best = Score; Next = &Slot; }
 	}
 	if (Next)
 	{
 		Next->bHasTurn = true;
 		Next->AssignedUntil = Now + (bRanged ? 2.5 : 3.5);
+		Next->LastProgress = Now;
+		Next->ProgressFrom = Next->Actor->GetActorLocation();
+		Next->FeintUntil = 0.;
+		// Alternate a direct entry with a short diagonal probe. This movement
+		// has no hit window and never shortens the subsequent attack warning.
+		const FVector Offset = Next->ProgressFrom - Player.GetActorLocation();
+		if (!bRanged && Next->Turns % 2 == 1 && FMath::IsWithinInclusive(Offset.Size2D(),235.,520.))
+		{
+			Next->FeintUntil = Now + .34;
+			Next->FeintAngle = float(Offset.Rotation().Yaw) + Next->Side*23.f;
+			Next->Side = -Next->Side;
+		}
 	}
 }
 
@@ -278,11 +376,13 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 	if (Nav->ProjectPointToNavigation(Center,Floor,FVector(120.,120.,5000.))) Center.Z = Floor.Location.Z;
 	const GhostHorde::FView View(Player);
 	const double Heading = bSuspended ? Player.GetControlRotation().Yaw : View.Rotation.Yaw;
+	const FVector Exit = bSuspended ? Center : GhostHorde::EscapeRoute(*Nav,Player,Center,Heading);
 	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();
 	const auto* Locked = Targeting ? Targeting->GetLockedTarget() : nullptr;
 	FVector Partner = Center;
 	TArray<FVector,TInlineAllocator<5>> Reserved;
-	TArray<FVector,TInlineAllocator<2>> FiringLanes;
+	struct FLane { FVector From, To; };
+	TArray<FLane,TInlineAllocator<2>> FiringLanes;
 	for (const auto& Slot : Slots)
 	{
 		const auto* Actor = Slot.Actor.Get();
@@ -291,41 +391,54 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 			Partner = Actor->GetActorLocation();
 			Partner.Z = Center.Z;
 		}
-		if (!Actor || (!Slot.bHasTurn && Slot.Committed.IsNone())) continue;
+		if (!Actor || Actor->Health->IsDead() || (!Slot.bHasTurn && Slot.Committed.IsNone())) continue;
 		// Reserve the caster's lane during approach too. Waiting melee units can then
 		// move clear before the cast starts instead of displacing the caster repeatedly.
 		if (!Slot.Committed.IsNone()) Reserved.Add(Actor->GetActorLocation());
 		if (Actor->IsRanged() && Slot.Committed != TEXT("Enemy.Mage.Blast") &&
 			Slot.Committed != TEXT("Enemy.Mage.Blast.Red") && Slot.Committed != TEXT("Enemy.Mage.Push"))
 		{
-			const FVector From = Actor->GetActorLocation();
-			FiringLanes.Add(FVector(From.X,From.Y,Center.Z));
+			FVector From = Actor->GetActorLocation();
+			From.Z = Center.Z;
+			FiringLanes.Add({From,Center});
+			if (const auto* Mage = Cast<AGhostRangedEnemyCharacter>(Actor))
+			{
+				FVector To = Mage->BoltAim(From,Center,1100.f);
+				To.Z = Center.Z;
+				if (FVector::DistSquared2D(To,Center) > FMath::Square(50.)) FiringLanes.Add({From,To});
+			}
 		}
 	}
 	for (int32 I=0; I<Slots.Num(); ++I)
 	{
 		auto& Slot = Slots[I];
 		const auto* Fighter = Slot.Actor.Get();
+		Slot.bHasGoal = false;
 		if (!Fighter || !Slot.Committed.IsNone() || !GhostHorde::CanAct(*Fighter)) continue;
 		const bool bAiming = Fighter->IsRanged() && Slot.bHasTurn;
-		if (bAiming && FMath::IsWithinInclusive(Fighter->GetHorizontalDistanceTo(&Player),650.f,1200.f)
-			&& View.Readable(*Fighter) && GhostHorde::ClearShot(*Fighter,Player))
+		const bool bClear = Fighter->IsRanged() && GhostHorde::ClearShot(*Fighter,Player);
+		if (bAiming && bClear && FMath::IsWithinInclusive(Fighter->GetHorizontalDistanceTo(&Player),650.f,1200.f)
+			&& View.Readable(*Fighter))
 		{
 			// Hold a clear shot while waiting for the previous impact reservation.
 			Slot.Goal = Fighter->GetActorLocation() - FVector::UpVector * Fighter->GetSimpleCollisionHalfHeight();
+			Slot.bHasGoal = true;
 			Reserved.Add(Slot.Goal);
 			continue;
 		}
 		const bool bApproach = !bSuspended && !Fighter->IsRanged() && Slot.bHasTurn;
-		const float Radius = bApproach ? 108.f : Fighter->IsRanged() ? 870.f + (I%2)*112.f :
+		const bool bFeint = bApproach && Now < Slot.FeintUntil;
+		const float Radius = bFeint ? 238.f : bApproach ? 108.f : Fighter->IsRanged() ? 870.f + (I%2)*112.f :
 			bSuspended ? 380.f + (I%3)*30.f : 310.f + (I%3)*48.f;
 		const double Current = (Fighter->GetActorLocation()-Center).Rotation().Yaw;
 		const double Sway = (Fighter->IsRanged() ? 12. : 22.) * FMath::Sin(Now*.86 + I*1.7);
 		// Advance along the arc. A player sprinting past a formation should
 		// never send every enemy straight back through the player's capsule.
 		// The focused actor drives camera yaw. Don't feed that yaw back into its own bearing.
-		const double Angle = bApproach || (!bSuspended && Locked == Fighter) ? Current :
+		double Angle = bApproach || (!bSuspended && Locked == Fighter) ? Current :
 			FMath::FixedTurn(Current,Heading+Slot.Angle+Sway,48.);
+		if (bFeint) Angle = Slot.FeintAngle;
+		else if (Now < Slot.RerouteUntil) Angle += Slot.Side*35.;
 		// Search adjacent slots when the hero is near a wall. The same member
 		// keeps its nominal bearing, so units step aside instead of swapping lanes.
 		for (int32 Try=0; Try<16; ++Try)
@@ -345,6 +458,8 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 			// Walk around a teammate's telegraphed bolt. A caster whose lane is
 			// blocked also searches adjacent bearings before asking for another turn.
 			const FVector Flat(Goal.Location.X,Goal.Location.Y,Center.Z);
+			if (Exit != Center && FMath::PointDistToSegmentSquared(Flat,Center,Exit) < FMath::Square(94.))
+				continue;
 			if (bSuspended)
 			{
 				if (FMath::PointDistToSegmentSquared(Flat,Center,Partner) < FMath::Square(205.f)) continue;
@@ -357,17 +472,22 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 				if (FVector::DistSquared(RoutePoint,StagePoint)+1. < FMath::Min(StartGap,FMath::Square(170.f))) continue;
 			}
 			// Only the active caster can walk along its own reserved lane.
-			if (!bAiming && FiringLanes.ContainsByPredicate([&](const FVector& From)
-				{ return FMath::PointDistToSegmentSquared(Flat,From,Center) < FMath::Square(76.f); })) continue;
-			if (bAiming)
+			if (!bAiming && FiringLanes.ContainsByPredicate([&](const FLane& Lane)
+				{ return FMath::PointDistToSegmentSquared(Flat,Lane.From,Lane.To) < FMath::Square(76.f); })) continue;
+			// A waiting caster can already clear its next firing line. If no clear
+			// route exists allow it to keep circling rather than freezing in place.
+			if (bAiming || (!bSuspended && Fighter->IsRanged() && !bClear && Try < 8))
 			{
 				const FVector Aim = Goal.Location + FVector::UpVector * Fighter->GetSimpleCollisionHalfHeight() * 1.26;
 				if (!View.Readable(Aim) || !GhostHorde::ClearShotFrom(*Fighter,Player,Aim)) continue;
 			}
 			Slot.Goal = Goal.Location;
+			Slot.bHasGoal = true;
 			Reserved.Add(Slot.Goal);
 			break;
 		}
+		if (!bSuspended && !Slot.bHasGoal && Slot.bHasTurn && Now - Slot.LastProgress >= .5)
+			PathFailed(*Fighter);
 	}
 }
 
@@ -385,12 +505,29 @@ void UGhostHordeDirector::TickComponent(float Delta, ELevelTick Type, FActorComp
 	}
 	const GhostHorde::FView View(*Player);
 	for (auto& Slot : Slots)
-		Slot.VisibleTicks = Slot.Actor.IsValid() && View.Readable(*Slot.Actor) ? FMath::Min(Slot.VisibleTicks+1,2) : 0;
+	{
+		auto* Fighter = Slot.Actor.Get();
+		Slot.VisibleTicks = Fighter && !Fighter->Health->IsDead() && View.Readable(*Fighter)
+			? FMath::Min(Slot.VisibleTicks+1,2) : 0;
+		if (!Fighter) continue;
+		if (auto* Mage = Cast<AGhostRangedEnemyCharacter>(Fighter)) Mage->Observe(*Player,Now);
+		// A successful path request can still stall against a moving teammate.
+		// Check displacement, not distance to the continuously moving formation.
+		const FVector Here = Fighter->GetActorLocation();
+		if (!GhostHorde::CanAct(*Fighter) || (!Slot.bHasGoal && !Slot.bHasTurn)
+			|| (Slot.bHasGoal && FVector::DistSquared2D(Here,Slot.Goal) < FMath::Square(50.))
+			|| FVector::DistSquared2D(Here,Slot.ProgressFrom) >= FMath::Square(24.))
+		{
+			Slot.LastProgress = Now;
+			Slot.ProgressFrom = Here;
+		}
+		else if (Now - Slot.LastProgress > .62) PathFailed(*Fighter);
+	}
 	// The player may retreat after booking. Cover the last unsampled fraction
 	// when an in-flight bolt disappears between director ticks.
 	if (GhostHorde::HasEnemyBolt(GetWorld()))
-		LastDangerEnd = FMath::Max(LastDangerEnd, Now + PrimaryComponentTick.TickInterval);
-	Arrivals.RemoveAll([Now](double At){ return At + FGhostThreat::GroupSeparation < Now; });
+		LastBoltAt = Now + PrimaryComponentTick.TickInterval;
+	Arrivals.RemoveAll([Now](const FArrival& Booking){ return Booking.End + FGhostThreat::GroupSeparation < Now; });
 	Assign(false,*Player,Now);
 	Assign(true,*Player,Now);
 	Position(*Player,Now);

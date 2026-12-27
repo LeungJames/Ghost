@@ -35,6 +35,18 @@ void AGhostHordeFighter::OnConstruction(const FTransform& Transform)
 	}
 }
 
+void AGhostHordeFighter::BeginPlay()
+{
+	Super::BeginPlay();
+	Combat->OnMoveEnded.AddUniqueDynamic(this, &AGhostHordeFighter::AttackEnded);
+}
+
+void AGhostHordeFighter::AttackEnded(FName MoveID)
+{
+	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
+		Gym->Director->FinishAttack(*this, MoveID);
+}
+
 FName AGhostHordeFighter::SelectAttack(const APawn& Target, bool bPursuing) const
 {
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
@@ -56,6 +68,39 @@ AGhostRangedEnemyCharacter::AGhostRangedEnemyCharacter()
 	Health->MaxHealth = 115.f;
 	PunchCooldown = 2.15f;
 	GetCharacterMovement()->MaxWalkSpeed = 305.f;
+}
+
+void AGhostRangedEnemyCharacter::Observe(const APawn& Player, double Now)
+{
+	Observations.RemoveAll([Now](const FSighting& Sample){ return Now - Sample.At > .48; });
+	if (IsPassive() || Health->IsDead()) return;
+	const FVector Eye = GetActorLocation() + FVector::UpVector * GetSimpleCollisionHalfHeight() * .26;
+	const FVector Point = Player.GetActorLocation() + FVector::UpVector * Player.GetSimpleCollisionHalfHeight() * .26;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostMageSight), false, this);
+	Query.AddIgnoredActor(&Player);
+	if (GetWorld()->LineTraceTestByChannel(Eye,Point,ECC_Visibility,Query)) return;
+	FVector Velocity = Player.GetVelocity();
+	Velocity.Z = 0.;
+	Observations.Add({Now,Point,Velocity.GetClampedToMaxSize(430.)});
+}
+
+FVector AGhostRangedEnemyCharacter::BoltAim(FVector From, FVector Fallback, float Speed) const
+{
+	if (IsPassive()) return Fallback;
+	const double Now = GetWorld()->GetTimeSeconds();
+	// Aim from the last visible motion the caster had time to react to. A late
+	// dodge or reversal beats the prediction, even before the projectile spawns.
+	for (int32 I = Observations.Num()-1; I >= 0; --I)
+	{
+		const auto& Sample = Observations[I];
+		const double Age = Now - Sample.At;
+		if (Age < .15 || Age > .48) continue;
+		const double Flight = FVector::Dist2D(From,Sample.Point) / FMath::Max(1.f,Speed);
+		const FVector Lead = (Sample.Velocity * (Age + Flight*.65)).GetClampedToMaxSize(215.);
+		return Sample.Point + Lead;
+	}
+	// Lost sight during the cast. Follow through on the committed facing.
+	return From + GetActorForwardVector()*900.;
 }
 
 void AGhostHordeFighter::Tick(float Delta)

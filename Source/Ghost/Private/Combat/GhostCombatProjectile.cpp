@@ -3,6 +3,7 @@
 #include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
+#include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostPartyComponent.h"
@@ -119,6 +120,8 @@ void AGhostCombatProjectile::Release(UGhostCombatComponent& Owner, int32 Index)
 			const FVector Direction = P->bPlayer ? Source->GetControlRotation().Vector() : Source->GetActorForwardVector();
 			P->Center = Chest + Direction*2200;
 		}
+		else if (const auto* Mage = Cast<AGhostRangedEnemyCharacter>(Source))
+			P->Center = Mage->BoltAim(P->Origin,P->Center,P->Hit.ProjectileSpeed);
 		if ((P->Center - P->Origin).Dot(Source->GetActorForwardVector()) < 0.) P->Origin = Chest;
 		P->Velocity = (P->Center-P->Origin).GetSafeNormal(UE_SMALL_NUMBER,Source->GetActorForwardVector()) * P->Hit.ProjectileSpeed;
 		P->Center = P->Origin;

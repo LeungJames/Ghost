@@ -129,15 +129,21 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 		if (Gym && Gym->Director)
 		{
 			FVector Goal;
-			if (Data.Remaining > 0.f || !Gym->Director->Destination(*Enemy,Goal)) return EStatus::Running;
+			if (Data.Remaining > 0.f) return EStatus::Running;
 			Data.Remaining = .18f;
+			if (!Gym->Director->Destination(*Enemy,Goal))
+			{
+				if (!bIdle) AI->StopMovement();
+				return EStatus::Running;
+			}
 			const auto Path = AI->GetPathFollowingComponent()->GetPath();
 			if (bIdle || !Path || FVector::DistSquared2D(Goal, Path->GetEndLocation()) > FMath::Square(52.))
 			{
 				FAIMoveRequest Move(Goal);
 				Move.SetReachTestIncludesAgentRadius(false).SetReachTestIncludesGoalRadius(false);
 				Move.SetAcceptanceRadius(22.f).SetAllowPartialPath(false);
-				AI->MoveTo(Move);
+				if (AI->MoveTo(Move).Code == EPathFollowingRequestResult::Failed)
+					Gym->Director->PathFailed(*Enemy);
 			}
 			return EStatus::Running;
 		}
