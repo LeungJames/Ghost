@@ -43,7 +43,12 @@ namespace GhostHorde
 
 		bool Readable(const ACharacter& Fighter) const
 		{
-			const FVector Local = Rotation.UnrotateVector(UGhostTargetingComponent::AimPoint(Fighter)-Eye);
+			return Readable(UGhostTargetingComponent::AimPoint(Fighter));
+		}
+
+		bool Readable(FVector Point) const
+		{
+			const FVector Local = Rotation.UnrotateVector(Point-Eye);
 			return Local.X > 85. && FMath::Abs(Local.Y) < Local.X*Width*.87 && FMath::Abs(Local.Z) < Local.X*Height*.90;
 		}
 	};
@@ -252,7 +257,8 @@ void UGhostHordeDirector::Assign(bool bRanged, const APawn& Player, double Now)
 		}
 		if (Now < Slot.Ready || Slot.VisibleTicks < 2 || !GhostHorde::CanAct(*Fighter)) continue;
 		const double Distance = Fighter->GetHorizontalDistanceTo(&Player);
-		const double Penalty = bRanged && Distance > 204. && !GhostHorde::ClearShot(*Fighter, Player) ? 6000. : 0.;
+		// A temporarily blocked lane can break ties but must not cost an entire round.
+		const double Penalty = bRanged && Distance > 204. && !GhostHorde::ClearShot(*Fighter, Player) ? 1400. : 0.;
 		const double Score = Slot.Turns * 4000. + Distance + Penalty;
 		if (Score < Best) { Best = Score; Next = &Slot; }
 	}
@@ -270,7 +276,8 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 	FVector Center = Player.GetActorLocation() - FVector::UpVector * Player.GetSimpleCollisionHalfHeight();
 	FNavLocation Floor;
 	if (Nav->ProjectPointToNavigation(Center,Floor,FVector(120.,120.,5000.))) Center.Z = Floor.Location.Z;
-	const double Heading = bSuspended ? Player.GetControlRotation().Yaw : GhostHorde::FView(Player).Rotation.Yaw;
+	const GhostHorde::FView View(Player);
+	const double Heading = bSuspended ? Player.GetControlRotation().Yaw : View.Rotation.Yaw;
 	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();
 	const auto* Locked = Targeting ? Targeting->GetLockedTarget() : nullptr;
 	FVector Partner = Center;
@@ -284,8 +291,10 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 			Partner = Actor->GetActorLocation();
 			Partner.Z = Center.Z;
 		}
-		if (!Actor || Slot.Committed.IsNone()) continue;
-		Reserved.Add(Actor->GetActorLocation());
+		if (!Actor || (!Slot.bHasTurn && Slot.Committed.IsNone())) continue;
+		// Reserve the caster's lane during approach too. Waiting melee units can then
+		// move clear before the cast starts instead of displacing the caster repeatedly.
+		if (!Slot.Committed.IsNone()) Reserved.Add(Actor->GetActorLocation());
 		if (Actor->IsRanged() && Slot.Committed != TEXT("Enemy.Mage.Blast") &&
 			Slot.Committed != TEXT("Enemy.Mage.Blast.Red") && Slot.Committed != TEXT("Enemy.Mage.Push"))
 		{
@@ -298,6 +307,15 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 		auto& Slot = Slots[I];
 		const auto* Fighter = Slot.Actor.Get();
 		if (!Fighter || !Slot.Committed.IsNone() || !GhostHorde::CanAct(*Fighter)) continue;
+		const bool bAiming = Fighter->IsRanged() && Slot.bHasTurn;
+		if (bAiming && FMath::IsWithinInclusive(Fighter->GetHorizontalDistanceTo(&Player),650.f,1200.f)
+			&& View.Readable(*Fighter) && GhostHorde::ClearShot(*Fighter,Player))
+		{
+			// Hold a clear shot while waiting for the previous impact reservation.
+			Slot.Goal = Fighter->GetActorLocation() - FVector::UpVector * Fighter->GetSimpleCollisionHalfHeight();
+			Reserved.Add(Slot.Goal);
+			continue;
+		}
 		const bool bApproach = !bSuspended && !Fighter->IsRanged() && Slot.bHasTurn;
 		const float Radius = bApproach ? 108.f : Fighter->IsRanged() ? 870.f + (I%2)*112.f :
 			bSuspended ? 380.f + (I%3)*30.f : 310.f + (I%3)*48.f;
@@ -338,10 +356,14 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 				const float StartGap = FMath::PointDistToSegmentSquared(From,Center,Partner);
 				if (FVector::DistSquared(RoutePoint,StagePoint)+1. < FMath::Min(StartGap,FMath::Square(170.f))) continue;
 			}
-			if (FiringLanes.ContainsByPredicate([&](const FVector& From)
+			// Only the active caster can walk along its own reserved lane.
+			if (!bAiming && FiringLanes.ContainsByPredicate([&](const FVector& From)
 				{ return FMath::PointDistToSegmentSquared(Flat,From,Center) < FMath::Square(76.f); })) continue;
-			if (Fighter->IsRanged() && Slot.bHasTurn && !GhostHorde::ClearShotFrom(*Fighter,Player,
-				Goal.Location + FVector::UpVector * Fighter->GetSimpleCollisionHalfHeight() * 1.26)) continue;
+			if (bAiming)
+			{
+				const FVector Aim = Goal.Location + FVector::UpVector * Fighter->GetSimpleCollisionHalfHeight() * 1.26;
+				if (!View.Readable(Aim) || !GhostHorde::ClearShotFrom(*Fighter,Player,Aim)) continue;
+			}
 			Slot.Goal = Goal.Location;
 			Reserved.Add(Slot.Goal);
 			break;
