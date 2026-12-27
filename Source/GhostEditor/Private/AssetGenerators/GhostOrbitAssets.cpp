@@ -62,5 +62,17 @@ bool BuildGhostOrbitBlades()
 		Slots->AdditionalMelee.Add(Set);
 		if (!GhostCombatAssets::Save(Slots)) return false;
 	}
-	return !bAttach || GhostCombatAssets::Save(Party);
+	bool bChanged = bAttach;
+	if (!Party->Assists.ContainsByPredicate([Set](const auto& Row){ return Row.Set == Set; }))
+	{
+		auto& Row = Party->Assists.AddDefaulted_GetRef();
+		Row.Set = Set;
+		Row.Ground = TEXT("Orbit.Assist");
+		Row.Air = TEXT("Orbit.Assist.Air");
+		Row.Ranged = TEXT("Orbit.Wave");
+		Row.AirRanged = TEXT("Orbit.Wave.Air");
+		Row.Approach = 155.f;
+		bChanged = true;
+	}
+	return !bChanged || GhostCombatAssets::Save(Party);
 }

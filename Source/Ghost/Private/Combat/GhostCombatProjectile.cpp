@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatProjectile.h"
+#include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
@@ -183,8 +184,15 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 			return false;
 		}
 	}
+	const uint32 SourceReset = Source->ResetSerial, VictimReset = Victim->ResetSerial;
 	if (!Source->ApplyHit(C, Hit, Serial, bFirst)) return false;
+	// A hit subscriber can reset the encounter while ApplyHit broadcasts.
+	if (!IsValid(this) || !IsValid(Source) || !IsValid(Victim) ||
+		Source->ResetSerial != SourceReset || Victim->ResetSerial != VictimReset) return true;
 	bFirst = false;
+	// Mark even an armored opponent. Pull resistance only affects displacement.
+	if (bPlayer && Hit.Spell == EGhostSpell::Gravity && Alive(Other))
+		if (auto* Mark = Other->FindComponentByClass<UGhostGravityMarkComponent>()) Mark->Mark(*Source);
 	if (Hit.Spell == EGhostSpell::Gravity && !Victim->Poise && Alive(Other) &&
 		GetWorld()->GetTimeSeconds() >= Victim->GravityImmuneUntil)
 	{
@@ -217,7 +225,8 @@ void AGhostCombatProjectile::Area()
 	});
 	for (auto* V : Victims)
 	{
-		if (Hit.Spell == EGhostSpell::Chain && Contacts.Num() >= 3) break;
+		if (!IsValid(this) || (Hit.Spell == EGhostSpell::Chain && Contacts.Num() >= 3)) break;
+		if (!IsValid(V)) continue;
 		Strike(V,Aim(*V),0.f);
 	}
 }

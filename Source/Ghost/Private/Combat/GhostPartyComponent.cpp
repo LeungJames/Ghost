@@ -1,5 +1,6 @@
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -124,6 +125,7 @@ bool UGhostPartyComponent::TrySwitch()
 	ReadyAt = SwitchedAt + Profile->SwitchCooldown;
 	ChooseSide();
 	if (GetNetMode() != NM_DedicatedServer) Outgoing.Capture(*Hero);
+	if (auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->LeaveFighter();
 	ReleaseMove();
 	if (Combat->ResetSerial != Serial || Combat->IsStunned())
 	{

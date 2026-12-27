@@ -1,4 +1,5 @@
 #include "Combat/GhostClashSubsystem.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 
 #include "Animation/AnimMontage.h"
@@ -48,6 +49,19 @@ void UGhostClashSubsystem::Sample(UGhostCombatComponent& Attacker, float From)
 			if (!Victim || Hit.Victim->IsA<AGhostCharacter>() == Attacker.Character->IsA<AGhostCharacter>()) return;
 			Contacts.Add({Index, Victim, Victim->ResetSerial, Hit, Point, Time});
 		});
+}
+
+void UGhostClashSubsystem::QueueBlade(UGhostOrbitBladeComponent& Blade, const FGhostHitContext& Hit, uint32 Serial, float Time)
+{
+	auto* Victim = Hit.Victim->FindComponentByClass<UGhostCombatComponent>();
+	if (!Victim) return;
+	for (auto& Event : Contacts)
+		if (Event.Blade.Get() == &Blade && Event.CastSerial == Serial && Event.Victim.Get() == Victim)
+		{
+			if (Time < Event.Time) { Event.Time = Time; Event.Contact = Hit; }
+			return;
+		}
+	Contacts.Add({INDEX_NONE,Victim,Victim->ResetSerial,Hit,Hit.ImpactPoint,Time,INDEX_NONE,nullptr,Serial,&Blade});
 }
 
 void UGhostClashSubsystem::QueueBolt(AGhostCombatProjectile& Projectile, UGhostCombatComponent& Victim,
@@ -124,6 +138,12 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		auto* Victim = Event.Victim.Get();
 		if (Event.Move == INDEX_NONE)
 		{
+			if (auto* Blade = Event.Blade.Get())
+			{
+				if (Victim && Victim->ResetSerial == Event.ResetSerial && !UGhostExecutionComponent::Protected(Victim->Character))
+					Blade->ResolveDetached(Event.Contact,Event.CastSerial);
+				continue;
+			}
 			auto* Bolt = Event.Bolt.Get();
 			if (!Bolt || !Bolt->bImpactPending || Bolt->Serial != Event.CastSerial) continue;
 			if (!Victim || Victim->ResetSerial != Event.ResetSerial || !IsValid(Victim->Character) ||
@@ -154,7 +174,12 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 			continue;
 		}
 		if (Source->ApplyHit(Event.Contact, Hit) && LiveMove(Event.Move))
+		{
 			Source->Trace->MarkResolved(HitIndex, Victim->Character);
+			if (Hit.Shape == EGhostHitShape::OrbitBlade)
+				if (auto* Blades = Source->Character->FindComponentByClass<UGhostOrbitBladeComponent>())
+					Blades->Confirm(Event.Contact, Hit);
+		}
 	}
 	for (int32 Index = 0; Index < Moves.Num(); ++Index)
 		if (auto* Source = LiveMove(Index)) Source->FinishMoveTick(Moves[Index].From);

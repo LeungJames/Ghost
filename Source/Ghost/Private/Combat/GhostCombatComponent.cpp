@@ -1,6 +1,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostCombatProjectile.h"
 #include "Feedback/GhostCombatTime.h"
@@ -362,6 +363,7 @@ void UGhostCombatComponent::ResetCombat()
 	LastPush = 0.f;
 	InterruptMove();
 	if (Equipment) Equipment->ResetSelection();
+	if (auto* Mark = Character->FindComponentByClass<UGhostGravityMarkComponent>()) Mark->Clear();
 	GravityImmuneUntil = 0;
 	AGhostCombatProjectile::Clear(*GetWorld(), Character);
 	if (Targeting) Targeting->ResetLock();
@@ -479,7 +481,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	return true;
 }
 
-bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial, bool bFirst)
+bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial, bool bFirst, bool bSecondary)
 {
 	AActor* Other = Contact.Victim;
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
@@ -490,7 +492,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	Resolved.Contact = Contact;
 	Resolved.Profile = Hit.Presentation;
 	Resolved.AttackSerial = CastSerial ? CastSerial : AttackSerial;
-	const bool bDetached = CastSerial && (!Active || CastSerial != AttackSerial);
+	const bool bDetached = bSecondary || (CastSerial && (!Active || CastSerial != AttackSerial));
 	auto& Cue = Resolved.Cue;
 	if (Hit.Presentation) Cue = Hit.Presentation->Cue;
 	else Cue.Stop = Hit.HitStop;
@@ -509,6 +511,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	Resolved.bArmored = !Resolved.bKilled && bProtected && !Resolved.bBrokePoise;
 	// Keep V2's short attacker-only stop against live super armor. A longer
 	// stop here would also extend the player's held clash pose.
+	if (bSecondary) Cue.Stop = 0.f;
 	if (Resolved.bArmored) Cue.Stop = FMath::Min(Cue.Stop, Hit.HitStop);
 	if (!bDetached && (!Active || Montage.Get() != SourceMontage)) return true;
 	Resolved.bFirstInWindow = bDetached ? bFirst : !PresentedWindows.Contains(Contact.HitIndex);

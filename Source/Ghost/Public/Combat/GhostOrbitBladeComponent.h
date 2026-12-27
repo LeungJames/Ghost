@@ -18,6 +18,9 @@ public:
 	UGhostOrbitBladeComponent();
 	void Equip(UGhostBladeTrajectoryProfile* NewProfile);
 	void ResetBlades();
+	void LeaveFighter();
+	void ResolveDetached(const FGhostHitContext& Contact, uint32 Serial);
+	void Confirm(const FGhostHitContext& Contact, const FGhostHitWindow& Cut);
 	void LockReturn(FVector Location) { ReturnPoint = Location; }
 	bool HasAnchor() const { return Remaining > 0.f; }
 	FVector Anchor(int32 Index) const { return Pose[FMath::Clamp(Index, 0, 1)].GetLocation(); }
@@ -43,6 +46,13 @@ private:
 		bool bReturnHome = false;
 	};
 	FPass Pass;
+	uint32 BurstSerial = 0;
+	// Only an already active return window can survive the handoff.
+	UPROPERTY(Transient) FGhostHitWindow Released;
+	FName ReleasedMove;
+	float ReleasedRate = 0.f;
+	TSet<TWeakObjectPtr<AActor>> Resolved;
+	bool bLeaving = false;
 	FTransform Pose[2];
 	float Remaining = 0.f;
 	TOptional<FVector> ReturnPoint;

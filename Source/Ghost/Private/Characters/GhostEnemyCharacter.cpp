@@ -4,6 +4,7 @@
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "AI/GhostEnemyAIController.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Feedback/GhostHitFlashComponent.h"
@@ -40,6 +41,7 @@ AGhostEnemyCharacter::AGhostEnemyCharacter()
 	GetMesh()->SetSkeletalMesh(Manny.Object);
 	GetMesh()->SetAnimInstanceClass(Unarmed.Class);
 
+	CreateDefaultSubobject<UGhostGravityMarkComponent>(TEXT("GravityMark"));
 	Health = CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
 	Health->MaxHealth = 300.f;
 	HitDetection = CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));

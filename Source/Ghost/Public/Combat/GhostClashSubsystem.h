@@ -8,6 +8,7 @@
 class AGhostCombatProjectile;
 class UAnimMontage;
 class UGhostCombatComponent;
+class UGhostOrbitBladeComponent;
 
 /** PostPhysics gathers contacts. The world resolves them before cameras and PostUpdateWork. */
 UCLASS()
@@ -17,6 +18,7 @@ class GHOST_API UGhostClashSubsystem final : public UTickableWorldSubsystem
 
 public:
 	void Sample(UGhostCombatComponent& Attacker, float From);
+	void QueueBlade(UGhostOrbitBladeComponent& Blade, const FGhostHitContext& Hit, uint32 Serial, float Time);
 	void QueueBolt(AGhostCombatProjectile& Projectile, UGhostCombatComponent& Victim, FVector Point, float Time);
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
@@ -40,6 +42,7 @@ private:
 		// Released projectiles stay live independently of the source montage.
 		TWeakObjectPtr<AGhostCombatProjectile> Bolt = nullptr;
 		uint32 CastSerial = 0;
+		TWeakObjectPtr<UGhostOrbitBladeComponent> Blade = nullptr;
 	};
 	TArray<FMove> Moves;
 	TArray<FCandidate> Contacts;

@@ -2,6 +2,10 @@
 #include "Combat/Data/GhostBladeTrajectoryProfile.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostClashSubsystem.h"
+#include "Combat/GhostGravityMarkComponent.h"
+#include "Characters/GhostEnemyCharacter.h"
+#include "EngineUtils.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -59,7 +63,7 @@ void UGhostOrbitBladeComponent::BeginPlay()
 
 void UGhostOrbitBladeComponent::Equip(UGhostBladeTrajectoryProfile* NewProfile)
 {
-	if (NewProfile == Profile) return;
+	if (NewProfile == Profile || (bLeaving && !NewProfile)) return;
 	ResetBlades();
 	Profile = NewProfile;
 	SetComponentTickEnabled(Profile != nullptr);
@@ -88,9 +92,23 @@ void UGhostOrbitBladeComponent::Equip(UGhostBladeTrajectoryProfile* NewProfile)
 
 void UGhostOrbitBladeComponent::ResetBlades()
 {
+	if (bLeaving)
+	{
+		bLeaving = false;
+		Profile = nullptr;
+		for (auto& Part : Meshes) Part->SetVisibility(false);
+		SetComponentTickEnabled(false);
+	}
+	Released = {};
+	Resolved.Reset();
 	Pass = {};
 	ReturnPoint.Reset();
 	Remaining = 0.f;
+	if (Profile)
+	{
+		for (int32 I = 0; I < 2; ++I) Pose[I] = Home(I);
+		for (auto& Part : Meshes) Part->SetVisibility(!OwnerCombat || !OwnerCombat->Health->IsDead());
+	}
 }
 
 FTransform UGhostOrbitBladeComponent::Home(int32 Side) const
@@ -110,13 +128,36 @@ void UGhostOrbitBladeComponent::Present()
 void UGhostOrbitBladeComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
-	if (!Profile || !OwnerCombat || OwnerCombat->IsFrozen()) return;
+	if (!Profile || !OwnerCombat) return;
+	if (bLeaving)
+	{
+		if (Pass.Progress >= 1.f || UGhostExecutionComponent::Occupied(GetOwner()) || OwnerCombat->Health->IsDead())
+		{
+			ResetBlades();
+			return;
+		}
+		const float First = Pass.Progress;
+		const float Span = Delta*ReleasedRate;
+		auto* Resolver = GetWorld()->GetSubsystem<UGhostClashSubsystem>();
+		if (Resolver && Span > 0.f)
+			Advance(First, FMath::Min(1.f,First+Span), Released, ReleasedMove,
+				[&](const FGhostHitContext& Contact, float Time, FVector)
+				{
+					if (!Resolved.Contains(Contact.Victim.Get()))
+						Resolver->QueueBlade(*this,Contact,Pass.Serial,(Time-First)/Span);
+				});
+		return;
+	}
+	if (OwnerCombat->IsFrozen() || OwnerCombat->Health->IsDead()) return;
 	const bool bPlaying = Pass.Window != INDEX_NONE && Pass.Serial == OwnerCombat->AttackSerial && OwnerCombat->Active;
 	if (!bPlaying || Pass.Progress >= 1.f)
 	{
 		if (HasAnchor())
 		{
-			Remaining = FMath::Max(0.f, Remaining - Delta);
+			const auto* Active = OwnerCombat->Active;
+			const bool bCommitted = Active && (Active->Action == EGhostAction::Charge ||
+				Active->Hits.ContainsByPredicate([](const auto& H){ return H.bGravityBurst; }));
+			if (!bCommitted) Remaining = FMath::Max(0.f, Remaining - Delta);
 			for (const auto& P : Pose)
 				if (FVector::DistSquared(P.GetLocation(),GetOwner()->GetActorLocation()) > FMath::Square(Profile->Leash))
 					Remaining = 0.f;
@@ -148,15 +189,17 @@ void UGhostOrbitBladeComponent::Plan(const FGhostMoveDefinition& Move, int32 Win
 	const FVector Target = Origin + F*Range + FVector::UpVector*(Height+15.);
 	const bool bFromAnchor = HasAnchor() && Kind != Path::Surge;
 	const bool bFallback = Pass.bRecall && !bFromAnchor;
+	// Assign opposite lanes as a pair even when strafing past both anchors.
+	const bool bSwapped = bFromAnchor && (Anchor(0)-Anchor(1)).Dot(R) > 0.;
 	for (int32 I=0; I<2; ++I)
 	{
 		auto& Keys = Pass.Poses[I];
 		Keys.Reset(Segments+1);
 		const double Side = I ? 1. : -1.;
 		const FVector Start = Pose[I].GetLocation();
-		const double Sign = bFromAnchor && (Start-Target).Dot(R)<0 ? -1. : bFromAnchor ? 1. : Side;
+		const double Sign = bSwapped ? -Side : Side;
 		const FVector Dock = Target + F*Profile->Behind - R*(Sign*Profile->Spread) + FVector::UpVector*(Side*19.);
-		const FVector Return = End + R*(-Sign*38.) + FVector::UpVector*25.;
+		const FVector Return = End + R*(Sign*(bFallback ? 38. : -38.)) + FVector::UpVector*25.;
 		const UCurveFloat* Curve = Pass.bRecall ? Profile->Inbound : Profile->Outbound;
 		bool bBlocked = false;
 		for (int32 J=0; J<=Segments; ++J)
@@ -250,7 +293,7 @@ void UGhostOrbitBladeComponent::Advance(float First, float Last, const FGhostHit
 				for (const auto& Result : Results)
 				{
 					auto* Other = Cast<ACharacter>(Result.GetActor());
-					if (!Other || OwnerCombat->Trace->HasResolved(Pass.Window, Other)) continue;
+					if (!Other || (!bLeaving && OwnerCombat->Trace->HasResolved(Pass.Window, Other))) continue;
 					FCollisionQueryParams LOS = Query;
 					LOS.AddIgnoredActor(Other);
 					if (GetWorld()->LineTraceTestByChannel(Before.GetLocation(),Other->GetActorLocation(),ECC_Visibility,LOS)) continue;
@@ -273,4 +316,32 @@ void UGhostOrbitBladeComponent::Advance(float First, float Last, const FGhostHit
 	}
 	Pass.Progress = Last;
 	Present();
+}
+
+void UGhostOrbitBladeComponent::LeaveFighter()
+{
+	if (!Profile || !OwnerCombat || !OwnerCombat->Active || !Pass.bRecall || Pass.Progress >= 1.f ||
+		OwnerCombat->AttackSerial != Pass.Serial || !OwnerCombat->Active->Hits.IsValidIndex(Pass.Window)) return;
+	const auto& M = *OwnerCombat->Active;
+	Released = M.Hits[Pass.Window];
+	Released.bGravityBurst = Released.bCanClash = Released.bCanBeClashed = false;
+	ReleasedMove = M.ID;
+	ReleasedRate = M.FPS()*M.Rate / (Released.End+1.f-Released.Start);
+	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
+		if (OwnerCombat->Trace->HasResolved(Pass.Window,*It)) Resolved.Add(*It);
+	bLeaving = true;
+}
+
+void UGhostOrbitBladeComponent::ResolveDetached(const FGhostHitContext& Contact, uint32 Serial)
+{
+	if (!bLeaving || Serial != Pass.Serial || Resolved.Contains(Contact.Victim.Get())) return;
+	const bool bFirst = Resolved.IsEmpty();
+	Resolved.Add(Contact.Victim.Get());
+	OwnerCombat->ApplyHit(Contact,Released,Serial,bFirst,true);
+}
+
+void UGhostOrbitBladeComponent::Confirm(const FGhostHitContext& Contact, const FGhostHitWindow& Cut)
+{
+	if (!Cut.bGravityBurst || BurstSerial == Pass.Serial) return;
+	if (UGhostGravityMarkComponent::Burst(*OwnerCombat,Contact,Cut)) BurstSerial = Pass.Serial;
 }

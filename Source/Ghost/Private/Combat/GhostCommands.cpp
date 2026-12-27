@@ -173,7 +173,9 @@ bool UGhostCombatComponent::Consume(float From)
 		// Keep the light chain without granting a hit confirm. Swaps and shots use their entry.
 		const auto* Branch = Active && Set == ActiveSet
 			? Match(*Active, Pending.Input, T::Normal, From, Active->EndFrame, bConfirmed) : nullptr;
-		Next = Branch ? Branch->Next : (bAir ? Set->AirLight : Set->GroundLight);
+		if (Branch) Next = Branch->Next;
+		else if (bShoot && !Set->GroundFire.IsNone()) Next = bAir ? Set->AirFire : Set->GroundFire;
+		else Next = bAir ? Set->AirLight : Set->GroundLight;
 	}
 	else if (!Active || Set != ActiveSet)
 	{
