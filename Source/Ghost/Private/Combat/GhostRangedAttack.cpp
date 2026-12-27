@@ -35,12 +35,13 @@ namespace GhostGun
 		if (Owner.GetNetMode() == NM_DedicatedServer) return;
 		if (Shot.ShotSound)
 		{
+			const float Gain = bVolley ? .415f : .63f;
 			const float Pitch = Shot.Bone == TEXT("hand_l") ? 1.035f : .965f;
-			UGameplayStatics::PlaySoundAtLocation(&Owner, Shot.ShotSound, Start, .72f, Pitch);
+			UGameplayStatics::PlaySoundAtLocation(&Owner, Shot.ShotSound, Start, Gain, Pitch);
 #if !UE_BUILD_SHIPPING
 			if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
-				UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=0.720 pitch=%.3f"),
-					GFrameCounter, *Shot.ShotSound->GetName(), Pitch);
+				UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=%.3f pitch=%.3f"),
+					GFrameCounter, *Shot.ShotSound->GetName(), Gain, Pitch);
 #endif
 		}
 		if (auto* FX = Owner.FindComponentByClass<UGhostWeaponFXComponent>())

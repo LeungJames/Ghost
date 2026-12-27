@@ -19,6 +19,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "ProceduralMeshComponent.h"
 #include "Sound/SoundBase.h"
+#include "Components/AudioComponent.h"
 
 UGhostWeaponFXComponent::UGhostWeaponFXComponent()
 {
@@ -37,10 +38,18 @@ void UGhostWeaponFXComponent::BeginPlay()
 		Visuals = MakeShared<GhostWeaponVisuals::FState>();
 }
 
-void UGhostWeaponFXComponent::Play(USoundBase* Sound, float Volume, float Pitch)
+void UGhostWeaponFXComponent::Play(USoundBase* Sound, float Volume, float Pitch, const FVector* At)
 {
-	if (!Sound) return;
-	UGameplayStatics::PlaySoundAtLocation(this, Sound, GetOwner()->GetActorLocation(), Volume, Pitch);
+	if (!Sound || Volume <= 0.f || GetOwner()->GetNetMode() == NM_DedicatedServer) return;
+	Voices.RemoveAll([](const auto& Voice){ return !Voice.IsValid() || !Voice->IsPlaying(); });
+	if (Voices.Num() >= 12)
+	{
+		Voices[0]->Stop();
+		Voices.RemoveAt(0, 1, EAllowShrinking::No);
+	}
+	const FVector Origin = At ? *At : GetOwner()->GetActorLocation();
+	if (auto* Voice = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Origin, FRotator::ZeroRotator, Volume, Pitch))
+		Voices.Add(Voice);
 #if !UE_BUILD_SHIPPING
 	if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
 		UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=%.3f pitch=%.3f"),
@@ -196,7 +205,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 			Cut.Forward = Forward;
 			Cut.Side = (bLeft ? Right : -Right).RotateAngleAxis(Tilt, Forward);
 			Cut.Radius = (bFoot ? 132.f : bHeavy ? 113.f : 82.f) * Power;
-			Cut.Width = bHeavy || bFoot ? 42.f : 23.f;
+			Cut.Width = bHeavy || bFoot ? 62.f : 33.f;
 			Cut.Spread = bFoot ? 3.45f : bHeavy ? 2.26f : 1.37f;
 		}
 		else
@@ -297,10 +306,30 @@ void UGhostWeaponFXComponent::ResetPerfectDodge()
 	if (IsValid(Poses[PerfectEchoSlot])) Poses[PerfectEchoSlot]->SetVisibility(false);
 }
 
+void UGhostWeaponFXComponent::PlayImpact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile)
+{
+	const FVector* At = &Hit.Contact.ImpactPoint;
+	if (!Hit.bFirstInWindow && !Hit.bBrokePoise) return;
+	const auto& Cue = Hit.Cue;
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	const float Recovery = FMath::SmoothStep(0.f,.12f,float(Now-LastSound));
+	const float Level = (.53f + .47f*Recovery) * (Cue.bRapid ? .72f : 1.f);
+	LastSound = Now;
+	if (Profile) Play(Profile->Sound, Level * Profile->ImpactVolume, Swing.Pitch, At);
+	const auto* Layers = Hit.Profile;
+	if (!Layers) return;
+	const bool bShot = Cue.Weapon == EGhostWeaponFeel::Gun;
+	const float Pitch = (Cue.bHeavy ? .86f : 1.f) + Cue.Side*.031f;
+	Play(Layers->TransientLayer, Level * (bShot ? .37f : .58f), Pitch, At);
+	Play(Layers->TailLayer, Level * (bShot ? .14f : Cue.bHeavy ? .54f : .25f), Pitch, At);
+	if (Hit.bBrokePoise) Play(Layers->BreakLayer, .82f, .92f, At);
+	else if (Hit.bArmored) Play(Layers->ArmorLayer, Level * (bShot ? .16f : .35f), Pitch, At);
+}
+
 void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile)
 {
 	using namespace GhostWeaponVisuals;
-	if (Profile) Play(Profile->Sound, 1.f, Swing.Pitch);
+	PlayImpact(Hit, Profile);
 	if (!Visuals) return;
 	const auto& C = Hit.Contact;
 	const auto& Cue = Hit.Cue;
@@ -316,7 +345,7 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	if (Cue.Weapon == EWeapon::Fist) B.Size = FMath::Max(B.Size, B.bHeavy ? 1.28f : .89f);
 	if (B.bBreak) B.Size = 1.5f;
 	B.Radius = Profile && !Profile->bGroundWave ? Profile->RingRadius : 0.f;
-	B.Density = Cue.bRapid ? .64f : 1.f;
+	B.Density = (Cue.bRapid ? .64f : 1.f) * (Profile ? FMath::Clamp(Profile->FragmentDensity,0.f,2.f) : 1.f);
 	B.Life = B.bBreak ? .58f : B.bHeavy ? .41f : .29f;
 	B.Seed = ++Visuals->Seed;
 	if (IsValid(C.Victim.Get()))
@@ -327,7 +356,7 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	}
 	// Preserve authored Niagara bursts alongside the geometry, bounded independently.
 	const float Scale = GhostFeedback::ParticleScale();
-	if (Profile && Profile->Sparks && Scale > 0.f)
+	if (Profile && Profile->Sparks && Scale > 0.f && Cue.Weapon != EWeapon::Gun)
 	{
 		Systems.RemoveAll([](const auto& Entry) { return !Entry.IsValid() || !Entry->IsActive(); });
 		const int32 Budget = FMath::Clamp(FMath::CeilToInt(Scale*6.f), 1, 10);
@@ -405,6 +434,9 @@ void UGhostWeaponFXComponent::Reset()
 	for (auto& Pose : Poses) if (IsValid(Pose)) Pose->SetVisibility(false);
 	for (auto& System : Systems) if (System.IsValid()) System->DeactivateImmediate();
 	Systems.Reset();
+	for (auto& Voice : Voices) if (Voice.IsValid()) Voice->Stop();
+	Voices.Reset();
+	LastSound = -1.;
 	if (Visuals) *Visuals = GhostWeaponVisuals::FState{};
 	if (Surface) Surface->ClearAllMeshSections();
 	bHasGeometry = false;

@@ -168,6 +168,10 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0", Units="cm")) float PursuitLimit = 0.f;
+#if WITH_EDITORONLY_DATA
+	/** Migration marker, so a designer may subsequently disable pursuit or a specific slide. */
+	UPROPERTY() bool bHasGroundReactions = false;
+#endif
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FGhostCommandTiming CommandTiming;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry, meta=(TitleProperty="Move")) TArray<FGhostSkillEntry> Skills;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundHeavy;

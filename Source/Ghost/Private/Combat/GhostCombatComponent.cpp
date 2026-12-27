@@ -454,6 +454,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	const bool bProtected = Victim->Poise && !Victim->Poise->IsBroken();
 	FGhostResolvedHit Resolved;
 	Resolved.Contact = Contact;
+	Resolved.Profile = Hit.Presentation;
 	Resolved.AttackSerial = AttackSerial;
 	auto& Cue = Resolved.Cue;
 	if (Hit.Presentation) Cue = Hit.Presentation->Cue;

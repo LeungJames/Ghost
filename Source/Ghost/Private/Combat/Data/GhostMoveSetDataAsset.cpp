@@ -1,4 +1,5 @@
 #include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "Misc/DataValidation.h"
@@ -84,8 +85,17 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (M.Effects.Start >= 0 && (!Valid(M.Effects.Start, M.Effects.End) || M.Effects.TrailSeconds <= 0))
 			Error(M.ID, TEXT("Invalid blade trail window"));
 		for (const auto& H : M.Hits)
+		{
+			if (H.Presentation)
+			{
+				const auto& Cue = H.Presentation->Cue;
+				if (Cue.Stop < 0.f || Cue.SlowSeconds < 0.f || Cue.SlowRate <= 0.f || Cue.SlowRate > 1.f ||
+					Cue.Strength < 0.f || H.PresentationScale < 0.f || (H.Shape == EGhostHitShape::Shot && Cue.Stop != 0.f))
+					Error(M.ID, TEXT("Invalid combat presentation timing or strength"));
+			}
 			if (H.Reaction.PushDistance < 0 || (H.Reaction.PushDistance > 0 && H.Reaction.PushSeconds <= 0))
 				Error(M.ID, TEXT("Invalid hit displacement"));
+		}
 		if (!M.Animation || M.FPS() <= 0 || M.Rate <= 0 || M.StartFrame < 0 || M.StartFrame >= M.EndFrame ||
 			M.EndFrame >= M.Animation->GetNumberOfSampledKeys())
 			Error(M.ID, TEXT("Invalid animation, rate or frame range"));

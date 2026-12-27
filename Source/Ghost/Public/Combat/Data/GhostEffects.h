@@ -48,6 +48,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin=".1")) float Size = 1;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float FlashSeconds = .058f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", ClampMax="1")) float FlashOpacity = .83f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", ClampMax="1")) float ImpactVolume = .72f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", ClampMax="2")) float FragmentDensity = 1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UMaterialInterface> FlashMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float RingRadius = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bGroundWave = false;

@@ -6,6 +6,7 @@
 #include "GhostClashFeedbackComponent.generated.h"
 
 class AController;
+struct FGhostResolvedHit;
 class AGhostCharacter;
 class APawn;
 class APlayerController;
@@ -47,6 +48,10 @@ private:
 	TArray<TWeakObjectPtr<UAudioComponent>> Sounds;
 	TWeakObjectPtr<APlayerController> RumbleOwner;
 	uint64 RumbleHandle = 0;
+	uint64 LastRoundFrame = MAX_uint64;
+	void Rumble(float Gain, float Seconds, bool bBass, float Side);
+	void ContactRumble(const FGhostResolvedHit& Hit);
+	void FireRumble(FName Bone, bool bVolley);
 	double ClashAt = -1., CueAt = -1.;
 	FName CueMove;
 	FVector Center, Direction, BreakPoint;

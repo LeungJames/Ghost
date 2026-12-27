@@ -38,7 +38,8 @@ void UGhostHitFlashComponent::Flash(const FGhostResolvedHit& Hit, const UGhostIm
 	Duration = Cue.FlashSeconds;
 	if (Duration <= 0.f) return;
 	const bool bSmall = Cue.bRapid || Cue.Weapon == EGhostWeaponFeel::Gun;
-	Peak = Profile.FlashOpacity * (bSmall ? .31f : Hit.bArmored ? .66f : 1.f);
+	Peak = Profile.FlashOpacity * (bSmall ? .16f : Hit.bArmored ? .40f : Cue.bHeavy ? .73f : .46f);
+	if (!GhostFeedback::ScreenFX()) Peak *= .58f;
 	Tint = Hit.bBrokePoise ? FLinearColor(1,.53f,.065f) : Cue.Tint;
 	Started = GetWorld()->GetAudioTimeSeconds();
 	Paint(0.f);

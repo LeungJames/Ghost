@@ -1,4 +1,5 @@
 #include "Feedback/GhostClashProfile.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 
 #include "Audio.h"
 #include "Core/CameraShakeAsset.h"
@@ -24,7 +25,7 @@ namespace GhostClashAssets
 	}
 
 	// Independent layers let designers replace one transient without having to remix the others.
-	enum class ELayer { Metal, Thump, Ring, Shatter, Catch };
+	enum class ELayer { Metal, Thump, Ring, Shatter, Catch, Ice, Split, Piston, Debris, Copper, Armor, Quake, Wound };
 
 	static float Sample(ELayer Layer, float T, float Low, float High)
 	{
@@ -60,6 +61,39 @@ namespace GhostClashAssets
 			}
 			return Sum;
 		}
+		case ELayer::Ice:
+			return (.62f*High + Low) * FMath::Exp(-76*T) +
+				(.26f*Resonance(T,3470,19) + .18f*Resonance(T,4091,15) + .19f*Resonance(T,2170,28))
+				* (1.f-FMath::Exp(-330*T));
+		case ELayer::Split:
+			return (.68f*High+.6f*Low) * FMath::Exp(-33*T) * (.8f+.2f*FMath::Sin(T*695)) +
+				.42f*FMath::Sin(UE_TWO_PI*(435*T + .9f*(1-FMath::Exp(-760*T))))*FMath::Exp(-62*T);
+		case ELayer::Piston:
+			return .74f*FMath::Sin(UE_TWO_PI*(53*T+2.1f*(1-FMath::Exp(-96*T))))*FMath::Exp(-16*T)
+				+ (Low*1.16f + High*.41f)*FMath::Exp(-98*T);
+		case ELayer::Debris:
+		{
+			float Bits = .91f*Low*FMath::Exp(-15*T);
+			for (int32 I=0; I<7; ++I)
+			{
+				const float Age = T-(.005f+.0083f*I+.0036f*I*I);
+				if (Age >= 0.f) Bits += (High*.57f+.22f*Resonance(Age,598+I*139,58))*FMath::Exp(-135*Age)/(1+.3f*I);
+			}
+			return Bits;
+		}
+		case ELayer::Copper:
+			return (.57f*High+Low*.64f)*FMath::Exp(-120*T)
+				+ .27f*Resonance(T,2555,39) + .18f*Resonance(T,4507,42)
+				+ .27f*FMath::Sin(UE_TWO_PI*(1350*T-2280*T*T))*FMath::Exp(-24*T);
+		case ELayer::Armor:
+			return Low*1.15f*FMath::Exp(-49*T) + .37f*Resonance(T,327,17)
+				+ .27f*Resonance(T,809,20) + .24f*Resonance(T,1370,31);
+		case ELayer::Quake:
+			return (.73f*FMath::Sin(UE_TWO_PI*(44*T+1.78f*(1-FMath::Exp(-47*T)))) + Low*.73f)
+				* FMath::Exp(-8.5f*T) + .28f*Resonance(T,112,19);
+		case ELayer::Wound:
+			return (High*.65f + Low*1.16f)*FMath::Exp(-32*T)
+				+ .49f*FMath::Sin(UE_TWO_PI*(98*T+1.4f*(1-FMath::Exp(-55*T))))*FMath::Exp(-17*T);
 		case ELayer::Catch:
 		{
 			const float Rebound = T - .035f;
@@ -101,6 +135,35 @@ namespace GhostClashAssets
 			FName(*Name), Flags, File, nullptr, bCanceled));
 		return !bCanceled && Wave && GhostCombatAssets::Save(Wave) ? Wave : nullptr;
 	}
+}
+
+bool GhostBuildImpactLayers(UGhostCombatPresentationProfile& Profile)
+{
+	using namespace GhostClashAssets;
+	if (Profile.TransientLayer && Profile.TailLayer && Profile.ArmorLayer && Profile.BreakLayer) return true;
+	using W = EGhostWeaponFeel;
+	const auto Weapon = Profile.Cue.Weapon;
+	const bool bGround = Profile.Cue.bSlam || Profile.Cue.bCharged;
+	if (!Profile.TransientLayer)
+	{
+		switch (Weapon)
+		{
+		case W::Katana: Profile.TransientLayer = MakeLayer(TEXT("S_Edge"),ELayer::Split,.18f); break;
+		case W::Fist: Profile.TransientLayer = MakeLayer(TEXT("S_Compression"),ELayer::Piston,.30f); break;
+		case W::Gun: Profile.TransientLayer = MakeLayer(TEXT("S_Ricochet"),ELayer::Copper,.19f); break;
+		default: Profile.TransientLayer = MakeLayer(TEXT("S_Wound"),ELayer::Wound,.25f); break;
+		}
+	}
+	if (!Profile.TailLayer)
+	{
+		if (bGround || Weapon == W::Boss) Profile.TailLayer = MakeLayer(TEXT("S_SubImpact"),ELayer::Quake,.49f);
+		else if (Weapon == W::Gun || Weapon == W::Katana) Profile.TailLayer = MakeLayer(TEXT("S_Crystal"),ELayer::Ice,.30f);
+		else Profile.TailLayer = MakeLayer(TEXT("S_Debris"),ELayer::Debris,.31f);
+	}
+	if (!Profile.ArmorLayer) Profile.ArmorLayer = MakeLayer(TEXT("S_Plate"),ELayer::Armor,.33f);
+	if (!Profile.BreakLayer) Profile.BreakLayer = MakeLayer(TEXT("S_ClashShatter"),ELayer::Shatter,.34f);
+	return Profile.TransientLayer && Profile.TailLayer && Profile.ArmorLayer && Profile.BreakLayer
+		&& GhostCombatAssets::Save(&Profile);
 }
 
 bool BuildGhostClashFX()

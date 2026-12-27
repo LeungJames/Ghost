@@ -63,6 +63,26 @@ void FView::Impact(const FBurst& Hit) const
 			Light.Star(P - Side*6., Slash*(L*.55f), Side*1.3, Core, Flash*.6f);
 		}
 	}
+	if (bFist && Hit.bHeavy && !Hit.bBreak)
+	{
+		// Pull an expanding, torn ink ring out of the fist rather than the target's origin.
+		const float Spread = (1.f - FMath::Pow(1.f-T,4.f)) * Size;
+		const FLinearColor Coal(.006f,0.f,0.f);
+		const FVector Center = P + Aim*(Spread*26.);
+		for (int32 I = 0; I <= 64; ++I)
+		{
+			const float A = UE_TWO_PI * I/64.f;
+			const FVector Ray = Across*FMath::Sin(A) + Aim*(.56f*FMath::Cos(A));
+			const float Tooth = FMath::Sin(A*13 + Hit.Seed) * FMath::Cos(A*9 + T*8);
+			Ink.Point(Center + Ray*(Spread*47), Coal, 0);
+			Ink.Point(Center + Ray*(Spread*68), Coal, Glow*.96f);
+			Ink.Point(Center + Ray*(Spread*(87 + Tooth*18)), Coal, Glow*.82f);
+			Ink.Point(Center + Ray*(Spread*(98 + Tooth*21)), Tint, 0);
+			if (I) Ink.Bridge(4);
+		}
+		Light.Ring(Center, Across, Aim*.56, Spread*66, 4.f, Tint, Core, Glow*.78f);
+		Light.Ring(Center, Across, Aim*.56, Spread*111, 2.f, Tint, Tint, Glow*.36f);
+	}
 	if (Hit.bBreak || (!bBlocked && (Hit.Radius > 0 || bFist || Hit.bHeavy)))
 	{
 		const float Reach = Hit.bBreak ? 143.f : FMath::Max(Hit.Radius, Size*(bFist ? 64.f : 43.f));

@@ -7,6 +7,7 @@
 #include "Core/CameraShakeAsset.h"
 #include "Engine/World.h"
 #include "Feedback/GhostClashProfile.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -29,6 +30,8 @@ void UGhostClashFeedbackComponent::BeginPlay()
 	if (!Profile)
 		Profile = LoadObject<UGhostClashProfile>(nullptr, TEXT("/Game/Combat/Data/DA_ClashFeedback.DA_ClashFeedback"));
 	if (!Combat || !Profile) return;
+	Combat->OnResolvedHit.AddUObject(this, &UGhostClashFeedbackComponent::ContactRumble);
+	Combat->OnGunFired.AddUObject(this, &UGhostClashFeedbackComponent::FireRumble);
 	Combat->OnPerfectClash.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::PerfectClash);
 	Combat->OnPauseWindow.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::PauseWindow);
 	Combat->OnCombatReset.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::ResetEffects);
@@ -39,6 +42,8 @@ void UGhostClashFeedbackComponent::EndPlay(EEndPlayReason::Type Reason)
 {
 	if (IsValid(Combat))
 	{
+		Combat->OnResolvedHit.RemoveAll(this);
+		Combat->OnGunFired.RemoveAll(this);
 		Combat->OnPerfectClash.RemoveDynamic(this, &UGhostClashFeedbackComponent::PerfectClash);
 		Combat->OnPauseWindow.RemoveDynamic(this, &UGhostClashFeedbackComponent::PauseWindow);
 		Combat->OnCombatReset.RemoveDynamic(this, &UGhostClashFeedbackComponent::ResetEffects);
@@ -47,6 +52,38 @@ void UGhostClashFeedbackComponent::EndPlay(EEndPlayReason::Type Reason)
 		Hero->ReceiveControllerChangedDelegate.RemoveDynamic(this, &UGhostClashFeedbackComponent::ControllerChanged);
 	ResetEffects();
 	Super::EndPlay(Reason);
+}
+
+void UGhostClashFeedbackComponent::Rumble(float Gain, float Seconds, bool bBass, float Side)
+{
+	auto* Player = Cast<APlayerController>(Hero->GetController());
+	if (!Player || !Player->IsLocalPlayerController()) return;
+	if (RumbleOwner.IsValid() && RumbleHandle)
+		RumbleOwner->PlayDynamicForceFeedback(0.f,0.f,true,true,true,true,EDynamicForceFeedbackAction::Stop,RumbleHandle);
+	RumbleOwner = Player;
+	const float Strength = FMath::Clamp(Gain*GhostFeedback::RumbleScale(),0.f,1.f);
+	RumbleHandle = Strength <= 0.f ? 0 : Player->PlayDynamicForceFeedback(Strength,Seconds,
+		bBass && Side <= 0.f,Side <= 0.f,bBass && Side >= 0.f,Side >= 0.f);
+}
+
+void UGhostClashFeedbackComponent::FireRumble(FName Bone, bool bVolley)
+{
+	if (LastRoundFrame == GFrameCounter) return;
+	LastRoundFrame = GFrameCounter;
+	Rumble(bVolley ? .42f : .26f, .043f, false, bVolley ? 0.f : Bone == TEXT("hand_l") ? -1.f : 1.f);
+	if (Profile) Play(Profile->GunCatch, Hero->GetActorLocation(), .13f, 1.24f);
+}
+
+void UGhostClashFeedbackComponent::ContactRumble(const FGhostResolvedHit& Hit)
+{
+	if (!Hit.bFirstInWindow && !Hit.bBrokePoise) return;
+	if (Hit.bBrokePoise) return Rumble(.96f,.155f,true,0.f);
+	const auto& Cue = Hit.Cue;
+	if (Cue.Weapon == EGhostWeaponFeel::Gun) return;
+	const bool bHurt = Hit.Contact.Victim.Get() == Hero.Get();
+	const bool bLow = bHurt || Cue.bHeavy || Cue.Weapon == EGhostWeaponFeel::Fist;
+	const float Side = Cue.bHeavy ? 0.f : bHurt ? -Cue.Side : Cue.Side;
+	Rumble(Cue.Rumble, Cue.bRapid ? .031f : Cue.bHeavy ? .115f : bLow ? .072f : .045f, bLow, Side);
 }
 
 void UGhostClashFeedbackComponent::ControllerChanged(APawn* Pawn, AController* OldController, AController* NewController)
@@ -120,11 +157,7 @@ void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 		Camera->PulseFOV(-Profile->ZoomDegrees * 1.4f, Profile->ZoomSeconds, .24f);
 		Camera->PlayImpact(Profile->Shake, nullptr, Profile->ShakeScale * (bFistClash ? 1.35f : 1.f));
 	}
-	if (bFistClash && Profile->FistRumble > 0.f)
-	{
-		RumbleOwner = Player;
-		RumbleHandle = Player->PlayDynamicForceFeedback(Profile->FistRumble, .09f, true, true, true, true);
-	}
+	Rumble(FMath::Max(.86f, Profile->FistRumble), .10f, true, 0.f);
 	OnRipple.Broadcast(Center, Profile->RippleRadius, Profile->RippleSeconds);
 	// The resolver can fire after this frame's component ticks.
 	DrawSurface(0.f, -1.f);

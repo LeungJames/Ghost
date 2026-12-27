@@ -51,7 +51,10 @@ private:
 	float PerfectEchoLifetime = 0.f;
 	int32 EchoCount = 0;
 	bool bSwingSound = false, bEcho = false, bHasGeometry = false;
-	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f);
+	TArray<TWeakObjectPtr<class UAudioComponent>> Voices;
+	double LastSound = -1.;
+	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f, const FVector* At = nullptr);
+	void PlayImpact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile);
 	bool CapturePose(int32 Slot, const FLinearColor& Tint);
 	void SpawnEcho();
 	void UpdatePerfectEcho();

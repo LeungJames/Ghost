@@ -65,13 +65,11 @@ static bool Build(const TCHAR* Name, float Pursuit, std::initializer_list<FSlide
 	const FString Path = FString::Printf(TEXT("/Game/Combat/Data/DA_%sMoveSet.DA_%sMoveSet"), Name, Name);
 	auto* Set = LoadObject<UGhostMoveSetDataAsset>(nullptr, *Path);
 	if (!Set) return false;
-	const int32 Before = Set->Reactions.Moves.Num();
+	if (Set->bHasGroundReactions) return true;
 	if (bHero && !Directions(*Set)) return false;
-	bool bChanged = Before != Set->Reactions.Moves.Num();
 	if (Pursuit > 0.f && Set->PursuitLimit == 0.f)
 	{
 		Set->PursuitLimit = Pursuit;
-		bChanged = true;
 	}
 	for (const FSlide& Row : Slides)
 	{
@@ -91,7 +89,6 @@ static bool Build(const TCHAR* Name, float Pursuit, std::initializer_list<FSlide
 			if (bEarly && Row.Earlier <= 0.f) continue;
 			Response.PushDistance = bEarly ? Row.Earlier : Row.Distance;
 			Response.PushSeconds = bEarly ? .1f : Row.Seconds;
-			bChanged = true;
 		}
 	}
 	TArray<FText> Errors;
@@ -100,7 +97,8 @@ static bool Build(const TCHAR* Name, float Pursuit, std::initializer_list<FSlide
 		for (const auto& Error : Errors) UE_LOG(LogTemp, Error, TEXT("%s"), *Error.ToString());
 		return false;
 	}
-	return !bChanged || GhostCombatAssets::Save(Set);
+	Set->bHasGroundReactions = true;
+	return GhostCombatAssets::Save(Set);
 }
 }
 

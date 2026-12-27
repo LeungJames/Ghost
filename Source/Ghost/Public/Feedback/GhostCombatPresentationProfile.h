@@ -38,6 +38,10 @@ class GHOST_API UGhostCombatPresentationProfile : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere) FGhostPresentationCue Cue;
+	UPROPERTY(EditAnywhere, Category=Audio) TObjectPtr<USoundBase> TransientLayer;
+	UPROPERTY(EditAnywhere, Category=Audio) TObjectPtr<USoundBase> TailLayer;
+	UPROPERTY(EditAnywhere, Category=Audio) TObjectPtr<USoundBase> ArmorLayer;
+	UPROPERTY(EditAnywhere, Category=Audio) TObjectPtr<USoundBase> BreakLayer;
 };
 
 /** Immutable snapshot after damage/armor resolution. Local effects run per victim,
@@ -45,6 +49,7 @@ public:
 struct GHOST_API FGhostResolvedHit
 {
 	FGhostHitContext Contact;
+	const UGhostCombatPresentationProfile* Profile = nullptr;
 	FGhostPresentationCue Cue;
 	uint32 AttackSerial = 0;
 	bool bArmored = false;

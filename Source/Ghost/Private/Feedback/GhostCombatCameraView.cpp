@@ -131,6 +131,10 @@ void UGhostCombatCameraModifier::Composite(double Now, FVector2D Center, float A
 	Blur = BlurPower * GhostCombatView::Pulse(float(Now-BlurAt)/.178f, .2f);
 	const float Wound = 1.f - FMath::SmoothStep(.025f,.215f,float(Now-WoundAt));
 	if (Mono + Blur + Wound <= .001f) return;
+#if !UE_BUILD_SHIPPING
+	if (Mono > .01f && FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
+		UE_LOG(LogTemp,Display,TEXT("GHOST_INK frame=%llu mono=%.2f zoom=%.2f"), GFrameCounter, Mono, Applied.Lens);
+#endif
 	Screen->SetVectorParameterValue(TEXT("Effect"), FLinearColor(Mono, Blur, Wound));
 	Screen->SetVectorParameterValue(TEXT("Focus"), FLinearColor(Center.X, Center.Y, Aspect));
 	Screen->SetVectorParameterValue(TEXT("Accent"), Accent);

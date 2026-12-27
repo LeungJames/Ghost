@@ -5,6 +5,8 @@
 
 namespace GhostCombatAssets { bool Save(UObject* Asset); }
 
+bool GhostBuildImpactLayers(UGhostCombatPresentationProfile& Profile);
+
 namespace GhostPresentationAssets
 {
 	using W = EGhostWeaponFeel;
@@ -98,7 +100,11 @@ namespace GhostPresentationAssets
 			for (int32 I=0; I<Move.Hits.Num(); ++I)
 			{
 				auto& Hit = Move.Hits[I];
-				if (Hit.Presentation) continue;
+				if (Hit.Presentation)
+				{
+					if (!GhostBuildImpactLayers(*Hit.Presentation)) return false;
+					continue;
+				}
 				FGhostPresentationCue Cue;
 				float Side;
 				const FString Tag = Seed(Weapon,Move,I,Cue,Side);
@@ -116,7 +122,7 @@ namespace GhostPresentationAssets
 						Profile->Cue = Cue;
 						if (!GhostCombatAssets::Save(Profile)) return false;
 					}
-					if (!Profile) return false;
+					if (!Profile || !GhostBuildImpactLayers(*Profile)) return false;
 				}
 				Hit.Presentation = Profile;
 				if (Hit.SwingSide == 0.f) Hit.SwingSide = Side;
