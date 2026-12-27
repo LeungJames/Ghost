@@ -38,6 +38,7 @@ void UGhostWeaponFXComponent::BeginPlay()
 	Super::BeginPlay();
 	OwnerCharacter = CastChecked<ACharacter>(GetOwner());
 	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
+	PrepareFoley();
 	if (OwnerCharacter->IsA<AGhostCharacter>()) GhostFeedback::PrepareSounds(ElementSounds);
 	else if (GetNetMode() != NM_DedicatedServer)
 	{
@@ -136,9 +137,10 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		const bool bRed = Move.Hits[WarningIndex].Threat == EGhostThreatType::Red;
 		Play(ElementSounds.FindRef(bRed ? TEXT("ThreatRed") : TEXT("ThreatBlue")), bRed ? .68f : .62f);
 	}
-	if (!bSwingSound && Swing.Sound && To >= Swing.SoundFrame)
+	if (!bSwingSound && To >= Swing.SoundFrame)
 	{
 		Play(Swing.Sound, .85f, Swing.Pitch);
+		SwingFoley(Move);
 		bSwingSound = true;
 	}
 	if (!Visuals || !Combat || !Combat->CurrentSet()) return;
@@ -379,7 +381,7 @@ void UGhostWeaponFXComponent::PlayImpact(const FGhostResolvedHit& Hit, const UGh
 	const auto& Cue = Hit.Cue;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	const float Recovery = FMath::SmoothStep(0.f,.12f,float(Now-LastSound));
-	const float Level = (.53f + .47f*Recovery) * (Cue.bRapid ? .72f : 1.f);
+	const float Level = (.53f + .47f*Recovery) * (Cue.bRapid ? .72f : 1.f) * OriginalImpactGain();
 	LastSound = Now;
 	if (Profile) Play(Profile->Sound, Level * Profile->ImpactVolume, Swing.Pitch, At);
 	const auto* Layers = Hit.Profile;
@@ -517,6 +519,7 @@ void UGhostWeaponFXComponent::Reset()
 	Systems.Reset();
 	for (auto& Voice : Voices) if (Voice.IsValid()) Voice->Stop();
 	Voices.Reset();
+	ResetFoley();
 	LastSound = -1.;
 	ClearElements();
 	if (Visuals) *Visuals = GhostWeaponVisuals::FState{};
@@ -526,6 +529,11 @@ void UGhostWeaponFXComponent::Reset()
 
 void UGhostWeaponFXComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (IsValid(Combat))
+	{
+		Combat->OnResolvedHit.RemoveAll(this);
+		Combat->OnPerfectClash.RemoveDynamic(this,&UGhostWeaponFXComponent::ClashFoley);
+	}
 	Reset();
 	Super::EndPlay(Reason);
 }
@@ -533,6 +541,7 @@ void UGhostWeaponFXComponent::EndPlay(const EEndPlayReason::Type Reason)
 void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
+	UpdateFoley();
 	if (!Combat || !Combat->CurrentSet()) return;
 	UpdatePerfectEcho();
 	if (bEcho && EchoCount < MaxSwingEchoes && !Combat->IsFrozen() && (EchoCooldown -= Delta) <= 0)

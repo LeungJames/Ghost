@@ -8,6 +8,8 @@
 class UProceduralMeshComponent;
 class UPoseableMeshComponent;
 class UGhostCombatComponent;
+class UGhostCombatAudioProfile;
+struct FGhostFoleyMixer;
 class ACharacter;
 struct FGhostPerfectDodgeSettings;
 struct FGhostResolvedHit;
@@ -41,6 +43,15 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 private:
+	UPROPERTY(EditDefaultsOnly, Category=Audio) TObjectPtr<UGhostCombatAudioProfile> AudioProfile;
+	TSharedPtr<FGhostFoleyMixer> Foley;
+	void PrepareFoley();
+	void ResetFoley();
+	void UpdateFoley();
+	void SwingFoley(const FGhostMoveDefinition& Move);
+	void HitFoley(const FGhostResolvedHit& Hit);
+	UFUNCTION() void ClashFoley(const FGhostHitContext& Contact);
+	float OriginalImpactGain() const;
 	UPROPERTY(Transient) TObjectPtr<ACharacter> OwnerCharacter;
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
