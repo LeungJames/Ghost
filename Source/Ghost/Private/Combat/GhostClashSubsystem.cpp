@@ -179,7 +179,7 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 			Victim->PerfectClash(*Source, Event.Contact, Event.Point, Event.Guard);
 			continue;
 		}
-		if (Source->ApplyHit(Event.Contact, Hit) && LiveMove(Event.Move))
+		if (Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time) && LiveMove(Event.Move))
 		{
 			Source->Trace->MarkResolved(HitIndex, Victim->Character);
 			if (Hit.Shape == EGhostHitShape::OrbitBlade)

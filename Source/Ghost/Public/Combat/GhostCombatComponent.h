@@ -80,6 +80,9 @@ protected:
 
 private:
 	friend class UGhostClashSubsystem;
+	friend class UGhostGuardComponent;
+	uint64 SampleTick = 0;
+	float SampleStart = 0.f;
 	friend class UGhostApproachComponent;
 	friend class UGhostGrappleComponent;
 	friend class UGhostBladeHeatComponent;
@@ -181,7 +184,7 @@ private:
 	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
 	void PreparePursuit(ACharacter* Previous, float Pushed);
 	void UpdatePursuit();
-	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial = 0, bool bFirst = true, bool bSecondary = false);
+	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial = 0, bool bFirst = true, bool bSecondary = false, float Fraction = 1.f);
 	void ApplyPoise(const FGhostHitWindow& Hit);
 	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point, int32 Window);
 	void TickMove(float Delta);

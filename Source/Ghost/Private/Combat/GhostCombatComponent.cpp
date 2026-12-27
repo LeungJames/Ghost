@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
@@ -418,6 +419,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Reset();
 	if (auto* Briar = GetOwner()->FindComponentByClass<UGhostBriarComponent>()) Briar->Reset();
 	if (Chain) Chain->Reset();
 	if (BladeHeat) BladeHeat->Reset();
@@ -555,11 +557,17 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	return true;
 }
 
-bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial, bool bFirst, bool bSecondary)
+bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial, bool bFirst, bool bSecondary, float Fraction)
 {
 	AActor* Other = Contact.Victim;
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
 	if (!Victim || Victim == this || Other->IsA<AGhostCharacter>() == Character->IsA<AGhostCharacter>()) return false;
+	if (auto* Guard = Other->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->Block(Contact,Hit,Fraction))
+	{
+		// The contact is spent without awarding a hit. Detached attacks track victims separately.
+		if (!CastSerial && Trace) Trace->MarkResolved(Contact.HitIndex,Other);
+		return false;
+	}
 	const auto* SourceMontage = Montage.Get();
 	const bool bProtected = Victim->Poise && !Victim->Poise->IsBroken();
 	FGhostResolvedHit Resolved;
@@ -705,6 +713,8 @@ void UGhostCombatComponent::TickMove(float Delta)
 	}
 	const auto& M = *Active;
 	const float From = Frame;
+	SampleTick = GFrameCounter;
+	SampleStart = From;
 	Frame = Anim->Montage_GetPosition(Montage) * M.FPS();
 	if (BladeHeat) BladeHeat->Advance(*this);
 	UpdatePursuit();

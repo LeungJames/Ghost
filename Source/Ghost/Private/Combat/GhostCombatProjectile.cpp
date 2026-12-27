@@ -192,7 +192,7 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 		}
 	}
 	const uint32 SourceReset = Source->ResetSerial, VictimReset = Victim->ResetSerial;
-	if (!Source->ApplyHit(C, Hit, Serial, bFirst)) return false;
+	if (!Source->ApplyHit(C, Hit, Serial, bFirst, false, Fraction)) return false;
 	// A hit subscriber can reset the encounter while ApplyHit broadcasts.
 	if (!IsValid(this) || !IsValid(Source) || !IsValid(Victim) ||
 		Source->ResetSerial != SourceReset || Victim->ResetSerial != VictimReset) return true;

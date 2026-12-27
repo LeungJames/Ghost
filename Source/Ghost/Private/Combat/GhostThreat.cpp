@@ -1,4 +1,5 @@
 #include "Combat/GhostThreat.h"
+#include "Combat/GhostGuardComponent.h"
 
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -111,6 +112,7 @@ void UGhostCombatComponent::DefeatThreat()
 	InterruptMove();
 	Movement->StopMovementImmediately();
 	StunRemaining = bBoss ? 1.8f : 1.5f;
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Expose(StunRemaining);
 	const FName Reaction = bBoss ? FName(TEXT("Boss.OffBalance")) : FName(TEXT("Enemy.Knockdown"));
 	if (!TryStartMove(Reaction) && MoveSet)
 		TryStartMove(bBoss ? Poise->BreakMove : MoveSet->Reactions.Moves.FindRef(EGhostReactionType::Slam));
