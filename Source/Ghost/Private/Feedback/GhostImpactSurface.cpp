@@ -125,6 +125,17 @@ void FView::Impact(const FBurst& Hit) const
 				Spark, Fade, true);
 		}
 	}
+	if (Hit.Weapon == EWeapon::Axe)
+	{
+		FRandomStream Blood(Hit.Seed);
+		for (int32 I=0; I<Count(Hit.bHeavy ? 17.f : 7.f); ++I)
+		{
+			const FVector D = (Blood.VRand()+Normal*.33).GetSafeNormal();
+			const FVector At = P+D*((1.-FMath::Square(1.-T))*Blood.FRandRange(43,110)*Hit.Size) - FVector::UpVector*(T*T*52.);
+			Ink.Halo(At,Right*25,Up*26,FLinearColor(.007f,0,.002f),.43f*(1-T));
+			Fragment(At,D*12,2.5f,Tint,1-T,I%3==0);
+		}
+	}
 	if (bGun) Smoke(P + Normal*(T*18) + Up*(T*21), 16 + 27*T, Glow*.43f);
 }
 
@@ -147,7 +158,8 @@ void FView::Shock(const FBurst& Hit) const
 		const float A = (I + Rng.FRandRange(-.32f,.32f))*UE_TWO_PI/Cracks;
 		const FVector Radial = X*FMath::Cos(A) + Y*FMath::Sin(A);
 		const FVector Across = FVector::CrossProduct(Z, Radial);
-		const float Reach = Radius*Rng.FRandRange(.45f,1.f);
+		const float Stretch = Hit.Weapon == EWeapon::Axe ? .63f+.93f*FMath::Abs(Hit.Axis.Dot(Radial)) : 1.f;
+		const float Reach = Radius*Stretch*Rng.FRandRange(.45f,1.f);
 		for (int32 J = 0; J < 8; ++J)
 		{
 			const float F = J/7.f;

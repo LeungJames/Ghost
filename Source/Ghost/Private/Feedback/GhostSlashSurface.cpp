@@ -75,6 +75,37 @@ void UGhostWeaponFXComponent::DrawSurface()
 	const FQuat Eye = Cam ? Cam->GetCameraRotation().Quaternion() : OwnerCharacter->GetActorQuat();
 	GhostWeaponVisuals::FView DrawFX{State.Ink, State.Light, State.Glass, -Eye.GetForwardVector(),
 		Eye.GetRightVector(), Eye.GetUpVector(), GhostFeedback::ParticleScale()};
+	const auto* Set = Combat->CurrentSet();
+	if (Set->DisplayName == TEXT("AXE") && GhostFeedback::Attached())
+	{
+		const auto* M = Set->Find(Combat->CurrentMove());
+		const bool bCharge = M && M->Action == EGhostAction::Charge;
+		const float Heat = bCharge ? FMath::Clamp((Combat->GetFrame()-M->StartFrame)/FMath::Max(1,M->EndFrame-M->StartFrame),0.f,1.f) :
+			(M && !M->Hits.IsEmpty() && Combat->GetFrame()<M->Hits[0].Start ? .44f : .0f);
+		const FTransform Grip = Set->Grip * OwnerCharacter->GetMesh()->GetSocketTransform(TEXT("hand_r"));
+		const FVector Edge = Grip.TransformPosition(Set->BladeTip);
+		const FVector Root = Grip.TransformPosition(Set->BladeBase);
+		const FLinearColor Red(1.f,.005f,.033f);
+		const float Beat = .12f + .053f*FMath::Sin(State.Clock*4.f)+Heat*.55f;
+		for (int32 I=0; I<6; ++I)
+		{
+			const FVector P = FMath::Lerp(Root,Edge,(I+.5)/6.);
+			State.Light.Halo(P,DrawFX.Right*15,DrawFX.Up*13,Red,Beat);
+			const FVector Drift = DrawFX.Right*FMath::Sin(State.Clock*7+I*3.) + DrawFX.Up*FMath::Cos(State.Clock*5+I*2.);
+			State.Ink.Halo(P + Drift*6,DrawFX.Right*18,DrawFX.Up*18,FLinearColor::Black,.29f);
+		}
+		if (Heat > 0.f)
+		{
+			FRandomStream RNG(407);
+			for (int I=0; I<DrawFX.Count(32*Heat); ++I)
+			{
+				const float T = FMath::Frac(State.Clock*2.7f+I*.382f);
+				const FVector D = RNG.VRand();
+				const FVector Pos = (Root+Edge)*.5 + D*((1-T)*133.);
+				DrawFX.Fragment(Pos,D*(5+Heat*7),1.5f,Red,T,true);
+			}
+		}
+	}
 	if (GhostFeedback::Ground())
 		for (const auto& Event : State.Fields) DrawFX.Field(Event);
 	if (GhostFeedback::Trails())
@@ -110,7 +141,7 @@ void FView::Ribbon(const TArray<FEdge>& Path) const
 		const bool bLimb = E.Weapon == EWeapon::Fist;
 		const FLinearColor Glow = Hue(E.Weapon);
 		const FLinearColor Base = bCold ? FLinearColor(.003f,.052f,.27f) : FLinearColor(.014f,0,0);
-		const FLinearColor Rim = bCold ? FLinearColor(.87f,.99f,1.f) : FLinearColor(1.f,.094f,.012f);
+		const FLinearColor Rim = E.Weapon == EWeapon::Axe ? FLinearColor(.86f,.69f,.75f) : bCold ? FLinearColor(.87f,.99f,1.f) : FLinearColor(1.f,.094f,.012f);
 		const float A = FMath::Square(1.f - E.Age/E.Life);
 		if (bLimb)
 		{
@@ -169,7 +200,7 @@ void FView::Slash(const FCut& Cut) const
 	const FLinearColor Tint = Hue(Cut.Weapon);
 	const FLinearColor Shadow = bCold ? FLinearColor(.004f,.058f,.31f) : FLinearColor(.003f,0,0);
 	const FLinearColor Body = bCold ? FLinearColor(.07f,.49f,.86f) : FLinearColor(.144f,0,.002f);
-	const FLinearColor Rim = bCold ? FLinearColor(.71f,.96f,1.f) : FLinearColor(1.f,.09f,.008f);
+	const FLinearColor Rim = Cut.Weapon == EWeapon::Axe ? FLinearColor(.83f,.56f,.63f) : bCold ? FLinearColor(.71f,.96f,1.f) : FLinearColor(1.f,.09f,.008f);
 	auto Direction = [&Cut](float U)
 	{
 		const float Angle = (U-.5f)*Cut.Spread;
@@ -232,7 +263,7 @@ void FView::Slash(const FCut& Cut) const
 			if (J) Batch.Bridge(3);
 		}
 	}
-	const int32 Shards = Count((bBoss ? 25.f : bCold ? 17.f : 10.f)*Cut.Density);
+	const int32 Shards = Count((bBoss || Cut.Weapon == EWeapon::Axe ? 25.f : bCold ? 17.f : 10.f)*Cut.Density);
 	for (int32 I = 0; I < Shards; ++I)
 	{
 		const float Birth = Rng.FRandRange(.06f,.42f);

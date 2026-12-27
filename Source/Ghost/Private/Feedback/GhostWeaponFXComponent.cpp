@@ -248,7 +248,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	const bool bLimb = Hit && Hit->Shape == EGhostHitShape::Fist;
 	if (!bLimb && !bLoop && (!Drawn || (!Boss && Swing.Start < 0))) return;
 	const auto* Cue = Hit && Hit->Presentation ? &Hit->Presentation->Cue : nullptr;
-	const EWeapon Weapon = Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
+	const EWeapon Weapon = Set.DisplayName == TEXT("AXE") ? EWeapon::Axe : Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
 	if (Weapon == EWeapon::Enemy) return;
 	const bool bFoot = bLimb && (Hit->Bone == TEXT("foot_r") || Hit->Bone == TEXT("foot_l"));
 	const bool bHeavy = Boss || (Cue ? (Cue->bHeavy || Cue->bCounter || Cue->bCharged) : Hit && Hit->Damage >= 25.f);
@@ -283,7 +283,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 			Cut.Origin = Center + FVector::UpVector * (Boss ? 26.f : 13.f);
 			const float Reach = (Boss ? 265.f : bHeavy ? 202.f : 165.f) * Swing.ReachScale;
 			Cut.Radius = FMath::Clamp(Reach*Power, bHeavy ? 234.f : 120.f, Boss ? 358.f : 305.f);
-			Cut.Width = Swing.Width * (Boss ? 1.65f : bHeavy ? .69f : .42f);
+			Cut.Width = Swing.Width * (Weapon == EWeapon::Axe ? 1.5f : Boss ? 1.65f : bHeavy ? .69f : .42f);
 			Cut.Spread = bHeavy ? 3.91f : bRapid ? 3.38f : 3.68f;
 		}
 	}
@@ -419,6 +419,11 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	B.Size = FMath::Clamp((Profile ? Profile->Size : 1.f)*FMath::Sqrt(FMath::Max(.3f,Cue.Strength)), .5f, 1.65f);
 	if (Cue.Weapon == EWeapon::Fist) B.Size = FMath::Max(B.Size, B.bHeavy ? 1.28f : .89f);
 	if (B.bBreak) B.Size = 1.5f;
+	if (Hit.WoundStacks)
+	{
+		B.Size += Hit.WoundStacks*.21f;
+		B.bHeavy = true;
+	}
 	B.Radius = Profile && !Profile->bGroundWave ? Profile->RingRadius : 0.f;
 	B.Density = (Cue.bRapid ? .64f : 1.f) * (Profile ? FMath::Clamp(Profile->FragmentDensity,0.f,2.f) : 1.f);
 	B.Life = B.bBreak ? .58f : B.bHeavy ? .41f : .29f;
@@ -541,6 +546,6 @@ void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActor
 	if (!Visuals) return;
 	UpdateElements();
 	SampleMotion(Delta);
-	if (Visuals->IsVisible() || bHasGeometry || Combat->CurrentMove() == TEXT("Mage.Rise")) DrawSurface();
+	if ((Combat->CurrentSet() && Combat->CurrentSet()->DisplayName == TEXT("AXE")) || Visuals->IsVisible() || bHasGeometry || Combat->CurrentMove() == TEXT("Mage.Rise")) DrawSurface();
 	Visuals->Age(Delta, Combat->IsFrozen() ? Delta * .22f : Delta);
 }

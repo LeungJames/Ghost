@@ -20,7 +20,7 @@
 
 namespace GhostMorph
 {
-	enum class EGrip : uint8 { Katana, Fists, Staff, Blades };
+	enum class EGrip : uint8 { Katana, Fists, Staff, Blades, Axe };
 	struct FGrip
 	{
 		EGrip Kind = EGrip::Katana;
@@ -50,6 +50,14 @@ namespace GhostMorph
 			G.Kind = EGrip::Blades;
 			for (int32 I=0; I<2; ++I) G.Tip[I] = Orbit->Anchor(I);
 		}
+		else if (Set.DisplayName == TEXT("AXE"))
+		{
+			G.Kind = EGrip::Axe;
+			const FTransform Grip = Set.Grip * Mesh->GetSocketTransform(TEXT("hand_r"));
+			G.Base = Grip.TransformPosition(FVector(0,0,-32));
+			G.Tip[0] = Grip.TransformPosition(Set.BladeTip);
+			G.Tip[1] = Grip.TransformPosition(Set.BladeBase);
+		}
 		else if (Set.GroundLight == TEXT("Fist.JabL"))
 		{
 			G.Kind = EGrip::Fists;
@@ -73,6 +81,7 @@ namespace GhostMorph
 
 	static FLinearColor Color(EGrip Kind)
 	{
+		if (Kind == EGrip::Axe) return FLinearColor(1,.004f,.03f);
 		return Kind == EGrip::Fists ? FLinearColor(1.f,.149f,.008f) : Kind == EGrip::Katana
 			? FLinearColor(.18f,.69f,1.f) : FLinearColor(.51f,.15f,.94f);
 	}
@@ -168,7 +177,7 @@ void UGhostEquipmentComponent::Reveal()
 	const FVector Center = (Morph->First.Tip[0]+Morph->First.Tip[1])*.5;
 	if (auto* Camera = Hero->FindComponentByClass<UGhostCombatFeedbackComponent>())
 		Camera->Transition(Center,false);
-	GhostFeedback::Sound(Hero,Kind == EGrip::Fists ? TEXT("MorphFire") : Kind == EGrip::Katana
+	GhostFeedback::Sound(Hero,Kind == EGrip::Fists || Kind == EGrip::Axe ? TEXT("MorphFire") : Kind == EGrip::Katana
 		? TEXT("MorphIce") : TEXT("MorphVoid"),Center,.55f,Kind == EGrip::Blades ? 1.11f : 1.f);
 	if (!FApp::CanEverRender())
 	{
@@ -236,7 +245,7 @@ void UGhostEquipmentComponent::DrawMorph(float Age)
 	if (GhostFeedback::Trails())
 	{
 		Flow(Ink,Glow,At,Feet,Right,Back,View.GetForwardVector(),T,Fade);
-		if (bIce)
+		if (bIce || Live.Kind == EGrip::Axe)
 		{
 			const FVector Blade = Live.Tip[0]-Live.Base;
 			const FVector Side = View.GetForwardVector().Cross(Blade).GetSafeNormal(UE_SMALL_NUMBER,Right);

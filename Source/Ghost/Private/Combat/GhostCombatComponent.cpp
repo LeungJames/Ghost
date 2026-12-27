@@ -17,6 +17,7 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostWoundComponent.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostCommandInputComponent.h"
@@ -408,6 +409,7 @@ void UGhostCombatComponent::ResetCombat()
 	if (Equipment) Equipment->ResetSelection();
 	if (auto* Mark = Character->FindComponentByClass<UGhostGravityMarkComponent>()) Mark->Clear();
 	GravityImmuneUntil = 0;
+	if (auto* Wounds = Character->FindComponentByClass<UGhostWoundComponent>()) Wounds->Clear();
 	AGhostCombatProjectile::Clear(*GetWorld(), Character);
 	if (Targeting) Targeting->ResetLock();
 	if (Poise) Poise->ResetPoise();
@@ -550,7 +552,27 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	}
 	FGhostHitWindow Damage = Hit;
 	Damage.HitStop = Cue.Stop;
+	auto* Wounds = Hit.Wound == EGhostWoundAction::None ? nullptr : Other->FindComponentByClass<UGhostWoundComponent>();
+	if (Wounds && Hit.Wound == EGhostWoundAction::Detonate)
+	{
+		constexpr float Bonus[] = {0,10,24,45};
+		constexpr float Break[] = {0,4,9,16};
+		Resolved.WoundStacks = Wounds->Stacks();
+		Damage.Damage += Bonus[Resolved.WoundStacks];
+		Damage.PoiseDamage += Break[Resolved.WoundStacks];
+		if (Resolved.WoundStacks == 3)
+		{
+			Cue.Strength *= 1.22f;
+			Cue.SlowSeconds = FMath::Max(.15f,Cue.SlowSeconds);
+		}
+	}
 	if (!Victim->ResolveDamage(Character, Damage, &Contact)) return false;
+	if (Wounds)
+	{
+		if (Hit.Wound == EGhostWoundAction::Apply && !Victim->Health->IsDead())
+			Wounds->Mark(Character,Resolved.AttackSerial,ActiveSet);
+		else Wounds->Clear();
+	}
 	Resolved.bKilled = Victim->Health->IsDead();
 	Resolved.bBrokePoise = !Resolved.bKilled && bProtected && Victim->Poise->IsBroken();
 	Resolved.bArmored = !Resolved.bKilled && bProtected && !Resolved.bBrokePoise;
@@ -582,7 +604,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		// A projectile cannot confirm or freeze an unrelated action after a swap.
 		OnResolvedHit.Broadcast(Resolved);
 		Victim->OnResolvedHit.Broadcast(Resolved);
-		OnHit.Broadcast(Other, Hit.Damage);
+		OnHit.Broadcast(Other, Damage.Damage);
 		return true;
 	}
 	if (!Active || Montage.Get() != SourceMontage) return true;
@@ -624,7 +646,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Impact(*this, Resolved);
 	OnResolvedHit.Broadcast(Resolved);
 	Victim->OnResolvedHit.Broadcast(Resolved);
-	OnHit.Broadcast(Other, Hit.Damage);
+	OnHit.Broadcast(Other, Damage.Damage);
 	return true;
 }
 
