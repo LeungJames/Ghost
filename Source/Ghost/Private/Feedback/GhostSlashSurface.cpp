@@ -5,15 +5,20 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Kismet/GameplayStatics.h"
-#include "GhostSurfaceBatch.h"
+#include "GhostWeaponVisuals.h"
 
 void UGhostWeaponFXComponent::DrawSurface()
 {
 	const auto& Style = Combat->CurrentSet()->Style;
-	if (!Style.Slash || !Style.Glow) return;
+	if (!Style.Slash || !Style.Glow)
+	{
+		if (Surface && bHasGeometry) Surface->ClearAllMeshSections();
+		bHasGeometry = false;
+		return;
+	}
 	if (!Surface)
 	{
-		Surface = NewObject<UProceduralMeshComponent>(GetOwner());
+		Surface = NewObject<UProceduralMeshComponent>(GetOwner(), NAME_None, RF_Transient);
 		Surface->SetCastShadow(false);
 		Surface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Surface->SetGenerateOverlapEvents(false);
@@ -23,106 +28,190 @@ void UGhostWeaponFXComponent::DrawSurface()
 		Surface->SetTranslucentSortPriority(2);
 		Surface->RegisterComponent();
 	}
-	GhostSlash::FBatch Ink, Light;
-	const FLinearColor EdgeColor = FMath::Lerp(Style.Tint, FLinearColor::White, .45f);
-	const FLinearColor Core = Style.Tint * Style.Tint * Style.Tint;
-	const float Duration = FMath::Max(.01f, Swing.TrailSeconds);
-	// A thin ribbon follows exactly the evaluated blade even if the primary arc is off.
-	for (int32 I = 0; I < Trail.Num(); ++I)
+	else
 	{
-		const FEdge& Edge = Trail[I];
-		const float A = FMath::Square(1.f - Edge.Age / Duration);
-		const float Fade = A * FMath::Min(1.f, I / 2.f);
-		Ink.Point(FMath::Lerp(Edge.Base,Edge.Tip,.48), Style.Tint, 0);
-		Ink.Point(FMath::Lerp(Edge.Base,Edge.Tip,.91), Style.Tint, Fade * .33f);
-		Ink.Point(Edge.Tip, EdgeColor, Fade * .75f);
-		if (I) Ink.Bridge(3);
+		if (Surface->GetMaterial(0) != Style.Slash) Surface->SetMaterial(0, Style.Slash);
+		if (Surface->GetMaterial(1) != Style.Glow) Surface->SetMaterial(1, Style.Glow);
 	}
-	if (ArcAge >= 0)
+	auto& State = *Visuals;
+	auto ClearBatch = [](GhostSlash::FBatch& Batch)
 	{
-		const float Age = ArcAge / Duration;
-		const float Alpha = 1.f - FMath::SmoothStep(.34f,1.f,Age);
-		const float Head = FMath::Min(1.f, .45f + Age * 2.65f);
-		const float Tail = FMath::Max(0.f, Age * 1.16f - .57f);
-		const float Radius = Swing.ReachScale * 141.f * OwnerCharacter->GetMesh()->GetComponentScale().GetAbsMax();
-		// Tapered fan, split luminous edge and a few torn filaments. Axis follows
-		// the attack plane from the move asset. Shape is independent of hit radius.
-		for (int32 I = 0; I <= 54; ++I)
-		{
-			const float T = I / 54.f, U = FMath::Lerp(Tail,Head,T);
-			const float Phi = (U - .5f) * 3.48f;
-			const FVector Radial = Forward * FMath::Cos(Phi) + Side * FMath::Sin(Phi);
-			const float Weight = FMath::Sin(UE_PI * T);
-			const float Width = Swing.Width * Weight * (.60f + .65f*T);
-			const float R = Radius * (.92f + .095f * Weight) + Age * 10;
-			const FVector Tip = ArcOrigin + Radial * R;
-			const float Noise = FMath::Sin(89*U + Age*28) * FMath::Cos(27*U - Age*13);
-			const float A = Alpha * FMath::Min(1.f,Weight * 5);
-			Ink.Point(Tip - Radial*Width*(1.1 + .24*Noise), Core, 0);
-			Ink.Point(Tip - Radial*Width*.64, Core, A*.42f);
-			Ink.Point(Tip - Radial*Width*.27, Style.Tint, A*.85f);
-			Ink.Point(Tip - Radial*Width*.09, EdgeColor, A);
-			Ink.Point(Tip, FLinearColor::White, A);
-			Ink.Point(Tip + Radial*3, Style.Tint, 0);
-			Light.Point(Tip - Radial*Width*.50, Style.Tint, 0);
-			Light.Point(Tip, EdgeColor, A*.84f);
-			Light.Point(Tip + Radial*9, Style.Tint, 0);
-			if (I) { Ink.Bridge(6); Light.Bridge(3); }
-		}
-		for (int32 K = 0; K < 9; ++K)
-		{
-			const float Begin = FMath::Frac(.371f * K + .35f*Age);
-			for (int32 I = 0; I <= 14; ++I)
-			{
-				const float T = I/14.f, U = FMath::Lerp(Tail,Head,Begin + T*.31f);
-				const float Phi = (U-.5f)*3.48f;
-				const FVector Radial = Forward * FMath::Cos(Phi) + Side * FMath::Sin(Phi);
-				const FVector P = ArcOrigin + Radial * (Radius + 12.f - K*6.f + Age * 22.f + 5.f*T);
-				const float A = Alpha * FMath::Sin(T*UE_PI) * (1.f - FMath::SmoothStep(.94f,1.05f,U));
-				Light.Point(P, Style.Tint, A);
-				Light.Point(P + Radial * (1.9f*A), EdgeColor, A);
-				if (I) Light.Bridge(2);
-			}
-		}
+		Batch.V.Reset();
+		Batch.C.Reset();
+		Batch.Indices.Reset();
+	};
+	ClearBatch(State.Ink);
+	ClearBatch(State.Light);
+	const auto* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const FQuat Eye = Cam ? Cam->GetCameraRotation().Quaternion() : OwnerCharacter->GetActorQuat();
+	GhostWeaponVisuals::FView DrawFX{State.Ink, State.Light, -Eye.GetForwardVector(),
+		Eye.GetRightVector(), Eye.GetUpVector(), GhostFeedback::ParticleScale()};
+	DrawFX.Ribbon(State.Path);
+	for (const auto& Cut : State.Cuts) DrawFX.Slash(Cut);
+	DrawFX.Windup(State);
+	for (const auto& Burst : State.Bursts)
+	{
+		if (Burst.bGround) DrawFX.Shock(Burst);
+		else DrawFX.Impact(Burst);
 	}
-	auto* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
-	const FVector ToView = Cam ? -Cam->GetCameraRotation().Vector() : -GetOwner()->GetActorForwardVector();
-	const FVector Right = FVector::CrossProduct(FVector::UpVector, ToView).GetSafeNormal();
-	const FVector Up = FVector::CrossProduct(ToView, Right).GetSafeNormal();
-	const FLinearColor Ice(.43f,.94f,1.f);
-	for (const FContact& Hit : Contacts)
+	for (const auto& Ray : State.Rounds) DrawFX.Tracer(Ray);
+	for (const auto& Skid : State.Skids) DrawFX.Skid(Skid);
+	State.Ink.Apply(Surface, 0);
+	State.Light.Apply(Surface, 1);
+	bHasGeometry = !State.Ink.Indices.IsEmpty() || !State.Light.Indices.IsEmpty();
+}
+
+namespace GhostWeaponVisuals
+{
+void FView::Ribbon(const TArray<FEdge>& Path) const
+{
+	// The trailing edge follows the evaluated weapon, including reversals and recovery.
+	for (int32 I = 0; I < Path.Num(); ++I)
 	{
-		const float Age = Hit.Age, S = Hit.Size;
-		const FVector P = Hit.Origin + ToView*6;
-		const FLinearColor Gold = Hit.Color;
-		const float Pulse = 1.f - FMath::SmoothStep(.024f,.114f,Age);
-		const FVector Axis = FVector::VectorPlaneProject(Hit.Direction,ToView).GetSafeNormal(UE_SMALL_NUMBER,Right);
-		const FVector Perp = ToView.Cross(Axis);
-		Light.Halo(P, Right*58*S, Up*58*S, Gold, Pulse);
-		Light.Star(P, Axis*96*S, Perp*9*S, FLinearColor::White, Pulse);
-		Light.Star(P, Perp*64*S, Axis*7*S, FLinearColor::White, Pulse);
-		FRandomStream Rand(870);
-		for (int32 I=0; I < 26; ++I)
+		const FEdge& E = Path[I];
+		const bool bJoin = I > 0 && Path[I-1].Stroke == E.Stroke;
+		const bool bCold = E.Weapon == EWeapon::Katana;
+		const bool bLimb = E.Weapon == EWeapon::Fist;
+		const FLinearColor Glow = Hue(E.Weapon);
+		const FLinearColor Base = bCold ? FLinearColor(.003f,.052f,.27f) : FLinearColor(.014f,0,0);
+		const FLinearColor Rim = bCold ? FLinearColor(.87f,.99f,1.f) : FLinearColor(1.f,.094f,.012f);
+		const float A = FMath::Square(1.f - E.Age/E.Life);
+		Ink.Point(FMath::Lerp(E.Base, E.Tip, bLimb ? 0. : .22), Base, 0);
+		Ink.Point(FMath::Lerp(E.Base, E.Tip, bLimb ? .4 : .63), Base, A * (bCold ? .42f : .92f));
+		Ink.Point(FMath::Lerp(E.Base, E.Tip, .92), Glow, A * .65f);
+		Ink.Point(E.Tip, Rim, A);
+		const FVector D = (E.Tip-E.Base).GetSafeNormal();
+		Light.Point(E.Tip - D*6., Glow, 0);
+		Light.Point(E.Tip - D, Rim, A * .66f);
+		Light.Point(E.Tip + D, Glow, 0);
+		if (bJoin)
 		{
-			const FVector Dir = Axis.RotateAngleAxis(Rand.FRandRange(-180,180), ToView);
-			const float Speed = Rand.FRandRange(190,740), End = Rand.FRandRange(.10f,.27f);
-			const float Life = Age / End;
-			if (Life >= 1.f) continue;
-			const FVector At = P + Dir*(S*Speed*(Age+.018f)) - FVector::UpVector*(Age*Age*400);
-			const FVector Cross = ToView.Cross(Dir);
-			const FVector Ray = Dir * (S * (1.f-Life) * (6 + Speed*.038f));
-			const FLinearColor Hue = I%5 ? Gold : Ice;
-			Ink.Star(At,Ray,Cross*2.6f*S,Hue,1-Life);
-			Light.Star(At,Ray*.88,Cross*1.3f*S,FLinearColor::White,1-Life);
-		}
-		if (Hit.Ring > 0)
-		{
-			const float T = FMath::Min(1.f,Age/.26f);
-			Light.Ring(P, Hit.Ground ? FVector::ForwardVector : Right, Hit.Ground ? FVector::RightVector : Up,
-				Hit.Ring * (1-FMath::Square(1-T)), 23.f, Style.Tint, Ice, 1-T);
+			Ink.Bridge(4);
+			Light.Bridge(3);
 		}
 	}
-	Ink.Apply(Surface,0);
-	Light.Apply(Surface,1);
-	bHasGeometry = !Ink.Indices.IsEmpty() || !Light.Indices.IsEmpty();
+}
+
+void FView::Slash(const FCut& Cut) const
+{
+	const bool bCold = Cut.Weapon == EWeapon::Katana;
+	const bool bBoss = Cut.Weapon == EWeapon::Boss;
+	const float Age = Cut.Age/Cut.Life;
+	const float Alpha = 1.f - FMath::SmoothStep(.26f, 1.f, Age);
+	const float Head = FMath::Min(1.f, .29f + Age*2.35f);
+	const float Tail = FMath::Max(0.f, Age*1.39f - .43f);
+	const FLinearColor Tint = Hue(Cut.Weapon);
+	const FLinearColor Shadow = bCold ? FLinearColor(.004f,.058f,.31f) : FLinearColor(.003f,0,0);
+	const FLinearColor Body = bCold ? FLinearColor(.02f,.29f,.92f) : FLinearColor(.144f,0,.002f);
+	const FLinearColor Rim = bCold ? FLinearColor(.71f,.96f,1.f) : FLinearColor(1.f,.09f,.008f);
+	auto Direction = [&Cut](float U)
+	{
+		const float Angle = (U-.5f)*Cut.Spread;
+		return Cut.Forward * FMath::Cos(Angle) + Cut.Side * FMath::Sin(Angle);
+	};
+	auto Radius = [&Cut, Age](float T)
+	{
+		return Cut.Radius*(.895f + .11f*FMath::Sin(UE_PI*T) + .075f*Age);
+	};
+
+	// Non-additive ink supplies the dark, ragged body. The additive section only carries the cutting edge.
+	for (int32 I = 0; I <= 56; ++I)
+	{
+		const float T = I/56.f;
+		const float U = FMath::Lerp(Tail, Head, T);
+		const FVector Out = Direction(U);
+		const FVector P = Cut.Origin + Out*Radius(T);
+		const float Weight = FMath::Sin(UE_PI*T);
+		const float Width = Cut.Width*Weight*(.48f + .68f*T);
+		const float A = Alpha * FMath::Min(1.f, Weight*6.f);
+		const float Noise = FMath::Sin(87*U + Cut.Seed) * FMath::Cos(127*U + Age*5);
+		const float Fray = 1.1f + Noise*(bCold ? .12f : .48f);
+		Ink.Point(P - Out*(Width*Fray), Shadow, 0);
+		Ink.Point(P - Out*(Width*.61f), Shadow, A * (bCold ? .36f : .87f));
+		Ink.Point(P - Out*(Width*.32f), Body, A * .74f);
+		Ink.Point(P - Out*(Width*.14f), Tint, A * .7f);
+		Ink.Point(P, Rim, A * .96f);
+		Ink.Point(P + Out*(Width*.06f), Shadow, bCold ? A*.15f : A);
+		Ink.Point(P + Out*(Width*.18f), Shadow, 0);
+		Light.Point(P - Out*(Width*.42f), Tint, 0);
+		Light.Point(P - Out*(Width*.06f), Tint, A*(bCold ? .19f : .12f));
+		Light.Point(P - Out*1.1, Rim, A*(bCold ? .66f : .42f));
+		Light.Point(P + Out*(bCold ? 3.6 : 1.2), Tint, 0);
+		if (I)
+		{
+			Ink.Bridge(7);
+			Light.Bridge(4);
+		}
+	}
+
+	// A fixed random stream per stroke keeps disconnected filaments and chips coherent across frames.
+	FRandomStream Rng(Cut.Seed);
+	for (int32 I = 0; I < Count(7*Cut.Density); ++I)
+	{
+		const float Length = Rng.FRandRange(.09f,.42f);
+		const float Start = Rng.FRandRange(0, 1.f-Length);
+		const float Offset = (I%3 == 0 ? -.57f : .24f)*Cut.Width*Rng.FRandRange(.37f,1.5f);
+		const float Thick = Rng.FRandRange(.52f, bCold ? 1.3f : 3.7f);
+		const bool bInk = !bCold && (I % 2 == 0);
+		auto& Batch = bInk ? Ink : Light;
+		for (int32 J = 0; J <= 16; ++J)
+		{
+			const float V = J/16.f, T = Start + V*Length;
+			const FVector Radial = Direction(FMath::Lerp(Tail, Head, T));
+			const FVector Point = Cut.Origin + Radial*(Radius(T) + Offset*(.65f + V + Age));
+			const float W = Thick*FMath::Sin(V*UE_PI);
+			Batch.Point(Point - Radial*W*2, Tint, 0);
+			Batch.Point(Point, bInk ? Shadow : Tint, Alpha * (bInk ? .9f : .41f));
+			Batch.Point(Point + Radial*W, Tint, 0);
+			if (J) Batch.Bridge(3);
+		}
+	}
+	const int32 Shards = Count((bBoss ? 25.f : bCold ? 17.f : 10.f)*Cut.Density);
+	for (int32 I = 0; I < Shards; ++I)
+	{
+		const float Birth = Rng.FRandRange(.06f,.42f);
+		const float Time = (Age - Birth)*1.74f;
+		const float U = FMath::Min(.99f,.23f + Birth*1.8f);
+		const FVector Out = Direction(U);
+		const FVector Along = (Direction(U+.02f) - Out).GetSafeNormal();
+		const float Speed = Rng.FRandRange(18,78);
+		const float Rise = Rng.FRandRange(-37,57);
+		const float Size = Rng.FRandRange(1.5f, bBoss ? 11.f : 8.f);
+		if (Time <= 0.f || Time >= 1.f) continue;
+		const FVector At = Cut.Origin + Out*(Cut.Radius + Time*Speed*.36f) + Along*(Time*Speed)
+			+ FVector::UpVector*(Rise*Time - 22*Time*Time);
+		Fragment(At, Along*Size, Size*.23f, Tint, 1.f-Time, true);
+	}
+}
+
+void FView::Windup(const FState& State) const
+{
+	if (State.Warning > 0.f)
+	{
+		const FVector D = State.BladeTip - State.BladeBase;
+		const FVector Side = FVector::CrossProduct(ToEye, D).GetSafeNormal(UE_SMALL_NUMBER, Right);
+		const float A = State.Warning*(State.bPhaseTwo ? 1.f : .76f);
+		const FLinearColor Red = Hue(EWeapon::Boss);
+		Light.Star(State.BladeBase + D*.55, D*.56, Side*23, Red, A*.47f);
+		Light.Star(State.BladeBase + D*.55, D*.47, Side*4, FLinearColor(1,.21f,.015f), A*.58f);
+		const FVector Gleam = State.BladeBase + D*(.13 + .85*State.Warning);
+		Light.Star(Gleam, Side*54, D*.06, Red, A*.72f);
+		Light.Halo(Gleam, Right*32, Up*32, Red, A*.33f);
+	}
+	if (State.Charge <= 0.f) return;
+	const FLinearColor Tint = Hue(EWeapon::Fist);
+	const float Charge = State.Charge;
+	Light.Halo(State.Fist, Right*27, Up*27, Tint, Charge*.38f);
+	const int32 Puffs = Count(21);
+	for (int32 I = 0; I < Puffs; ++I)
+	{
+		const float T = FMath::Frac(I*.618f + Charge*2.f);
+		const float Angle = UE_TWO_PI*(T*.56f + I*.376f);
+		const FVector Radial = Right*FMath::Cos(Angle) + Up*FMath::Sin(Angle);
+		const FVector P = State.Fist + Radial*(7.f + 56.f*(1.f-T));
+		const FVector Motion = FVector::CrossProduct(ToEye, Radial)*6.f - Radial*3.f;
+		Fragment(P, Motion, 2.7f, FLinearColor(.013f,0,0), FMath::Sin(T*UE_PI), false);
+		Light.Star(P + Radial*2., Motion*1.4, Radial*1.5, Tint, Charge*(1.f - T));
+	}
+}
 }

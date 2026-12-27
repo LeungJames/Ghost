@@ -9,10 +9,9 @@
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "Kismet/GameplayStatics.h"
-#include "Materials/MaterialInterface.h"
-#include "ProceduralMeshComponent.h"
+#include "Feedback/GhostWeaponFXComponent.h"
 #include "Sound/SoundBase.h"
-#include "TimerManager.h"
+
 
 namespace GhostGun
 {
@@ -30,58 +29,22 @@ namespace GhostGun
 		return bBlocked;
 	}
 
-	static void Flash(ACharacter& Owner, const FGhostHitWindow& Shot, FVector Start, FVector End)
+	static void Flash(ACharacter& Owner, const FGhostHitWindow& Shot, FVector Start, FVector End,
+		const FHitResult* Scenery, bool bVolley)
 	{
 		if (Owner.GetNetMode() == NM_DedicatedServer) return;
 		if (Shot.ShotSound)
 		{
 			const float Pitch = Shot.Bone == TEXT("hand_l") ? 1.035f : .965f;
-			UGameplayStatics::PlaySoundAtLocation(&Owner, Shot.ShotSound, Start, .86f, Pitch);
+			UGameplayStatics::PlaySoundAtLocation(&Owner, Shot.ShotSound, Start, .72f, Pitch);
 #if !UE_BUILD_SHIPPING
 			if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
-				UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=0.860 pitch=%.3f"),
+				UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=0.720 pitch=%.3f"),
 					GFrameCounter, *Shot.ShotSound->GetName(), Pitch);
 #endif
 		}
-		if (!Shot.TracerMaterial) return;
-		// A short-lived world-space flash and tracer share a single additive mesh.
-		const FVector View = Owner.GetControlRotation().Vector();
-		const FVector Right = FVector::UpVector.Cross(View).GetSafeNormal(UE_SMALL_NUMBER, Owner.GetActorRightVector());
-		const FVector Up = View.Cross(Right);
-		const FVector Ray = End - Start;
-		const FVector Side = Ray.Cross(View).GetSafeNormal(UE_SMALL_NUMBER, Right);
-		TArray<FVector> Vertices;
-		TArray<FColor> Colors;
-		TArray<int32> Indices;
-		auto Star = [&](FVector Center, FVector Axis, FVector Cross, FColor Tint)
-		{
-			const int32 I = Vertices.Num();
-			Vertices.Append({Center, Center - Axis, Center - Cross, Center + Axis, Center + Cross});
-			Colors.Add(Tint);
-			Tint.A = 0;
-			for (int32 J = 0; J < 4; ++J)
-			{
-				Colors.Add(Tint);
-				Indices.Append({I, I+1+J, I+1+(J+1)%4});
-			}
-		};
-		Star(Start + Ray*.5, Ray*.5, Side*1.45, FColor(255,134,34,150));
-		Star(Start, Right*21, Up*3.5, FColor(255,218,117));
-		Star(Start, Up*16, Right*4, FColor::White);
-		Star(Start, Right*13, Up*13, FColor(255,90,18,183));
-		auto* Mesh = NewObject<UProceduralMeshComponent>(&Owner, NAME_None, RF_Transient);
-		Mesh->SetCastShadow(false);
-		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Mesh->SetGenerateOverlapEvents(false);
-		Mesh->SetCanEverAffectNavigation(false);
-		Mesh->SetMaterial(0, Shot.TracerMaterial);
-		Mesh->CreateMeshSection(0, Vertices, Indices, {}, {}, Colors, {}, false);
-		Mesh->RegisterComponent();
-		FTimerHandle Lifetime;
-		Owner.GetWorldTimerManager().SetTimer(Lifetime, [Weak = TWeakObjectPtr<UProceduralMeshComponent>(Mesh)]()
-		{
-			if (Weak.IsValid()) Weak->DestroyComponent();
-		}, .055f, false);
+		if (auto* FX = Owner.FindComponentByClass<UGhostWeaponFXComponent>())
+			FX->Gunshot(Shot, Start, End, Scenery, bVolley);
 	}
 }
 
@@ -104,18 +67,20 @@ bool FGhostRangedAttack::Fire(ACharacter* Owner, ACharacter* Target, const FGhos
 	// A hand can extend through thin cover, or inside a target at point-blank range.
 	const bool bClipped = GhostGun::Trace(*Owner->GetWorld(), Chest, Muzzle, Params, Contact);
 	const bool bHit = bClipped || GhostGun::Trace(*Owner->GetWorld(), Muzzle, End, Params, Contact);
+	bool bVolley = false;
 	if (auto* Combat = Owner->FindComponentByClass<UGhostCombatComponent>())
 	{
 		const auto* Set = Combat->CurrentSet();
 		const auto* Move = Set ? Set->Find(MoveID) : nullptr;
-		const bool bVolley = Move && Move->Hits.ContainsByPredicate([&](const FGhostHitWindow& Other)
+		bVolley = Move && Move->Hits.ContainsByPredicate([&](const FGhostHitWindow& Other)
 		{
 			return Other.Shape == EGhostHitShape::Shot && Other.Bone != Hit.Bone && Other.Start == Hit.Start;
 		});
 		Combat->OnGunFired.Broadcast(Hit.Bone, bVolley);
 	}
-	GhostGun::Flash(*Owner, Hit, bClipped ? Contact.ImpactPoint : Muzzle, bHit ? Contact.ImpactPoint : End);
 	auto* Victim = bHit ? Cast<ACharacter>(Contact.GetActor()) : nullptr;
+	GhostGun::Flash(*Owner, Hit, bClipped ? Contact.ImpactPoint : Muzzle, bHit ? Contact.ImpactPoint : End,
+		bHit && !Victim ? &Contact : nullptr, bVolley);
 	if (!Victim) return false;
 	Out.Attacker = Owner;
 	Out.Victim = Victim;

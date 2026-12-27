@@ -489,8 +489,8 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		if (BoneImpact) BoneImpact->PlayImpact(Contact, Settings, true, &Resolved);
 		if (auto* Flash = Other->FindComponentByClass<UGhostHitFlashComponent>())
 			Flash->Flash(Resolved, *Hit.Impact, ActiveSet->Style.Silhouette);
-		if (FX) FX->Impact(Contact, Hit.Impact);
 	}
+	if (FX) FX->Impact(Resolved, Hit.Impact);
 	OnContact.Broadcast(Contact);
 	OnNativeContact.Broadcast(Contact);
 	if (!Active || Montage.Get() != SourceMontage) return true;

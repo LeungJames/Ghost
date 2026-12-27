@@ -10,6 +10,8 @@ class UPoseableMeshComponent;
 class UGhostCombatComponent;
 class ACharacter;
 struct FGhostPerfectDodgeSettings;
+struct FGhostResolvedHit;
+namespace GhostWeaponVisuals { struct FState; }
 
 /** Samples the attacker's evaluated pose and keeps short world-space effects alive through hit stop. */
 UCLASS(ClassGroup=Combat)
@@ -23,7 +25,8 @@ public:
 	void EndSwing();
 	void ResetPerfectDodge();
 	void Reset();
-	void Impact(const FGhostHitContext& Context, const UGhostImpactProfile* Profile);
+	void Impact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile);
+	void Gunshot(const FGhostHitWindow& Shot, FVector Start, FVector End, const FHitResult* Scenery, bool bVolley);
 	void Draw(bool bDraw);
 	void AirChanged(bool bAir);
 protected:
@@ -36,20 +39,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
 	UPROPERTY(Transient) TArray<TObjectPtr<UPoseableMeshComponent>> Poses;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PoseMaterials;
-	struct FEdge { FVector Base, Tip; float Age; };
-	struct FContact
-	{
-		FVector Origin, Direction;
-		FLinearColor Color;
-		float Size, Ring, Age;
-		bool Ground;
-	};
-	TArray<FEdge> Trail;
-	TArray<FContact> Contacts;
+	TSharedPtr<GhostWeaponVisuals::FState> Visuals;
 	UPROPERTY(Transient) FGhostSwingFX Swing;
 	TArray<TWeakObjectPtr<class UNiagaraComponent>> Systems;
-	FVector ArcOrigin, Forward, Side;
-	float ArcAge = -1.f;
+	FLinearColor EchoTint = FLinearColor::White;
 	// Keep the longer perfect-dodge pose separate so later attacks can reuse all three swing poses.
 	static constexpr int32 MaxSwingEchoes = 3;
 	static constexpr int32 PerfectEchoSlot = MaxSwingEchoes;
@@ -57,10 +50,11 @@ private:
 	double PerfectEchoAt = 0.;
 	float PerfectEchoLifetime = 0.f;
 	int32 EchoCount = 0;
-	bool bSwingSound = false, bEcho = false, bHasGeometry = false, bArcSpawned = false;
+	bool bSwingSound = false, bEcho = false, bHasGeometry = false;
 	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f);
 	bool CapturePose(int32 Slot, const FLinearColor& Tint);
 	void SpawnEcho();
 	void UpdatePerfectEcho();
 	void DrawSurface();
+	void SampleMotion(float Delta);
 };
