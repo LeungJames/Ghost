@@ -85,7 +85,13 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	FBufferedCommand Request{Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction, T::Normal, bAutomatic};
 	const auto Gesture = bFresh && CommandInput
 		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
-	if (Command == C::Heavy && CanCounter() && Set->FindSkill(T::Counter, Command, bAir))
+	if (bAir && Command == C::Light && !HasAirStrikeRemaining())
+	{
+		// Only a fresh plain tap during free fall may open a ground combo.
+		if (Active || bShootDown || IsMotion(Gesture)) return;
+		Request.bOnLanding = true;
+	}
+	else if (Command == C::Heavy && CanCounter() && Set->FindSkill(T::Counter, Command, bAir))
 		Request.Technique = T::Counter;
 	else if (Command == C::Dodge)
 	{
@@ -109,7 +115,8 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		else if (!Match(*Active, Command, T::Normal, Frame, Active->EndFrame, true))
 			return;
 	}
-	if (Request.Order() <= Pending.Order()) return;
+	// A landing tap can be refreshed and must always yield to a legal air action.
+	if (!Pending.bOnLanding && Request.Order() <= Pending.Order()) return;
 	Pending = Request;
 	if (!IsFrozen()) Consume(Frame);
 }
@@ -118,6 +125,7 @@ bool UGhostCombatComponent::Consume(float From)
 {
 	using namespace GhostCommands;
 	if (Pending.Input == C::None || IsFrozen() || IsStunned()) return false;
+	if (Pending.bOnLanding && !Movement->IsMovingOnGround()) return false;
 	const bool bAir = Movement->IsFalling();
 	FName Next;
 	const bool bShoot = Pending.Input == C::Shoot;

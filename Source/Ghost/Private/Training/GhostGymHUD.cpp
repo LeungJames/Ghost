@@ -21,6 +21,13 @@
 
 namespace GhostHUD
 {
+	static const TCHAR* LightHint(const APawn& Player, bool bAir)
+	{
+		if (!bAir) return TEXT("Light");
+		const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
+		return Combat && !Combat->HasAirStrikeRemaining() ? TEXT("Air limit") : TEXT("Air light");
+	}
+
 	static FString WeaponLabel(const APawn& Player)
 	{
 		const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
@@ -222,7 +229,7 @@ void AGhostGymHUD::DrawHUD()
 	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
 	const bool bCasting = Team && Team->IsMage();
 	const FHint Hints[] = {
-		{ TEXT("LMB / X"), bInAir ? TEXT("Air light") : TEXT("Light") },
+		{ TEXT("LMB / X"), GhostHUD::LightHint(*Player, bInAir) },
 		{ TEXT("RMB / Y"), bInAir ? TEXT("Dive") : TEXT("Heavy") },
 		{ TEXT("CTRL / B"), bInAir ? TEXT("Air dodge") : TEXT("Dodge") },
 		{ TEXT("SPACE / A"), TEXT("Jump") },
@@ -495,7 +502,7 @@ void AGhostEclipseHUD::DrawHUD()
 	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
 	const bool bCasting = Team && Team->IsMage();
 	const FHint Hints[] = {
-		{TEXT("LMB / X"), bAir ? TEXT("Air light") : TEXT("Light")},
+		{TEXT("LMB / X"), GhostHUD::LightHint(*Player, bAir)},
 		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
 		{TEXT("CTRL / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
 		{TEXT("SPACE / A"), TEXT("Jump")},

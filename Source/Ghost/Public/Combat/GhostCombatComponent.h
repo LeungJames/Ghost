@@ -67,6 +67,7 @@ public:
 	void ClearCounter();
 	UFUNCTION(BlueprintPure) bool IsStunned() const;
 	UFUNCTION(BlueprintPure) bool IsFrozen() const { return FreezeRemaining > 0; }
+	bool HasAirStrikeRemaining() const { return AirHits < MaxAirHits; }
 	UFUNCTION(BlueprintPure) FName CurrentMove() const { return Active ? Active->ID : NAME_None; }
 	float GetFrame() const { return Frame; }
 	FString DebugString() const;
@@ -110,6 +111,7 @@ private:
 		FVector Direction = FVector::ZeroVector;
 		EGhostTechnique Technique = EGhostTechnique::Normal;
 		bool bAutomatic = false;
+		bool bOnLanding = false;
 		int32 Order() const;
 	};
 	FBufferedCommand Pending;
@@ -125,6 +127,7 @@ private:
 	int32 LastWindow = INDEX_NONE;
 	float LastPush = 0.f;
 	bool ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
+	static constexpr int32 MaxAirHits = 3;
 	int32 AirHits = 0;
 	int32 AirVolleys = 0;
 	bool bShootDown = false;
@@ -143,6 +146,7 @@ private:
 	bool EvadeIncomingAttacks(const FGhostPerfectDodgeSettings& Settings);
 	void SetDrawn(bool bDraw);
 	void SetHang(float Duration, float Speed = 0);
+	void ReleaseJuggle();
 	void BeginDive(float Speed, bool bCarryTarget);
 	void Freeze(float Duration);
 	void Thaw();

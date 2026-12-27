@@ -193,7 +193,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	const bool bReaction = Kind == EGhostAction::Reaction;
 	const bool bAir = Movement->IsFalling();
 	if (!bReaction && (IsStunned() || IsFrozen() || Move->bAir != bAir)) return false;
-	if (Kind == EGhostAction::AirStrike && AirHits >= 3) return false;
+	if (Kind == EGhostAction::AirStrike && !HasAirStrikeRemaining()) return false;
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
 	const bool bCarryTarget = Active && (((Active->Action == EGhostAction::AirStrike || Active->Action == EGhostAction::Shoot) && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
@@ -367,6 +367,13 @@ void UGhostCombatComponent::SetHang(float Duration, float Speed)
 	if (Duration > 0) Movement->Velocity.Z = Speed;
 }
 
+void UGhostCombatComponent::ReleaseJuggle()
+{
+	SetHang(0.f);
+	// Keep any existing descent, but discard the upward nudge from the last juggle.
+	Movement->Velocity.Z = FMath::Min(0., Movement->Velocity.Z);
+}
+
 void UGhostCombatComponent::BeginDive(float Speed, bool bCarryTarget)
 {
 	SetHang(0);
@@ -531,9 +538,18 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		}
 		else if (Active->Action == EGhostAction::AirStrike && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
-			const float Correction = FMath::Clamp(float(Other->GetActorLocation().Z - Character->GetActorLocation().Z), -40.f, 40.f);
-			SetHang(.48f, 25.f + Correction);
-			Victim->SetHang(.48f, 25.f - Correction);
+			// A late tap or weapon swap can spend the last strike on a chain opener.
+			if (HasAirStrikeRemaining())
+			{
+				const float Correction = FMath::Clamp(float(Other->GetActorLocation().Z - Character->GetActorLocation().Z), -40.f, 40.f);
+				SetHang(.48f, 25.f + Correction);
+				Victim->SetHang(.48f, 25.f - Correction);
+			}
+			else
+			{
+				ReleaseJuggle();
+				Victim->ReleaseJuggle();
+			}
 			Target = Victim->Character;
 		}
 	}
@@ -709,7 +725,7 @@ FString UGhostCombatComponent::DebugString() const
 	if (Pending.Technique != EGhostTechnique::Normal)
 		Windows += TEXT(" ") + UEnum::GetValueAsString(Pending.Technique);
 	if (CanCounter()) Windows += FString::Printf(TEXT(" COUNTER %.2f"), CounterRemaining);
-	if (bWasAir) Windows += FString::Printf(TEXT(" air %d/3 + %d/2"), AirHits, AirVolleys);
+	if (bWasAir) Windows += FString::Printf(TEXT(" air %d/%d + %d/2"), AirHits, MaxAirHits, AirVolleys);
 	const auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>();
 	Windows += FString::Printf(TEXT(" window %d slide %.0fcm time %.2fx"), LastWindow, LastPush, Time ? Time->Rate() : 1.f);
 	return FString::Printf(TEXT("%s f%.1f | %s %.0fms | %s%s%s | stun %.2f stop %.2f"),
