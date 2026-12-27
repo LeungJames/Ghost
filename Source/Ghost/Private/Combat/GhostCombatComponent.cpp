@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostClashSubsystem.h"
+#include "Combat/GhostCombatProjectile.h"
 #include "Feedback/GhostCombatTime.h"
 #include "Feedback/GhostHitFlashComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
@@ -205,6 +206,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
 	++AttackSerial;
 	PresentedWindows.Reset();
+	CastWindows.Reset();
 	Playing = *Move;
 	Move = Active = &Playing;
 	bClashed = false;
@@ -215,7 +217,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		(!Move->Hits.IsEmpty() || (Kind == EGhostAction::DiveStart && Move->Distance > 0));
 	if (bAim)
 	{
-		const bool bShot = Kind == EGhostAction::Shoot;
+		const bool bShot = Kind == EGhostAction::Shoot || (!Move->Hits.IsEmpty() && Move->Hits[0].Shape == EGhostHitShape::Spell);
 		SelectTarget(bShot);
 		if (Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
 		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
@@ -284,6 +286,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	}
 	if (FX) FX->Start(*Move, bWarped ? Warp->GetTravelDistance() : Move->Distance,
 		bPerfectDodge ? &Set->PerfectDodge : nullptr);
+	Telegraph = AGhostCombatProjectile::Windup(*this);
 	OnMoveStarted.Broadcast(ID);
 	if (bPerfectDodge) OnPerfectDodge.Broadcast();
 	return true;
@@ -292,6 +295,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 void UGhostCombatComponent::FinishMove(bool bChain)
 {
 	if (!Active) return;
+	if (Telegraph.IsValid()) Telegraph->Destroy();
+	Telegraph.Reset();
 	const FName ID = Active->ID;
 	const float Blend = Active->BlendOut;
 	Active = nullptr;
@@ -339,6 +344,8 @@ void UGhostCombatComponent::ResetCombat()
 	LastPush = 0.f;
 	InterruptMove();
 	if (Equipment) Equipment->ResetSelection();
+	GravityImmuneUntil = 0;
+	AGhostCombatProjectile::Clear(*GetWorld(), Character);
 	if (Targeting) Targeting->ResetLock();
 	if (Poise) Poise->ResetPoise();
 	if (FX) FX->Reset();
@@ -431,7 +438,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		Freeze(Hit.HitStop);
 		return true;
 	}
-	if (Poise || Hit.Shape == EGhostHitShape::Shot)
+	if (Poise || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger)
 	{
 		ApplyPoise(Hit);
 		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
@@ -445,7 +452,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	return true;
 }
 
-bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit)
+bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial, bool bFirst)
 {
 	AActor* Other = Contact.Victim;
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
@@ -455,13 +462,14 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	FGhostResolvedHit Resolved;
 	Resolved.Contact = Contact;
 	Resolved.Profile = Hit.Presentation;
-	Resolved.AttackSerial = AttackSerial;
+	Resolved.AttackSerial = CastSerial ? CastSerial : AttackSerial;
+	const bool bDetached = CastSerial && (!Active || CastSerial != AttackSerial);
 	auto& Cue = Resolved.Cue;
 	if (Hit.Presentation) Cue = Hit.Presentation->Cue;
 	else Cue.Stop = Hit.HitStop;
 	if (Hit.SwingSide != 0.f) Cue.Side = Hit.SwingSide;
 	Cue.Strength *= Hit.PresentationScale;
-	if (bCounterDive)
+	if (bCounterDive && !bDetached)
 	{
 		Cue.bCounter = true;
 		Cue.Strength *= 1.25f;
@@ -475,12 +483,12 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	// Keep V2's short attacker-only stop against live super armor. A longer
 	// stop here would also extend the player's held clash pose.
 	if (Resolved.bArmored) Cue.Stop = FMath::Min(Cue.Stop, Hit.HitStop);
-	if (!Active || Montage.Get() != SourceMontage) return true;
-	Resolved.bFirstInWindow = !PresentedWindows.Contains(Contact.HitIndex);
-	PresentedWindows.Add(Contact.HitIndex);
+	if (!bDetached && (!Active || Montage.Get() != SourceMontage)) return true;
+	Resolved.bFirstInWindow = bDetached ? bFirst : !PresentedWindows.Contains(Contact.HitIndex);
+	if (!bDetached) PresentedWindows.Add(Contact.HitIndex);
 	LastWindow = Victim->LastWindow = Contact.HitIndex;
 	LastPush = Victim->LastPush;
-	if (Active->Action == EGhostAction::Strike && !Active->bAir && Target.Get() == Other)
+	if (!bDetached && Active->Action == EGhostAction::Strike && !Active->bAir && Target.Get() == Other)
 		PushedDistance += LastPush;
 	if (Hit.Impact)
 	{
@@ -489,11 +497,19 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		if (Victim->BoneImpact) Victim->BoneImpact->PlayImpact(Contact, Settings, false, &Resolved);
 		if (BoneImpact) BoneImpact->PlayImpact(Contact, Settings, true, &Resolved);
 		if (auto* Flash = Other->FindComponentByClass<UGhostHitFlashComponent>())
-			Flash->Flash(Resolved, *Hit.Impact, ActiveSet->Style.Silhouette);
+			Flash->Flash(Resolved, *Hit.Impact, CurrentSet()->Style.Silhouette);
 	}
 	if (FX) FX->Impact(Resolved, Hit.Impact);
 	OnContact.Broadcast(Contact);
 	OnNativeContact.Broadcast(Contact);
+	if (bDetached)
+	{
+		// A projectile cannot confirm or freeze an unrelated action after a swap.
+		OnResolvedHit.Broadcast(Resolved);
+		Victim->OnResolvedHit.Broadcast(Resolved);
+		OnHit.Broadcast(Other, Hit.Damage);
+		return true;
+	}
 	if (!Active || Montage.Get() != SourceMontage) return true;
 	if (!bConfirmed)
 	{
@@ -544,6 +560,14 @@ void UGhostCombatComponent::TickMove(float Delta)
 	if (M.DrawFrame >= 0 && From < M.DrawFrame && Frame >= M.DrawFrame) SetDrawn(true);
 	if (M.SheatheFrame >= 0 && From < M.SheatheFrame && Frame >= M.SheatheFrame) SetDrawn(false);
 	if (FX) FX->Sample(M, From, Frame, bDrawn);
+	for (int32 I = 0; I < M.Hits.Num(); ++I)
+	{
+		const auto& Hit = M.Hits[I];
+		if (Hit.Shape != EGhostHitShape::Spell || Frame < Hit.Start || CastWindows.Contains(I)) continue;
+		CastWindows.Add(I);
+		AGhostCombatProjectile::Release(*this, I);
+		if (!Active || IsFrozen()) return;
+	}
 	if (Pending.Input == EGhostCommand::None && !bShootDown && M.Branches.ContainsByPredicate([&](const auto& Branch)
 		{ return Branch.Technique == EGhostTechnique::Pause && From < Branch.Start && Frame >= Branch.Start; }))
 		OnPauseWindow.Broadcast();

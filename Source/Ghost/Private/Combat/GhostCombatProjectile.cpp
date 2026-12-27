@@ -1,0 +1,241 @@
+#include "Combat/GhostCombatProjectile.h"
+
+#include "Characters/GhostCharacter.h"
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostTargetingComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "ProceduralMeshComponent.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
+
+namespace GhostSpell
+{
+	static bool Alive(ACharacter* Other)
+	{
+		const auto* HP = IsValid(Other) ? Other->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+		return HP && !HP->IsDead();
+	}
+	static FVector Aim(const ACharacter& Other) { return UGhostTargetingComponent::AimPoint(Other); }
+}
+
+AGhostCombatProjectile::AGhostCombatProjectile()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PostPhysics;
+	Surface = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Runes"));
+	SetRootComponent(Surface);
+	Surface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Surface->SetCanEverAffectNavigation(false);
+	Surface->SetCastShadow(false);
+}
+
+AGhostCombatProjectile* AGhostCombatProjectile::Create(UGhostCombatComponent& Owner, int32 Index)
+{
+	const auto& M = *Owner.Active;
+	auto* Source = Owner.Character.Get();
+	FActorSpawnParameters Params;
+	Params.Owner = Source;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	auto* P = Source->GetWorld()->SpawnActor<AGhostCombatProjectile>(Params);
+	if (!P) return nullptr;
+	P->Caster = &Owner;
+	P->bPlayer = Source->IsA<AGhostCharacter>();
+	P->Target = P->bPlayer ? Owner.Target.Get() : UGameplayStatics::GetPlayerCharacter(Source, 0);
+	P->Serial = Owner.AttackSerial;
+	P->ID = M.ID;
+	P->Window = Index;
+	if (M.Hits.IsValidIndex(Index)) P->Hit = M.Hits[Index];
+	P->Radius = P->Hit.BlastRadius;
+	P->Origin = Source->GetMesh()->GetSocketLocation(P->Hit.Bone);
+	P->Center = GhostSpell::Alive(P->Target.Get()) ? GhostSpell::Aim(*P->Target)
+		: GhostSpell::Aim(*Source) + Source->GetActorForwardVector()*600;
+	if (P->Hit.Spell == EGhostSpell::Nova) P->Center = Source->GetActorLocation();
+	P->Last = P->Origin;
+	if (FApp::CanEverRender())
+	{
+		P->Surface->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow")));
+		P->Sparks = LoadObject<UNiagaraSystem>(nullptr,P->bPlayer ? TEXT("/Game/Combat/FX/Niagara/NS_Arcane.NS_Arcane")
+			: TEXT("/Game/Combat/FX/Niagara/NS_Ember.NS_Ember"));
+	}
+	return P;
+}
+
+AGhostCombatProjectile* AGhostCombatProjectile::Windup(UGhostCombatComponent& Owner)
+{
+	const auto& M = *Owner.Active;
+	const bool bCharge = M.Action == EGhostAction::Charge && !Owner.ActiveSet->GroundFire.IsNone();
+	if (!bCharge && (M.Hits.IsEmpty() || M.Hits[0].Shape != EGhostHitShape::Spell)) return nullptr;
+	auto* P = Create(Owner,0);
+	if (P) P->Duration = FMath::Max(.01f, ((bCharge ? M.EndFrame : M.Hits[0].Start)-M.StartFrame)/(M.Rate*M.FPS()));
+	return P;
+}
+
+void AGhostCombatProjectile::Release(UGhostCombatComponent& Owner, int32 Index)
+{
+	auto* P = Create(Owner,Index);
+	if (!P) return;
+	auto* Source = Owner.Character.Get();
+	if (auto* Warning = Owner.Telegraph.Get())
+	{
+		// The damage circle must remain exactly where the enemy telegraphed it.
+		if (!P->bPlayer && P->Hit.Spell == EGhostSpell::Blast) P->Center = Warning->Center;
+		Warning->Destroy();
+		Owner.Telegraph.Reset();
+	}
+	const FVector Chest = GhostSpell::Aim(*Source);
+	if (!P->LineClear(Chest,P->Origin,nullptr)) P->Origin = Chest;
+	P->Last = P->Origin;
+	if (P->Hit.Spell == EGhostSpell::Bolt)
+	{
+		if (!GhostSpell::Alive(P->Target.Get()))
+		{
+			const FVector Direction = P->bPlayer ? Source->GetControlRotation().Vector() : Source->GetActorForwardVector();
+			P->Center = Chest + Direction*2200;
+		}
+		if ((P->Center - P->Origin).Dot(Source->GetActorForwardVector()) < 0.) P->Origin = Chest;
+		P->Velocity = (P->Center-P->Origin).GetSafeNormal(UE_SMALL_NUMBER,Source->GetActorForwardVector()) * P->Hit.ProjectileSpeed;
+		P->Center = P->Origin;
+		P->State = EState::Flying;
+		P->Duration = 2400.f / FMath::Max(1.f,P->Hit.ProjectileSpeed);
+		P->Burst();
+	}
+	else
+	{
+		if (!P->LineClear(Chest,P->Center,P->Target.Get())) { P->Destroy(); return; }
+		P->Area();
+	}
+}
+
+bool AGhostCombatProjectile::LineClear(FVector A, FVector B, AActor* Ignore) const
+{
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostSpellLOS),false,GetOwner());
+	if (Ignore) Query.AddIgnoredActor(Ignore);
+	return !GetWorld()->LineTraceTestByChannel(A,B,ECC_Visibility,Query);
+}
+
+bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Fraction)
+{
+	using namespace GhostSpell;
+	if (!Alive(Other) || bPlayer == Other->IsA<AGhostCharacter>() || Contacts.Contains(Other) || !Caster.IsValid()) return false;
+	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
+	auto* Source = Caster.Get();
+	if (!Victim) return false;
+	Contacts.Add(Other);
+	FGhostHitContext C;
+	C.Attacker = Source->GetOwner();
+	C.Victim = Other;
+	C.SourceBone = Hit.Bone;
+	C.MoveID = ID;
+	C.HitIndex = Window;
+	C.AttackDirection = (Point-Origin).GetSafeNormal(UE_SMALL_NUMBER, C.Attacker->GetActorForwardVector());
+	C.SlashDirection = Hit.Spell == EGhostSpell::Bolt ? C.AttackDirection : FVector::UpVector;
+	C.ImpactPoint = Point;
+	C.ImpactNormal = -C.AttackDirection;
+	C.HitBone = Other->GetMesh()->FindClosestBone(Point);
+	if (!Source->ApplyHit(C, Hit, Serial, bFirst)) return false;
+	bFirst = false;
+	if (Hit.Spell == EGhostSpell::Gravity && !Victim->Poise && Alive(Other) &&
+		GetWorld()->GetTimeSeconds() >= Victim->GravityImmuneUntil)
+	{
+		Victim->GravityImmuneUntil = GetWorld()->GetTimeSeconds()+2.f;
+		Pulls.Add({Other,280.f});
+	}
+	return true;
+}
+
+void AGhostCombatProjectile::Area()
+{
+	using namespace GhostSpell;
+	State = Hit.Spell == EGhostSpell::Gravity ? EState::Field : EState::Flash;
+	Age = 0;
+	Duration = State == EState::Field ? .8f : .32f;
+	Burst();
+	TArray<ACharacter*> Victims;
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		auto* Other = *It;
+		if (Other->IsA<AGhostCharacter>() == bPlayer || !Alive(Other)) continue;
+		if (FVector::Dist2D(Other->GetActorLocation(),Center) > Radius+Other->GetSimpleCollisionRadius() ||
+			FMath::Abs(Other->GetActorLocation().Z-Center.Z) > Radius + Other->GetSimpleCollisionHalfHeight()) continue;
+		if (LineClear(Center,Aim(*Other),Other)) Victims.Add(Other);
+	}
+	Victims.Sort([this](const ACharacter& A, const ACharacter& B)
+	{
+		if ((Target.Get()==&A) != (Target.Get()==&B)) return Target.Get()==&A;
+		return FVector::DistSquared(A.GetActorLocation(),Center) < FVector::DistSquared(B.GetActorLocation(),Center);
+	});
+	for (auto* V : Victims)
+	{
+		if (Hit.Spell == EGhostSpell::Chain && Contacts.Num() >= 3) break;
+		Strike(V,Aim(*V),0.f);
+	}
+}
+
+void AGhostCombatProjectile::Fly(float Delta)
+{
+	const FVector Next = Center + Velocity*Delta;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostMagicBolt),false,GetOwner());
+	FHitResult Body, Block;
+	const auto Sphere = FCollisionShape::MakeSphere(FMath::Max(1.f,Hit.Radius));
+	const bool bWall = GetWorld()->SweepSingleByChannel(Block,Center,Next,FQuat::Identity,ECC_Visibility,Sphere,Params);
+	const bool bBody = GetWorld()->SweepSingleByObjectType(Body,Center,Next,FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),Sphere,Params);
+	Last = Center;
+	if (!bWall && !bBody) { Center = Next; return; }
+	const auto& First = bBody && (!bWall || Body.Time <= Block.Time) ? Body : Block;
+	Center = First.Location;
+	auto* Other = Cast<ACharacter>(First.GetActor());
+	if (Other) Strike(Other,First.ImpactPoint,First.Time);
+	if (bReflected) { bReflected = false; return; }
+	if (Radius > 0.f && Other) Area();
+	else { Burst(); Destroy(); }
+}
+
+void AGhostCombatProjectile::Tick(float Delta)
+{
+	Super::Tick(Delta);
+	if (!Caster.IsValid() || !IsValid(GetOwner())) { Destroy(); return; }
+	Age += Delta;
+	if (State == EState::Charging)
+	{
+		if (!Caster->Active || Caster->AttackSerial != Serial) { Destroy(); return; }
+		Origin = Caster->Character->GetMesh()->GetSocketLocation(Hit.Bone);
+	}
+	else if (Age >= Duration) { Destroy(); return; }
+	else if (State == EState::Flying) Fly(Delta);
+	else if (State == EState::Field)
+	{
+		for (auto& Entry : Pulls)
+		{
+			ACharacter* V = Entry.Actor.Get();
+			if (!GhostSpell::Alive(V) || Entry.Remaining <= 0.f) continue;
+			auto* Combat = V->FindComponentByClass<UGhostCombatComponent>();
+			if (!Combat || Combat->IsFrozen() || Combat->Poise || !LineClear(Center,GhostSpell::Aim(*V),V)) continue;
+			FVector Offset = (Center - V->GetActorLocation()).GetSafeNormal2D();
+			const float Gap = FVector::Dist2D(Center,V->GetActorLocation())-24.f;
+			const float Step = FMath::Clamp(Gap,0.f,FMath::Min(Entry.Remaining,450.f*Delta));
+			V->AddActorWorldOffset(Offset*Step,true);
+			Entry.Remaining -= Step;
+		}
+	}
+	if (!IsActorBeingDestroyed() && FApp::CanEverRender()) Draw();
+}
+
+void AGhostCombatProjectile::Burst() const
+{
+	if (Sparks && GhostFeedback::ParticleScale() > 0.f)
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(),Sparks,Center,Velocity.Rotation(),FVector(.8f),
+			true,true,ENCPoolMethod::AutoRelease);
+}
+
+void AGhostCombatProjectile::Clear(UWorld& World, AActor* Owner)
+{
+	for (TActorIterator<AGhostCombatProjectile> It(&World); It; ++It)
+		if (Owner ? It->GetOwner() == Owner : !It->bPlayer) It->Destroy();
+}

@@ -61,7 +61,10 @@ UENUM(BlueprintType)
 enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
 UENUM(BlueprintType)
-enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot };
+enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell };
+
+UENUM(BlueprintType)
+enum class EGhostSpell : uint8 { Bolt, Blast, Nova, Gravity, Chain };
 
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostWeaponPart
@@ -86,6 +89,10 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FVector OriginOffset = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1")) float Radius = 18;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float Damage = 15;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Spell) EGhostSpell Spell = EGhostSpell::Bolt;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Spell) float ProjectileSpeed = 1100.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Spell) float BlastRadius = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Spell) bool bLowStagger = false;
 	/** Negative uses the defender's standard damage-to-poise ratio. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float PoiseDamage = -1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanClash = true;
@@ -128,6 +135,7 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) FName ID;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) EGhostAction Action = EGhostAction::Strike;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) bool bAir = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) bool bUninterruptible = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) TObjectPtr<UAnimSequence> Animation;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) int32 StartFrame = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) int32 EndFrame = 30;
@@ -167,6 +175,8 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundFire;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0", Units="cm")) float PursuitLimit = 0.f;
 #if WITH_EDITORONLY_DATA
 	/** Migration marker, so a designer may subsequently disable pursuit or a specific slide. */

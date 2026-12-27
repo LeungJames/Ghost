@@ -26,6 +26,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Equipment) TObjectPtr<UGhostLoadoutDataAsset> Loadout;
 	void Initialize(UGhostMoveSetDataAsset* Primary);
 	void Cycle();
+	void SetFighter(UGhostMoveSetDataAsset* InMage);
 	void ResetSelection();
 	void Present(UGhostMoveSetDataAsset* Set);
 	UFUNCTION(BlueprintPure) UGhostMoveSetDataAsset* Selected() const;
@@ -35,5 +36,6 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UGhostMoveSetDataAsset>> Slots;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Displayed;
+	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Mage;
 	int32 SelectedIndex = 0;
 };

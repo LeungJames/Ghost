@@ -21,6 +21,8 @@ namespace GhostEffectsAssets { bool Upgrade(); }
 
 bool BuildGhostArcaneFX();
 
+bool BuildGhostMage();
+
 class FGhostEditorModule final : public IModuleInterface
 {
 public:
@@ -31,6 +33,12 @@ public:
 			{
 				const bool Ok = BuildGhostArcaneFX();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildArcaneFX %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BuildMageCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildMage"),
+			TEXT("Install the arcane move set and root-locked spells."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostMage();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildMage %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
 			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
@@ -107,6 +115,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BuildMageCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneFXCommand;
 	TUniquePtr<FAutoConsoleCommand> PresentationCommand;
 	TUniquePtr<FAutoConsoleCommand> ClashCommand;

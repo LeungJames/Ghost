@@ -167,14 +167,15 @@ bool UGhostCombatComponent::Consume(float From)
 	else if (!Active || Set != ActiveSet)
 	{
 		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
-		if (bShoot || Pending.Input == C::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		if (bShoot && !Set->GroundFire.IsNone()) Next = bAir ? Set->AirFire : Set->GroundFire;
+		else if (bShoot || Pending.Input == C::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
 		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
 	}
 	else if (const auto* Branch = Match(*Active, Pending.Input, Pending.Technique, From, Frame, bConfirmed))
 		Next = Branch->Next;
 
 	if (Next.IsNone()) return false;
-	if (bShoot && !bAir && Pending.Technique == T::Normal && Targeting &&
+	if (bShoot && Set->GroundFire.IsNone() && !bAir && Pending.Technique == T::Normal && Targeting &&
 		Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)
 		Next = Set->GroundHeavy;
 	MovePress = Pending.Press;

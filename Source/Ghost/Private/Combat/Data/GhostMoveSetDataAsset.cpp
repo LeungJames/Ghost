@@ -66,7 +66,7 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		const auto* Move = Find(It.Value);
 		if (!Move || Move->Action != EGhostAction::Reaction) Error(It.Value, TEXT("Invalid reaction move"));
 	}
-	for (FName ID : {GroundHeavy, AirLight, AirHeavy, GroundHit, AirHit})
+	for (FName ID : {GroundFire, AirFire, GroundHeavy, AirLight, AirHeavy, GroundHit, AirHit})
 		if (!ID.IsNone()) CheckLink(NAME_None, ID);
 	for (const auto* List : {&GroundDodges, &AirDodges})
 	{
@@ -86,6 +86,8 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			Error(M.ID, TEXT("Invalid blade trail window"));
 		for (const auto& H : M.Hits)
 		{
+			if (H.Shape == EGhostHitShape::Spell && (H.ProjectileSpeed <= 0.f || H.BlastRadius < 0.f || H.Start != H.End))
+				Error(M.ID, TEXT("Invalid spell parameters"));
 			if (H.Presentation)
 			{
 				const auto& Cue = H.Presentation->Cue;

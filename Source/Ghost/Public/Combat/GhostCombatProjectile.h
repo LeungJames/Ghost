@@ -1,0 +1,48 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "GameFramework/Actor.h"
+#include "GhostCombatProjectile.generated.h"
+
+class UGhostCombatComponent;
+class UProceduralMeshComponent;
+class ACharacter;
+
+/** A cast owns its hit data even when its montage has ended or another fighter has taken over. */
+UCLASS(NotBlueprintable, Transient)
+class GHOST_API AGhostCombatProjectile final : public AActor
+{
+	GENERATED_BODY()
+public:
+	AGhostCombatProjectile();
+	static AGhostCombatProjectile* Windup(UGhostCombatComponent& Owner);
+	static void Release(UGhostCombatComponent& Owner, int32 Index);
+	static void Clear(UWorld& World, AActor* Owner = nullptr);
+	virtual void Tick(float Delta) override;
+
+private:
+	enum class EState : uint8 { Charging, Flying, Field, Flash };
+	EState State = EState::Charging;
+	UPROPERTY(Transient) FGhostHitWindow Hit;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
+	UPROPERTY(Transient) TObjectPtr<class UNiagaraSystem> Sparks;
+	TWeakObjectPtr<UGhostCombatComponent> Caster;
+	TWeakObjectPtr<ACharacter> Target;
+	FVector Center, Velocity, Origin, Last;
+	TSet<TWeakObjectPtr<ACharacter>> Contacts;
+	struct FPull { TWeakObjectPtr<ACharacter> Actor; float Remaining; };
+	TArray<FPull> Pulls;
+	uint32 Serial = 0;
+	FName ID;
+	int32 Window = 0;
+	bool bPlayer = false, bFirst = true, bReflected = false;
+	float Age = 0.f, Duration = 0.f, Radius = 0.f;
+	static AGhostCombatProjectile* Create(UGhostCombatComponent& Owner, int32 Index);
+	bool LineClear(FVector A, FVector B, AActor* Ignore) const;
+	bool Strike(ACharacter* Other, FVector Point, float Fraction);
+	void Area();
+	void Fly(float Delta);
+	void Draw() const;
+	void Burst() const;
+};

@@ -78,6 +78,10 @@ protected:
 
 private:
 	friend class UGhostClashSubsystem;
+	friend class AGhostCombatProjectile;
+	float GravityImmuneUntil = 0.f;
+	TSet<int32> CastWindows;
+	TWeakObjectPtr<class AGhostCombatProjectile> Telegraph;
 	UPROPERTY(Transient) TObjectPtr<ACharacter> Character;
 	UPROPERTY(Transient) TObjectPtr<UGhostEquipmentComponent> Equipment;
 	UPROPERTY(Transient) TObjectPtr<UGhostCommandInputComponent> CommandInput;
@@ -150,7 +154,7 @@ private:
 	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
 	void PreparePursuit(ACharacter* Previous, float Pushed);
 	void UpdatePursuit();
-	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit);
+	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial = 0, bool bFirst = true);
 	void ApplyPoise(const FGhostHitWindow& Hit);
 	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point, int32 Window);
 	void TickMove(float Delta);

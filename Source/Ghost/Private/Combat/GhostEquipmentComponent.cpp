@@ -20,17 +20,25 @@ void UGhostEquipmentComponent::Initialize(UGhostMoveSetDataAsset* Primary)
 
 UGhostMoveSetDataAsset* UGhostEquipmentComponent::Selected() const
 {
+	if (Mage) return Mage;
 	return Slots.IsValidIndex(SelectedIndex) ? Slots[SelectedIndex].Get() : nullptr;
 }
 
 UGhostMoveSetDataAsset* UGhostEquipmentComponent::Ranged() const
 {
+	if (Mage) return Mage;
 	return Loadout ? Loadout->Ranged.Get() : nullptr;
+}
+
+void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* InMage)
+{
+	Mage = InMage;
+	Present(Selected());
 }
 
 void UGhostEquipmentComponent::Cycle()
 {
-	if (!Slots.IsEmpty()) SelectedIndex = (SelectedIndex + 1) % Slots.Num();
+	if (!Mage && !Slots.IsEmpty()) SelectedIndex = (SelectedIndex + 1) % Slots.Num();
 }
 
 void UGhostEquipmentComponent::ResetSelection()
