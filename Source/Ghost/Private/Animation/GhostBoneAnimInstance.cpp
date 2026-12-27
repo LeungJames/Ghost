@@ -3,11 +3,56 @@
 #include "Animation/AnimClassInterface.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimNode_LinkedInputPose.h"
-#include "GameFramework/Actor.h"
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostPartyComponent.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 {
 	explicit FGhostBoneAnimProxy(UAnimInstance* InInstance) : FAnimInstanceProxy(InInstance) {}
+
+	// Both mage grips reuse planted casting clips. Keep a continuous rhythm
+	// through the links, with a separate recoil at each spell's release.
+	struct FFlightPose
+	{
+		float Weight = 0.f;
+		float Phase = 0.f;
+		float Lead = 0.f;
+		float Surge = 0.f;
+		float Lift = 0.f;
+		float Recoil = 0.f;
+
+		void Sample(ACharacter* Owner, float Delta)
+		{
+			auto* Movement = Owner ? Owner->GetCharacterMovement() : nullptr;
+			auto* Party = Movement && Movement->IsFalling() ? Owner->FindComponentByClass<UGhostPartyComponent>() : nullptr;
+			auto* Combat = Party && Party->IsMage() ? Owner->FindComponentByClass<UGhostCombatComponent>() : nullptr;
+			if (!Combat || Combat->IsStunned())
+			{
+				*this = {};
+				return;
+			}
+			if (Combat->IsFrozen()) return;
+			const auto* Set = Combat->CurrentSet();
+			const auto* Move = Set ? Set->Find(Combat->CurrentMove()) : nullptr;
+			const bool bCasting = Move && Move->bAir && (Move->Action == EGhostAction::Rise ||
+				Move->Action == EGhostAction::AirStrike || Move->Action == EGhostAction::Shoot);
+			Weight = FMath::FInterpConstantTo(Weight, bCasting ? 1.f : 0.f, Delta, 10.f);
+			if (Weight <= 0.f) return;
+			Phase += Delta * 5.4f;
+			const float Side = Set && Set->OrbitProfile ? -1.f : 1.f;
+			Lead = FMath::FInterpTo(Lead, Side, Delta, 14.f);
+			Surge = FMath::FInterpTo(Surge, FMath::Min(1.f, float(Movement->Velocity.Size2D()) / 1300.f), Delta, 16.f);
+			Lift = FMath::FInterpTo(Lift, FMath::Clamp(float(Movement->Velocity.Z) / 550.f, -1.f, 1.f), Delta, 12.f);
+			Recoil = 0.f;
+			if (bCasting && !Move->Hits.IsEmpty())
+			{
+				const float Frames = Combat->GetFrame() - Move->Hits[0].Start;
+				Recoil = 1.f - FMath::SmoothStep(0.f, .16f * Move->FPS() * Move->Rate, FMath::Abs(Frames));
+			}
+		}
+	} Flight;
 
 	// bPauseAnims suspends animation update. The mesh still evaluates the frozen
 	// pose, so acquire the game-thread snapshot here, independently of anim delta.
@@ -16,6 +61,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		FAnimInstanceProxy::PreEvaluateAnimation(InInstance);
 		auto* Component = CastChecked<UGhostBoneAnimInstance>(InInstance)->Impact.Get();
 		bSampled = Component && Component->Sample(Snapshot);
+		Flight.Sample(Cast<ACharacter>(InInstance->GetOwningActor()), GetDeltaSeconds());
 		Limbs.Reset();
 		Applied = 0;
 	}
@@ -28,11 +74,55 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		return Result;
 	}
 
+	// Solve from hip to toe in the animated pelvis heading. Rotations preserve
+	// limb lengths and leave the spell emitter, upper body and root untouched.
+	void FloatLegs(FCompactPose& Pose) const
+	{
+		const auto& Bones = Pose.GetBoneContainer();
+		auto Joint = [&Bones](FName Name)
+		{
+			return Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Bones.GetPoseBoneIndexForBoneName(Name)));
+		};
+		const auto Left = Joint(TEXT("thigh_l")), Right = Joint(TEXT("thigh_r"));
+		if (!Left.IsValid() || !Right.IsValid()) return;
+		const FVector Across = (ComponentSpace(Pose, Right).GetLocation() - ComponentSpace(Pose, Left).GetLocation()).GetSafeNormal2D();
+		if (Across.IsNearlyZero()) return;
+		const FVector Forward = Across.Cross(FVector::UpVector);
+		const float Weight = FMath::SmoothStep(0.f, 1.f, Flight.Weight);
+		auto Aim = [&](FCompactPoseBoneIndex Bone, FCompactPoseBoneIndex End, float Angle, float Spread)
+		{
+			if (!Bone.IsValid() || !End.IsValid() || Pose.GetParentBoneIndex(End) != Bone) return;
+			const auto Parent = Pose.GetParentBoneIndex(Bone);
+			if (!Parent.IsValid()) return;
+			const float Radians = FMath::DegreesToRadians(Angle);
+			const FVector Direction = Forward * FMath::Sin(Radians) - FVector::UpVector * FMath::Cos(Radians) + Across * Spread;
+			const FVector Local = ComponentSpace(Pose, Parent).GetRotation().UnrotateVector(Direction);
+			const FQuat Original = Pose[Bone].GetRotation();
+			const FQuat Turn = FQuat::FindBetweenVectors(Original.RotateVector(Pose[End].GetLocation()), Local);
+			Pose[Bone].SetRotation(FQuat::Slerp(Original, Turn * Original, Weight).GetNormalized());
+		};
+		const float Sway = FMath::Sin(Flight.Phase);
+		auto Leg = [&](FCompactPoseBoneIndex Hip, FName Calf, FName Foot, FName Ball, float Side)
+		{
+			const auto Knee = Joint(Calf), Ankle = Joint(Foot);
+			const float Front = .5f * (1.f - Side * Flight.Lead);
+			const float Raise = FMath::Lerp(-11.f, 54.f, Front) + 9.f * Sway + 7.f * Flight.Recoil
+				- 23.f * Flight.Surge + 10.f * Flight.Lift;
+			const float Trail = FMath::Lerp(-59.f, -32.f, Front) - 6.f * Sway - 13.f * Flight.Surge - 5.f * Flight.Lift;
+			Aim(Hip, Knee, Raise, Side * .14f);
+			Aim(Knee, Ankle, Trail, Side * .045f);
+			Aim(Ankle, Joint(Ball), FMath::Lerp(11.f, 36.f, Front) - 6.f * Sway - 10.f * Flight.Surge, Side * .06f);
+		};
+		Leg(Left, TEXT("calf_l"), TEXT("foot_l"), TEXT("ball_l"), -1.f);
+		Leg(Right, TEXT("calf_r"), TEXT("foot_r"), TEXT("ball_r"), 1.f);
+	}
+
 	virtual bool Evaluate(FPoseContext& Output) override
 	{
 		// Preserve the graph's linked input, curves and custom attributes.
 		EvaluateAnimationNode(Output);
-		if (!bSampled || (FMath::IsNearlyZero(Snapshot.Degrees) && FMath::IsNearlyZero(Snapshot.LeanDegrees))) return true;
+		const bool bImpulse = bSampled && (!FMath::IsNearlyZero(Snapshot.Degrees) || !FMath::IsNearlyZero(Snapshot.LeanDegrees));
+		if (!bImpulse && Flight.Weight <= 0.f) return true;
 		auto& Pose = Output.Pose;
 		const FBoneContainer& Bones = Pose.GetBoneContainer();
 		auto Resolve = [&Bones](FName Name)
@@ -47,6 +137,8 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			const auto Joint = Resolve(Name);
 			if (Joint.IsValid()) Limbs.Add(Name, ComponentSpace(Pose, Joint));
 		}
+		if (Flight.Weight > 0.f) FloatLegs(Pose);
+		if (!bImpulse) return true;
 
 		// Convert the component-space impulse to each joint's parent space.
 		// Traverse from proximal to distal, always starting from the fresh input.
