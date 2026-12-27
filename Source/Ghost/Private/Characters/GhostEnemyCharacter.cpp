@@ -50,14 +50,27 @@ void AGhostEnemyCharacter::SetPassive(bool bNewPassive)
 		return;
 	}
 	bPassive = bNewPassive;
-	if (bPassive && Combat->CurrentMove() == TEXT("Enemy.Punch"))
+	if (bPassive && Combat->MoveSet)
 	{
-		Combat->InterruptMove();
+		const auto* Move = Combat->MoveSet->Find(Combat->CurrentMove());
+		if (Move && !Move->Hits.IsEmpty()) Combat->InterruptMove();
 	}
-	ResetAI();
+	// Toggling the dummy must not refill per-attack cooldowns.
+	RestartBehavior();
+}
+
+FName AGhostEnemyCharacter::SelectAttack(const APawn& Target, bool bPursuing) const
+{
+	const float Range = bPursuing ? FMath::Min(ChaseStopDistance, PunchRange) : PunchRange;
+	return Combat->MoveSet && GetDistanceTo(&Target) <= Range ? Combat->MoveSet->GroundLight : NAME_None;
 }
 
 void AGhostEnemyCharacter::ResetAI()
+{
+	RestartBehavior();
+}
+
+void AGhostEnemyCharacter::RestartBehavior()
 {
 	if (AGhostEnemyAIController* AI = Cast<AGhostEnemyAIController>(GetController()))
 	{

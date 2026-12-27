@@ -33,9 +33,11 @@ namespace GhostEnemy
 		return Health && !Health->IsDead() ? Target : nullptr;
 	}
 
-	static bool InRange(AAIController& AI, const AGhostEnemyCharacter& Enemy, const APawn* Target)
+	static FName FindAttack(AAIController& AI, const AGhostEnemyCharacter& Enemy, const APawn* Target, bool bPursuing = false)
 	{
-		return Target && Enemy.GetDistanceTo(Target) <= Enemy.PunchRange && AI.LineOfSightTo(Target);
+		if (!Target || Enemy.Combat->IsBusy()) return NAME_None;
+		const FName Move = Enemy.SelectAttack(*Target, bPursuing);
+		return !Move.IsNone() && AI.LineOfSightTo(Target) ? Move : NAME_None;
 	}
 }
 
@@ -56,7 +58,8 @@ bool FGhostEnemyCondition::TestCondition(FStateTreeExecutionContext& Context) co
 	case EGhostEnemyAction::Idle:
 		return !GhostEnemy::GetTarget(*Enemy);
 	case EGhostEnemyAction::Punch:
-		return GhostEnemy::InRange(*AI, *Enemy, GhostEnemy::GetTarget(*Enemy));
+		// The original tree serializes this action as Punch. The pawn chooses the actual move.
+		return !GhostEnemy::FindAttack(*AI, *Enemy, GhostEnemy::GetTarget(*Enemy)).IsNone();
 	default:
 		return true;
 	}
@@ -71,7 +74,7 @@ EStateTreeRunStatus FGhostEnemyTask::EnterState(FStateTreeExecutionContext& Cont
 	{
 		AAIController* AI = GhostEnemy::GetAI(Context);
 		const auto* Enemy = AI ? Cast<AGhostEnemyCharacter>(AI->GetPawn()) : nullptr;
-		Data.Remaining = Enemy ? Enemy->PunchCooldown : 0.f;
+		Data.Remaining = Enemy ? Enemy->AttackRecovery() : 0.f;
 	}
 	return EStateTreeRunStatus::Running;
 }
@@ -106,17 +109,16 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 	case EGhostEnemyAction::Chase:
 	{
 		const bool bIdle = AI->GetMoveStatus() == EPathFollowingStatus::Idle;
-		const float StopDistance = FMath::Min(Enemy->ChaseStopDistance, Enemy->PunchRange);
-		if ((bIdle || Enemy->GetDistanceTo(Target) <= StopDistance) && GhostEnemy::InRange(*AI, *Enemy, Target))
+		if (!GhostEnemy::FindAttack(*AI, *Enemy, Target, !bIdle).IsNone())
 		{
 			return EStatus::Succeeded;
 		}
 		if (bIdle && Data.Remaining <= 0.f)
 		{
-			// The stop distance is measured between capsule centers, just like PunchRange.
+			// Request the close-range stop. A longer reaching attack can end pursuit earlier.
 			FAIMoveRequest Move(Target);
 			Move.SetReachTestIncludesAgentRadius(false).SetReachTestIncludesGoalRadius(false);
-			Move.SetAcceptanceRadius(StopDistance).SetAllowPartialPath(false);
+			Move.SetAcceptanceRadius(Enemy->ChaseStopDistance).SetAllowPartialPath(false);
 			AI->MoveTo(Move);
 			Data.Remaining = .35f; // Avoid restarting an impossible path every frame.
 		}
@@ -128,21 +130,24 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 		{
 			return Enemy->Combat->IsBusy() ? EStatus::Running : EStatus::Succeeded;
 		}
-		if (!GhostEnemy::InRange(*AI, *Enemy, Target))
+		const FName Attack = GhostEnemy::FindAttack(*AI, *Enemy, Target);
+		if (Attack.IsNone())
 		{
 			return EStatus::Failed;
 		}
 		const float DesiredYaw = (Target->GetActorLocation() - Enemy->GetActorLocation()).Rotation().Yaw;
-		const float Yaw = FMath::FixedTurn(Enemy->GetActorRotation().Yaw, DesiredYaw, 600.f * DeltaTime);
+		const float TurnSpeed = Enemy->GetCharacterMovement()->RotationRate.Yaw;
+		const float Yaw = FMath::FixedTurn(Enemy->GetActorRotation().Yaw, DesiredYaw, TurnSpeed * DeltaTime);
 		Enemy->SetActorRotation(FRotator(0.f, Yaw, 0.f));
 		if (FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, DesiredYaw)) <= 8.f)
 		{
-			const auto* Set = Enemy->Combat->MoveSet.Get();
-			Data.bStartedPunch = Set && Enemy->Combat->TryStartMove(Set->GroundLight);
+			// Commit before the windup so a sidestep can evade the entire attack.
+			Data.bStartedPunch = Enemy->Combat->TryStartMove(Attack);
 			if (!Data.bStartedPunch)
 			{
 				return EStatus::Failed;
 			}
+			Enemy->AttackStarted(Attack);
 		}
 		return EStatus::Running;
 	}

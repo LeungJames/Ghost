@@ -68,6 +68,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UCharacterMovementComponent> Movement;
 	UPROPERTY(Transient) TObjectPtr<UGhostHitDetectionComponent> Trace;
 	UPROPERTY(Transient) TObjectPtr<UGhostHealthComponent> Health;
+	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> Poise;
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Montage;
 	UPROPERTY(Transient) TObjectPtr<UGhostWeaponFXComponent> FX;
 	UPROPERTY(Transient) TObjectPtr<UGhostWarpComponent> Warp;

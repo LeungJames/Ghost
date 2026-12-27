@@ -86,6 +86,25 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		bSwingSound = true;
 	}
 	if (!Drawn || Swing.Start < 0 || To < Swing.Start || From > Swing.End) return;
+	if (Move.Hits.Num() > 1)
+	{
+		bool bTracing = false;
+		for (int32 Index = 0; Index < Move.Hits.Num(); ++Index)
+		{
+			const auto& Hit = Move.Hits[Index];
+			if (Hit.Shape == EGhostHitShape::Fist) continue;
+			const float Start = Hit.Start - 2.f;
+			if (Index > 0 && Start > Swing.SoundFrame + 4 && From < Start && To >= Start)
+				Play(Swing.Sound, .85f, Swing.Pitch);
+			bTracing |= To >= Start && From <= Hit.End + 2.f;
+		}
+		if (!bTracing)
+		{
+			Trail.Reset();
+			bArcSpawned = false;
+			return;
+		}
+	}
 	const auto& Set = *Combat->CurrentSet();
 	// Sample the same arc as the trace, so wrist recoil cannot kink the trail on thaw.
 	const FTransform Blade = Set.Grip * UGhostBoneImpactComponent::UnshakenHand(OwnerCharacter->GetMesh());

@@ -5,6 +5,7 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostPoiseComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
@@ -42,6 +43,7 @@ void UGhostCombatComponent::BeginPlay()
 	FX = Character->FindComponentByClass<UGhostWeaponFXComponent>();
 	BoneImpact = Character->FindComponentByClass<UGhostBoneImpactComponent>();
 	Health = Character->FindComponentByClass<UGhostHealthComponent>();
+	Poise = Character->FindComponentByClass<UGhostPoiseComponent>();
 	Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	AddTickPrerequisiteComponent(Character->GetMesh());
 	if (!MoveSet)
@@ -69,7 +71,7 @@ void UGhostCombatComponent::EndPlay(const EEndPlayReason::Type Reason)
 
 bool UGhostCombatComponent::IsStunned() const
 {
-	return StunRemaining > 0 || (Health && Health->IsDead());
+	return StunRemaining > 0 || (Poise && Poise->IsBroken()) || (Health && Health->IsDead());
 }
 
 bool UGhostCombatComponent::IsBusy() const
@@ -391,6 +393,7 @@ void UGhostCombatComponent::ResetCombat()
 	InterruptMove();
 	if (Equipment) Equipment->ResetSelection();
 	if (Targeting) Targeting->ResetLock();
+	if (Poise) Poise->ResetPoise();
 	if (FX) FX->Reset();
 	if (Warp) Warp->Stop();
 	StunRemaining = Frame = 0;
@@ -451,14 +454,28 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 {
 	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
-	if (Hit.Shape == EGhostHitShape::Shot && Hit.Damage < Health->Health)
+	Health->TakeHit(Hit.Damage);
+	if (Health->IsDead())
 	{
-		Health->TakeHit(Hit.Damage);
+		InterruptMove();
+		Movement->StopMovementImmediately();
+		if (const FName* Death = MoveSet->Reactions.Moves.Find(EGhostReactionType::Death)) TryStartMove(*Death);
+		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
+		Freeze(Hit.HitStop);
+		return true;
+	}
+	if (Poise || Hit.Shape == EGhostHitShape::Shot)
+	{
+		if (Poise && Poise->Apply(Hit))
+		{
+			InterruptMove();
+			Movement->StopMovementImmediately();
+			TryStartMove(Poise->BreakMove);
+		}
 		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
 		return true;
 	}
 	InterruptMove();
-	Health->TakeHit(Hit.Damage);
 	StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
 	const FVector Away = Attacker ? (Character->GetActorLocation() - Attacker->GetActorLocation()).GetSafeNormal2D()
 		: -Character->GetActorForwardVector();
@@ -477,11 +494,7 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 	{
 		Movement->Velocity.X = Movement->Velocity.Y = 0;
 	}
-	if (MoveSet && Health->IsDead())
-	{
-		if (const FName* Death = MoveSet->Reactions.Moves.Find(EGhostReactionType::Death)) TryStartMove(*Death);
-	}
-	else if (MoveSet)
+	if (MoveSet)
 	{
 		// Use the defender's own default if the requested variation is unavailable.
 		EGhostReactionType Type = Hit.Reaction.Type;
@@ -522,7 +535,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	OnNativeContact.Broadcast(Contact);
 	if (!bConfirmed)
 	{
-		if (Active->Action == EGhostAction::Launcher && bHeavyDown && MovePress == HeavyPress && !Victim->Health->IsDead())
+		if (Active->Action == EGhostAction::Launcher && bHeavyDown && MovePress == HeavyPress && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
 			bChase = true;
 			Target = Victim->Character;

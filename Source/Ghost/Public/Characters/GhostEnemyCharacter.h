@@ -8,7 +8,7 @@ class UGhostCombatComponent;
 class UGhostHealthComponent;
 class UGhostHitDetectionComponent;
 
-/** Both the sparring partner and the passive practice target use this pawn. */
+/** Shared enemy pawn. The default selection policy is the gym's single punch. */
 UCLASS()
 class GHOST_API AGhostEnemyCharacter : public ACharacter
 {
@@ -24,7 +24,12 @@ public:
 	bool IsPassive() const { return bPassive; }
 
 	UFUNCTION(BlueprintCallable, Category="Combat|AI")
-	void ResetAI();
+	virtual void ResetAI();
+
+	/** Called by both the StateTree condition and its task. Selection must be side-effect free. */
+	virtual FName SelectAttack(const APawn& Target, bool bPursuing) const;
+	virtual void AttackStarted(FName MoveID) {}
+	virtual float AttackRecovery() const { return PunchCooldown; }
 
 	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="1", Units="cm"))
 	float PunchRange = 150.f;
@@ -45,6 +50,8 @@ public:
 	TObjectPtr<UGhostHitDetectionComponent> HitDetection;
 
 private:
+	void RestartBehavior();
+
 	UPROPERTY(EditInstanceOnly, Category="Combat|AI")
 	bool bPassive = false;
 };

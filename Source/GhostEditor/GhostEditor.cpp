@@ -5,6 +5,7 @@
 bool BuildGhostArsenal();
 bool BuildGhostGuns();
 bool BuildGhostGuards();
+bool BuildGhostBoss();
 bool BuildGhostCameraAssets();
 bool BuildGhostEnemyAssets();
 bool BuildGhostGymAssets();
@@ -18,6 +19,13 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		BossCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildBoss"),
+			TEXT("Add missing Warden animation and attack assets."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostGuards() && BuildGhostBoss();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildBoss %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		ArsenalCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildArsenal"),
 			TEXT("Add missing equipment, animations and player loadout assets."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -58,6 +66,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BossCommand;
 	TUniquePtr<FAutoConsoleCommand> ArsenalCommand;
 	TUniquePtr<FAutoConsoleCommand> EclipseCommand;
 	TUniquePtr<FAutoConsoleCommand> BoneCommand;
