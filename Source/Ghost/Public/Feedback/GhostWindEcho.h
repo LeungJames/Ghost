@@ -33,7 +33,7 @@ struct FGhostWindEcho
 
 	UPROPERTY(Transient) FGhostSwitchPose Pose;
 	void Prepare(AGhostCharacter& Hero);
-	void Start(AGhostCharacter& Hero, bool bMage, FVector Direction);
+	void Start(AGhostCharacter& Hero, bool bMage, FVector Direction, const FLinearColor* Tint = nullptr);
 	void Sample(AGhostCharacter& Hero, float Progress);
 	void Clear();
 

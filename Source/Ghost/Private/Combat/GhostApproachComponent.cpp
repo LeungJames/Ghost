@@ -40,6 +40,19 @@ bool UGhostApproachComponent::SafeStep(ACharacter& Pawn, FVector Delta, bool bCh
 	return !Hit.bBlockingHit;
 }
 
+float UGhostApproachComponent::RushPulse() const
+{
+	if (!Running()) return 0.f;
+	const float T = Elapsed / Seconds;
+	return Intensity * FMath::SmoothStep(0.f,.28f,T) * (1.f-FMath::SmoothStep(.52f,.96f,T));
+}
+
+FVector UGhostApproachComponent::RushFocus() const
+{
+	const FVector Start = GetOwner()->GetActorLocation();
+	return (Focus.IsValid() ? FMath::Lerp(Start,Focus->GetActorLocation(),.58) : Start) + FVector::UpVector*34.f;
+}
+
 bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataAsset& Set, FName Move)
 {
 	if (!GhostAutoApproach.GetValueOnGameThread() || !C.Targeting || Set.ChaseGap < 0.f) return false;
@@ -70,12 +83,32 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	Elapsed = 0.f;
 	MaxTravel = Gap + 70.f;
 	Seconds = FMath::Clamp(.036f + Gap*.00045f,.09f,.42f);
-	if (!bAir && Set.Run.IsValidIndex(0) && Set.Run[0])
+	Intensity = FMath::SmoothStep(200.f,560.f,Gap);
+	Hero->SetActorRotation(Dir.Rotation());
+	// Use only the anticipation of a locked-root action. Combat still owns the
+	// entry move, damage windows and movement, including interruption mid-flight.
+	if (auto* Anim = Hero->GetMesh()->GetAnimInstance())
 	{
-		auto* Anim = Hero->GetMesh()->GetAnimInstance();
-		C.Montage = Anim->PlaySlotAnimationAsDynamicMontage(Set.Run[0],TEXT("DefaultSlot"),.04f,.06f,1.55f);
+		UAnimSequence* Stride = !bAir && !Set.Run.IsEmpty() ? Set.Run[0].Get() : nullptr;
+		float Rate = 1.55f, Start = 0.f;
+		if (!Stride)
+		{
+			const auto& Dodges = bAir ? Set.AirDodges : Set.GroundDodges;
+			const auto* Pose = bAir ? nullptr : Set.Find(TEXT("Katana.Ground.Rush"));
+			if (!Pose && !Dodges.IsEmpty()) Pose = Set.Find(Dodges[0]);
+			if (!Pose && C.MoveSet && bAir && !C.MoveSet->AirDodges.IsEmpty())
+				Pose = C.MoveSet->Find(C.MoveSet->AirDodges[0]);
+			if (Pose && Pose->Animation)
+			{
+				Stride = Pose->Animation;
+				Start = (Pose->StartFrame + 2.f)/Pose->FPS();
+				Rate = FMath::Min(2.2f,15.f/(Pose->FPS()*Seconds));
+			}
+		}
+		if (Stride)
+			C.Montage = Anim->PlaySlotAnimationAsDynamicMontage(Stride,TEXT("DefaultSlot"),.04f,.06f,Rate,1,-1.f,Start);
 	}
-	if (C.FX) C.FX->Start(*Def,Gap);
+	if (C.FX) C.FX->Start(*Def,Gap,nullptr,true);
 	return true;
 }
 
@@ -127,7 +160,11 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	}
 	MaxTravel -= Step;
 	Elapsed += Delta;
-	if (Elapsed+.0001f<Seconds && Gap>Step+1.f && MaxTravel>1.f) return;
+	if (Elapsed+.0001f<Seconds && Gap>Step+1.f && MaxTravel>1.f)
+	{
+		if (C.FX && Intensity > .25f) C.FX->SampleApproach(Elapsed/Seconds, Heading);
+		return;
+	}
 	auto* Set = Weapon.Get();
 	const FName Next = Entry;
 	// The committed swing still owns this grip. A wheel change stays queued.

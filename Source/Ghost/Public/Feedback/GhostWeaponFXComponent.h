@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Feedback/GhostWindEcho.h"
 #include "GhostWeaponFXComponent.generated.h"
 
 class UProceduralMeshComponent;
@@ -22,7 +23,8 @@ class GHOST_API UGhostWeaponFXComponent : public UActorComponent
 	GENERATED_BODY()
 public:
 	UGhostWeaponFXComponent();
-	void Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect = nullptr);
+	void Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect = nullptr, bool bApproach = false);
+	void SampleApproach(float Progress, FVector Heading);
 	void Sample(const FGhostMoveDefinition& Move, float From, float To, bool Drawn);
 	void EndSwing();
 	void ResetPerfectDodge();
@@ -61,6 +63,8 @@ private:
 	TSharedPtr<GhostWeaponVisuals::FState> Visuals;
 	UPROPERTY(Transient) FGhostSwingFX Swing;
 	TArray<TWeakObjectPtr<class UNiagaraComponent>> Systems;
+	UPROPERTY(Transient) FGhostWindEcho ApproachEcho;
+	bool bApproachEcho = false;
 	FLinearColor EchoTint = FLinearColor::White;
 	// Keep the longer perfect-dodge pose separate so later attacks can reuse all three swing poses.
 	static constexpr int32 MaxSwingEchoes = 3;

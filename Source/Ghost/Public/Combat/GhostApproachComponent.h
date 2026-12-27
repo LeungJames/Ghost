@@ -19,6 +19,8 @@ public:
 	void Cancel(bool bRestoreGrip = true);
 	static bool Enabled();
 	bool Running() const { return !Entry.IsNone(); }
+	float RushPulse() const;
+	FVector RushFocus() const;
 	static bool SafeStep(ACharacter& Pawn, FVector Delta, bool bCheckGround);
 	void Align(UGhostCombatComponent& Combat, float Delta);
 	void Track(float Limit) { Correction = Limit; }
@@ -27,5 +29,6 @@ private:
 	TWeakObjectPtr<UGhostMoveSetDataAsset> Weapon;
 	FName Entry;
 	bool bLocked = false;
+	float Intensity = 0.f;
 	float Elapsed = 0, Seconds = 0, Correction = 0, MaxTravel = 0;
 };

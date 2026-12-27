@@ -31,7 +31,7 @@ void FGhostWindEcho::Prepare(AGhostCharacter& Hero)
 	Surface->RegisterComponent();
 }
 
-void FGhostWindEcho::Start(AGhostCharacter& Hero, bool bMage, FVector Direction)
+void FGhostWindEcho::Start(AGhostCharacter& Hero, bool bMage, FVector Direction, const FLinearColor* Tint)
 {
 	bPainted = false;
 	const auto* Mesh = Hero.GetMesh();
@@ -40,7 +40,7 @@ void FGhostWindEcho::Start(AGhostCharacter& Hero, bool bMage, FVector Direction)
 	if (!Skin || !Surface) return;
 	Surface->ClearAllMeshSections();
 	Wind = Direction.GetSafeNormal2D(UE_SMALL_NUMBER,Hero.GetActorRightVector());
-	Hue = bMage ? FLinearColor(.53f,.17f,.95f) : FLinearColor(.13f,.56f,1.f);
+	Hue = Tint ? *Tint : bMage ? FLinearColor(.53f,.17f,.95f) : FLinearColor(.13f,.56f,1.f);
 	Skin->SetVectorParameterValue(TEXT("Anchor"),FLinearColor(Center.X,Center.Y,Center.Z));
 	Skin->SetVectorParameterValue(TEXT("Wind"),FLinearColor(Wind.X,Wind.Y,Wind.Z));
 	Skin->SetVectorParameterValue(TEXT("Tint"),Hue);

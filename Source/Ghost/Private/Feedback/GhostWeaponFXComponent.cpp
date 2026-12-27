@@ -84,7 +84,7 @@ void UGhostWeaponFXComponent::AirChanged(bool bAir)
 	if (Combat && Combat->CurrentSet()) Play(bAir ? Combat->CurrentSet()->Style.Jump : Combat->CurrentSet()->Style.Land, .75f);
 }
 
-void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect)
+void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect, bool bApproach)
 {
 	Swing = Move.Effects;
 	LastThreatWindow = INDEX_NONE;
@@ -92,7 +92,7 @@ void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Trav
 	const auto* Cue = Move.Hits.IsEmpty() || !Move.Hits[0].Presentation ? nullptr : &Move.Hits[0].Presentation->Cue;
 	EchoTint = Cue ? GhostWeaponVisuals::Hue(Cue->Weapon) : Combat->CurrentSet()->Style.Tint;
 	// A handoff already has an eroding pose. Keep the incoming fighter readable.
-	bEcho = GhostFeedback::Trails() && !Perfect && !(Cue && Cue->bCounter) &&
+	bEcho = !bApproach && GhostFeedback::Trails() && !Perfect && !(Cue && Cue->bCounter) &&
 		(Swing.bEcho || Travel > Combat->CurrentSet()->Style.EchoThreshold) &&
 		!Move.ID.ToString().Contains(TEXT(".Assist"));
 	if (Visuals)
@@ -120,8 +120,30 @@ void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Trav
 	if (bEcho) SpawnEcho();
 }
 
+void UGhostWeaponFXComponent::SampleApproach(float Progress, FVector Heading)
+{
+	// Wait for the launch pose to blend in before leaving it behind.
+	if (Progress < .18f || !FApp::CanEverRender() || !GhostFeedback::Trails() || !GhostFeedback::Full()) return;
+	auto* Hero = Cast<AGhostCharacter>(OwnerCharacter);
+	if (!Hero) return;
+	if (!bApproachEcho)
+	{
+		if (Progress > .55f) return;
+		ApproachEcho.Prepare(*Hero);
+		ApproachEcho.Pose.Capture(*Hero);
+		ApproachEcho.Start(*Hero,false,Heading,&EchoTint);
+		bApproachEcho = true;
+	}
+	ApproachEcho.Sample(*Hero,.13f+.87f*FMath::SmoothStep(.16f,.82f,Progress));
+}
+
 void UGhostWeaponFXComponent::EndSwing()
 {
+	if (bApproachEcho)
+	{
+		ApproachEcho.Clear();
+		bApproachEcho = false;
+	}
 	if (Visuals) Visuals->EndStroke();
 	bEcho = false;
 }

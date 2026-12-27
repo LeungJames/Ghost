@@ -254,9 +254,14 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	const auto* Chase = Hero->FindComponentByClass<UGhostApproachComponent>();
 	if (Chase && Chase->Running())
 	{
-		Point = Hero->GetActorLocation();
-		Blur = FMath::Max(Blur,.19f);
-		Squeeze = FMath::Max(Squeeze,.024f);
+		const float Speed = Chase->RushPulse();
+		if (Speed > 0.f)
+		{
+			Point = Chase->RushFocus();
+			Blur = FMath::Max(Blur,.96f*Speed);
+			Squeeze = FMath::Max(Squeeze,.059f*Speed);
+			Shade = FMath::Max(Shade,.12f*Speed);
+		}
 	}
 	const float Wound = 1.f - FMath::SmoothStep(.025f,.215f,float(Now-WoundAt));
 	if (Mono + Blur + Wound + Squeeze + Shade + Crack.B + Crack.G <= .001f) return;
@@ -332,7 +337,22 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		Arm = bAttack ? 435.f : 365.f;
 		Lens = bAttack ? 94.f : 90.f;
 	}
-	if (bSprint) { Arm = FMath::Max(Arm,325.f); Lens = 99.f; }
+	// Leave room for both the caster's trailing foot and the launched victim.
+	// Use separation rather than the instantaneous hit camera to avoid pumping.
+	auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
+	if (Party && Party->IsMage() && bStrike && Move->bAir && Hero->GetCharacterMovement()->IsFalling())
+	{
+		const float Height = Target ? Target->GetActorLocation().Z-Hero->GetActorLocation().Z : 0.f;
+		const float Lift = FMath::SmoothStep(20.f,125.f,Height);
+		Arm = FMath::Max(Arm,354.f+54.f*Lift);
+		Lens = FMath::Max(Lens,92.f+3.f*Lift);
+	}
+	if (bSprint)
+	{
+		const float Speed = Approach->RushPulse() * FMath::Min(1.f,GhostFeedback::CameraScale());
+		Arm = FMath::Lerp(Arm,FMath::Max(Arm,325.f),Speed);
+		Lens = FMath::Lerp(Lens,99.f,Speed);
+	}
 	const bool bNear = Close.GetValueOnGameThread()!=0;
 	if (!bNear)
 	{
@@ -421,7 +441,7 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	}
 	View.Rotation += Applied.Tilt;
 	View.FOV = FMath::Clamp(View.FOV + Applied.Lens,1.f,179.f);
-	if (auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>()) Party->ModifyCamera(View);
+	if (Party) Party->ModifyCamera(View);
 	Composite(Now,View,Aspect);
 	return false;
 }
