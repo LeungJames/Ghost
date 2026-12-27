@@ -3,11 +3,13 @@
 #include "Characters/GhostHordeFighter.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCombatProjectile.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostThreat.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -46,6 +48,13 @@ namespace GhostHorde
 		}
 	};
 
+	static bool HasEnemyBolt(UWorld* World)
+	{
+		for (TActorIterator<AGhostCombatProjectile> It(World); It; ++It)
+			if (It->IsEnemyBoltInFlight()) return true;
+		return false;
+	}
+
 	static bool CanAct(const AGhostHordeFighter& Fighter)
 	{
 		return !Fighter.IsPassive() && !Fighter.Combat->IsBusy() && !Fighter.GetCharacterMovement()->IsFalling();
@@ -78,6 +87,7 @@ void UGhostHordeDirector::ResetFormation()
 {
 	Slots.Reset();
 	Arrivals.Reset();
+	LastDangerEnd = -1.;
 	bSuspended = false;
 	auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
 	const auto* Gym = CastChecked<AGhostGymGameMode>(GetOwner());
@@ -174,7 +184,8 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 		{
 			const double Start = Now + Arrival(*Threat,Threat->Hits[0],Distance);
 			// No old volley may arrive during the tell or overlap the response window.
-			if (!Arrivals.ContainsByPredicate([&](double At){ return At > Start - FGhostThreat::GroupSeparation; }))
+			if (LastDangerEnd <= Now && Start - LastDangerEnd >= FGhostThreat::GroupSeparation &&
+				!GhostHorde::HasEnemyBolt(GetWorld()))
 				return Variant;
 		}
 	}
@@ -200,8 +211,13 @@ void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID)
 		{
 			Slot.Committed = MoveID;
 			++Slot.Turns;
+			const float FPS = FMath::Max(1.f,Move->FPS()*Move->Rate);
 			for (const auto& Hit : Move->Hits)
-				Arrivals.Add(Now + Arrival(*Move, Hit, Fighter.GetHorizontalDistanceTo(Player)));
+			{
+				const double At = Now + Arrival(*Move, Hit, Fighter.GetHorizontalDistanceTo(Player));
+				Arrivals.Add(At);
+				LastDangerEnd = FMath::Max(LastDangerEnd, At + (Hit.End + 1. - Hit.Start) / FPS);
+			}
 			if (FGhostThreat::IsSpecial(*Move))
 			{
 				SpecialReadyAt = Now + FGhostThreat::GroupCooldown;
@@ -348,6 +364,10 @@ void UGhostHordeDirector::TickComponent(float Delta, ELevelTick Type, FActorComp
 	const GhostHorde::FView View(*Player);
 	for (auto& Slot : Slots)
 		Slot.VisibleTicks = Slot.Actor.IsValid() && View.Readable(*Slot.Actor) ? FMath::Min(Slot.VisibleTicks+1,2) : 0;
+	// The player may retreat after booking. Cover the last unsampled fraction
+	// when an in-flight bolt disappears between director ticks.
+	if (GhostHorde::HasEnemyBolt(GetWorld()))
+		LastDangerEnd = FMath::Max(LastDangerEnd, Now + PrimaryComponentTick.TickInterval);
 	Arrivals.RemoveAll([Now](double At){ return At + FGhostThreat::GroupSeparation < Now; });
 	Assign(false,*Player,Now);
 	Assign(true,*Player,Now);

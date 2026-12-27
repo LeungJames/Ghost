@@ -86,6 +86,9 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 {
 	using namespace GhostCommands;
 	if (UGhostExecutionComponent::Occupied(Character) || IsStunned() || !MoveSet || !Movement || Command == C::None) return;
+	const bool bAir = Movement->IsFalling();
+	// An unavailable command cannot break an ongoing pull or run-in.
+	if (bAir && (Command == C::Launch || (Command == C::Dodge && bAirDodged))) return;
 	if (Chain && Chain->Pulling())
 	{
 		if (Command != C::Dodge) return;
@@ -108,7 +111,6 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		++HeavyPress;
 	}
 
-	const bool bAir = Movement->IsFalling();
 	const FVector Direction = Character->IsA<AGhostCharacter>()
 		? CastChecked<AGhostCharacter>(Character)->GetCombatDirection() : Character->GetLastMovementInputVector();
 	FBufferedCommand Request{Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction, T::Normal, bAutomatic};
@@ -117,7 +119,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
 	if (Command == C::Launch)
 	{
-		if (bAir || Set->Launcher.IsNone() || (Active && Active->LinkFrom < 0)) return;
+		if (Set->Launcher.IsNone() || (Active && Active->LinkFrom < 0)) return;
 		bLaunchDown = true;
 		Request.Press = ++LaunchPress;
 	}
@@ -131,7 +133,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		Request.Technique = T::Counter;
 	else if (Command == C::Dodge)
 	{
-		if ((bAir && bAirDodged) || (Active && !CanCounter() && Active->DodgeFrom < 0)) return;
+		if (Active && !CanCounter() && Active->DodgeFrom < 0) return;
 	}
 	else if (IsMotion(Gesture) && Set->FindSkill(Gesture, Command, bAir))
 	{

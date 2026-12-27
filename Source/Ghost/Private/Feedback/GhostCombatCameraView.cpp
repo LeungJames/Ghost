@@ -251,6 +251,13 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 		Mono = .42f*(1.f - FMath::SmoothStep(.043f,.176f,float(Now-InkAt)));
 		Blur = BlurPower * GhostCombatView::Pulse(float(Now-BlurAt)/.178f, .2f);
 	}
+	const auto* Chase = Hero->FindComponentByClass<UGhostApproachComponent>();
+	if (Chase && Chase->Running())
+	{
+		Point = Hero->GetActorLocation();
+		Blur = FMath::Max(Blur,.19f);
+		Squeeze = FMath::Max(Squeeze,.024f);
+	}
 	const float Wound = 1.f - FMath::SmoothStep(.025f,.215f,float(Now-WoundAt));
 	if (Mono + Blur + Wound + Squeeze + Shade + Crack.B + Crack.G <= .001f) return;
 	if (Dim > .001f && Mono+Blur+Squeeze < .001f) Point = Hero->GetActorLocation();
@@ -304,11 +311,19 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	const auto* Approach = Hero->FindComponentByClass<UGhostApproachComponent>();
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 	const bool bSprint = Approach && Approach->Running();
-	const bool bDuel = Target || Move || Impact.Kind != EBeat::None;
+	// Free dodge already has a lens pulse. Changing its underlying lens as
+	// well leaves a visible second zoom after the slow-motion recovery.
+	const bool bStrike = Move && Move->Action != EGhostAction::Dodge && Move->Action != EGhostAction::Reaction;
+	const bool bDuel = Target || bStrike || (Impact.Kind != EBeat::None && Impact.Kind != EBeat::Dodge);
 	const bool bFist = Set && Set->GroundLight == TEXT("Fist.JabL");
-	float Arm = !bDuel ? 285.f : bFist ? 248.f : 271.f;
-	float Lens = !bDuel ? 86.f : bFist ? 84.f : 85.f;
-	if (Move && Set->DisplayName == TEXT("AXE")) { Arm = 328.f; Lens = 90.f; }
+	float Arm = !bDuel ? 285.f : bFist ? 230.f : 248.f;
+	float Lens = !bDuel ? 86.f : bFist ? 82.f : 83.f;
+	if (bStrike && Set->DisplayName == TEXT("AXE"))
+	{
+		const bool bWide = !Move->Hits.IsEmpty() && (Move->Hits.Num()>1 || Move->Hits[0].Damage>=28.f);
+		Arm = bWide ? 334.f : 267.f;
+		Lens = bWide ? 91.f : 86.f;
+	}
 	if (Hero->GetCharacterMovement()->IsFalling()) { Arm = 333.f; Lens = 91.f; }
 	if (Gym && Gym->AliveCount() > 1) { Arm = 365.f; Lens = 93.f; }
 	if (Boss.IsValid() && Hero->GetDistanceTo(Boss.Get()) < 1250.f)

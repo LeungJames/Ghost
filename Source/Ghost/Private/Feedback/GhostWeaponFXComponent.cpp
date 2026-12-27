@@ -299,15 +299,29 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		if (Prev.Tip.Equals(Tip, .4)) return;
 		const FVector Axis = Prev.Tip - Prev.Base;
 		const FQuat Change = FQuat::FindBetweenVectors(Axis, Tip - Base);
-		const int32 Steps = FMath::Clamp(FMath::CeilToInt(Change.GetAngle() / .2), 1, 16);
+		// On a pole weapon the heel is far from the pivot. A linear chord at
+		// the heel makes the entire cutting edge fold in on fast reversals.
+		const bool bAxe = Weapon == EWeapon::Axe && Prev.Weapon == EWeapon::Axe;
+		const double Angle = bAxe ? V.LastGrip.GetRotation().AngularDistance(Hand.GetRotation()) : Change.GetAngle();
+		const int32 Steps = FMath::Clamp(FMath::CeilToInt(Angle / (bAxe ? .11 : .2)), 1, 24);
 		for (int32 I = 1; I < Steps; ++I)
 		{
 			const double T = double(I) / Steps;
+			if (bAxe)
+			{
+				FTransform Pose;
+				Pose.Blend(V.LastGrip, Hand, T);
+				const FTransform Axe = Set.Grip * Pose;
+				Push<96>(V.Path) = {Axe.TransformPosition(Set.BladeBase), Axe.TransformPosition(Set.BladeTip),
+					V.Stroke, Weapon, float(Prev.Age * (1-T)), Duration};
+				continue;
+			}
 			const FVector P = FMath::Lerp(Prev.Base, Base, T);
 			const FVector D = FQuat::Slerp(FQuat::Identity, Change, T).RotateVector(Axis);
 			Push<96>(V.Path) = {P, P+D, V.Stroke, Weapon, float(Prev.Age * (1-T)), Duration};
 		}
 	}
+	V.LastGrip = Hand;
 	Push<96>(V.Path) = {Base, Tip, V.Stroke, Weapon, 0, Duration};
 }
 

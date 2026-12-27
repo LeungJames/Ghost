@@ -1,6 +1,7 @@
 #include "Training/GhostGymHUD.h"
 #include "AI/GhostHordeDirector.h"
 #include "Combat/GhostThreat.h"
+#include "Combat/GhostWoundComponent.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
@@ -110,7 +111,7 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 		if (const auto* Heat = Player.FindComponentByClass<UGhostBladeHeatComponent>())
 		{
 			const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
-			const auto* M = Combat ? Combat->CurrentSet()->Find(Combat->CurrentMove()) : nullptr;
+			const auto* M = Combat && Combat->CurrentSet() ? Combat->CurrentSet()->Find(Combat->CurrentMove()) : nullptr;
 			const bool bBeat = M && M->BeatFrame>=0 && FMath::Abs(Combat->GetFrame()-M->BeatFrame)<.12f*M->FPS()*M->Rate;
 			const FLinearColor Fire(1.f,.129f,.025f);
 			Label(TEXT("Q / LB"),Left+177,Top+40,13,bBeat ? FLinearColor::White : Amber);
@@ -131,6 +132,26 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 				Chain->Cooldown() > .01f ? FString::Printf(TEXT("%.1fs"),Chain->Cooldown()) : TEXT("READY");
 			Label(TEXT("V / LS   CHAIN    ")+State, Left+7.f, Top+40.f, 13.f, Ice);
 		}
+	}
+	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();
+	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+	const auto* Focus = Targeting && Targeting->GetLockedTarget() ? Targeting->GetLockedTarget() :
+		(Gym && !Gym->IsHorde() ? Gym->GetEnemy() : nullptr);
+	if (const auto* Wounds = Focus ? Focus->FindComponentByClass<UGhostWoundComponent>() : nullptr;
+		Wounds && Wounds->Stacks())
+	{
+		const float End = Canvas->SizeX / Unit - 44.f;
+		const float Y = Top+46.f;
+		const FLinearColor Edge(1,.032f,.054f);
+		DrawRect(Ink,(End-121.f)*Unit,(Y-11.f)*Unit,121.f*Unit,23.f*Unit);
+		Label(TEXT("WOUND"),End-113.f,Y,14.f,FLinearColor(1.f,.68f,.65f));
+		for (int I=0; I<3; ++I)
+		{
+			const float X = End-46.f+I*15.f;
+			const auto Color = I<Wounds->Stacks() ? Edge : FLinearColor(.19f,.09f,.09f);
+			DrawLine(X*Unit,(Y+6.f)*Unit,(X+7.f)*Unit,(Y-6.f)*Unit,Color,4.f*Unit);
+		}
+		DrawRect(Edge,(End-121.f)*Unit,(Y+11.f)*Unit,Wounds->Remaining()*121.f*Unit,2.f*Unit);
 	}
 	const auto* Rack = Player.FindComponentByClass<UGhostEquipmentComponent>();
 	if (Rack && Rack->WheelAlpha() > 0.f)
@@ -200,9 +221,7 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 		Label(TEXT("PERFECT ASSIST"),Center,76.f,21.f,Amber.CopyWithNewOpacity(Fade),.5f);
 	}
 	const auto* Execution = Player.FindComponentByClass<UGhostExecutionComponent>();
-	if (!Execution || Execution->IsExecuting()) return;
-	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
-	if (!Gym) return;
+	if (!Execution || Execution->IsExecuting() || !Gym) return;
 	for (AGhostEnemyCharacter* Enemy : Gym->GetEnemies())
 	{
 		if (!UGhostExecutionComponent::Eligible(Enemy)) continue;
@@ -340,7 +359,7 @@ void AGhostGymHUD::DrawHUD()
 		{ TEXT("T / VIEW"), TEXT("Toggle AI") }, { TEXT("R / MENU"), TEXT("Reset") }
 	};
 	const float Left = Width * .5f - 480.f;
-	Rect(Width * .5f - 205.f, Height - 115.f, 410.f, 30.f, Panel);
+	Rect(Width * .5f - 403.f, Height - 115.f, 806.f, 30.f, Panel);
 	Label(bCasting ? TEXT("WHEEL   Swap      CTRL / LT   Launch      F / RT   Missile      MMB / RS   Lock") : TEXT("WHEEL   Swap      CTRL / LT   Launch      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
 	Rect(Left, Height - 78.f, 960.f, 54.f, Panel);
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Hints); ++I)
@@ -620,7 +639,7 @@ void AGhostEclipseHUD::DrawHUD()
 		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
 		{TEXT("SHIFT / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
 		{TEXT("SPACE / A"), TEXT("Jump")},
-		{TEXT("WHEEL"), TEXT("Swap")},
+		{TEXT("WHEEL / D-PAD"), TEXT("Swap")},
 		{TEXT("CTRL / LT"), TEXT("Launch")},
 		{TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot")},
 		{TEXT("MMB / RS"), TEXT("Lock")},

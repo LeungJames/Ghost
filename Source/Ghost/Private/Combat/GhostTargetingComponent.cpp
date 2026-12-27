@@ -51,14 +51,21 @@ ACharacter* UGhostTargetingComponent::SelectTarget(FVector Direction, bool bRang
 	const auto* Player = Cast<ACharacter>(GetOwner());
 	if (!GhostTargeting::Alive(Player)) return nullptr;
 	const float Range = OverrideRange > 0.f ? OverrideRange : bRanged ? LockRange : MeleeRange;
+	// Custom melee ranges are floor distances. Height is checked by the
+	// traversal itself, so capsule height differences cannot steal the boundary.
+	auto InRange = [&](const ACharacter& Target)
+	{
+		const FVector Offset = Player->GetActorLocation()-Target.GetActorLocation();
+		return (OverrideRange>0.f ? Offset.SizeSquared2D() : Offset.SizeSquared()) <= FMath::Square(Range);
+	};
 	if (ACharacter* Focus = GetLockedTarget())
 	{
 		// Do not silently redirect an attack to a different pawn during the occlusion grace period.
-		return (bRanged || Player->GetDistanceTo(Focus) <= Range) && GhostTargeting::Visible(*Player, *Focus)
+		return (bRanged || InRange(*Focus)) && GhostTargeting::Visible(*Player, *Focus)
 			? Focus : nullptr;
 	}
 	if (!bRanged && Player->GetCharacterMovement()->IsFalling() && GhostTargeting::Alive(Previous)
-		&& Player->GetDistanceTo(Previous) <= Range && GhostTargeting::Visible(*Player, *Previous))
+		&& InRange(*Previous) && GhostTargeting::Visible(*Player, *Previous))
 		return Previous;
 
 	// Backward input is a retreat shot, so face the view even when moving away.
@@ -80,7 +87,7 @@ ACharacter* UGhostTargetingComponent::SelectTarget(FVector Direction, bool bRang
 		const FVector Offset = Other->GetActorLocation() - Origin;
 		const double Dot = Forward.Dot(Offset.GetSafeNormal2D());
 		const double Score = Dot - Offset.Size() / (2. * Range) + (Other == Previous ? .35 : 0.);
-		if (Dot < .5 || Offset.SizeSquared() > FMath::Square(Range) || Score <= BestScore) continue;
+		if (Dot < .5 || !InRange(*Other) || Score <= BestScore) continue;
 		if (!GhostTargeting::Visible(*Player, *Other)) continue;
 		Best = Other;
 		BestScore = Score;

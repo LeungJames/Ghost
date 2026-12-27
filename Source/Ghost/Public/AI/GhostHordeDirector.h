@@ -39,6 +39,8 @@ private:
 	TArray<FSlot> Slots;
 	/** Predicted impact times survive the casting animation while bolts are flying. */
 	TArray<double> Arrivals;
+	/** End of all committed danger, including trailing melee frames and delayed bolts. */
+	double LastDangerEnd = -1.;
 	double SpecialReadyAt = 0., QuietUntil = 0.;
 	bool bPreferCaster = false;
 	bool bSuspended = false;

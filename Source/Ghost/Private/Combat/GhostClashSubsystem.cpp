@@ -4,6 +4,7 @@
 #include "Combat/GhostExecutionComponent.h"
 
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostCombatProjectile.h"
@@ -234,6 +235,24 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	// InterruptMove thaws the previous action. Freeze only after any stagger transition.
 	Enemy.Freeze(Settings.HitStop);
 	Freeze(Settings.HitStop);
+	if (Window == FGhostThreat::InstantGuard && IsFrozen())
+	{
+		// This is a pose, not a live attack. It cannot generate new contacts, spend
+		// energy or advance the animation clock for an input buffered in hit stop.
+		const auto* Set = SelectedSet();
+		auto* Anim = Character->GetMesh()->GetAnimInstance();
+		if (Set && Set->ParryPose && Anim)
+		{
+			const float Time = Set->ParryFrame / Set->ParryPose->GetSamplingFrameRate().AsDecimal();
+			Brace = Anim->PlaySlotAnimationAsDynamicMontage(Set->ParryPose,TEXT("DefaultSlot"),0.f,.07f,1.f,1,0.f,Time);
+			if (Brace)
+			{
+				Anim->Montage_SetPlayRate(Brace,0.f);
+				Character->GetMesh()->bPauseAnims = false;
+				if (Set == MoveSet) SetDrawn(true);
+			}
+		}
+	}
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
 		Time->Clash(*this, bHadArmor && Enemy.Poise->IsBroken());
 	OnPerfectClash.Broadcast(Contact);

@@ -60,6 +60,7 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	const auto* Def = Set.Find(Move);
 	if (!Def || Def->bAir != bAir || (bAir && !C.HasAirStrikeRemaining())) return false;
 	C.FinishMove(false);
+	C.bClashed = false;
 	C.Equipment->Present(&Set);
 	C.Target = Focus = Target;
 	C.Movement->Velocity.X = C.Movement->Velocity.Y = 0;
@@ -78,7 +79,7 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	return true;
 }
 
-void UGhostApproachComponent::Cancel()
+void UGhostApproachComponent::Cancel(bool bRestoreGrip)
 {
 	if (!Running()) return;
 	if (auto* Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>())
@@ -89,6 +90,8 @@ void UGhostApproachComponent::Cancel()
 			if (auto* Anim = Combat->Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.065f,Combat->Montage);
 			Combat->Montage = nullptr;
 		}
+		if (bRestoreGrip && Combat->Equipment)
+			Combat->Equipment->Present(Combat->SelectedSet());
 	}
 	Entry = NAME_None;
 	Weapon.Reset();
@@ -111,7 +114,9 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	const FVector Offset = Enemy->GetActorLocation()-Hero->GetActorLocation();
 	const FVector Heading = Offset.GetSafeNormal2D();
 	const float Gap = Offset.Size2D()-Hero->GetSimpleCollisionRadius()-Enemy->GetSimpleCollisionRadius()-Weapon->ChaseGap;
-	const float Step = FMath::Clamp(Gap*Delta/FMath::Max(.001f,Seconds-Elapsed),0.f,MaxTravel);
+	// The final simulation step can be longer than the remaining approach.
+	const float Alpha = FMath::Clamp(Delta/FMath::Max(.001f,Seconds-Elapsed),0.f,1.f);
+	const float Step = FMath::Clamp(Gap*Alpha,0.f,MaxTravel);
 	Hero->SetActorRotation(Heading.Rotation());
 	if (Hero->GetCombatDirection().Dot(Heading)<-.25 ||
 		(!SafeStep(*Hero, Heading*Step, !Move->bAir) &&
@@ -125,9 +130,17 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	if (Elapsed+.0001f<Seconds && Gap>Step+1.f && MaxTravel>1.f) return;
 	auto* Set = Weapon.Get();
 	const FName Next = Entry;
-	Cancel();
+	// The committed swing still owns this grip. A wheel change stays queued.
+	Cancel(false);
 	C.AttackDirection = Heading;
-	C.StartMove(Set,Next,false,true,Enemy);
+	// Carry the original edge across a short approach without extending its deadline.
+	const uint32 Before = C.AttackSerial;
+	if (!C.StartMove(Set,Next,false,true,Enemy))
+	{
+		if (C.Equipment) C.Equipment->Present(C.SelectedSet());
+	}
+	else if (C.AttackSerial==Before+1 && C.GuardPressedAt>=0. && C.GuardAttack==Before)
+		C.GuardAttack = C.AttackSerial;
 }
 
 void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)
@@ -150,7 +163,8 @@ void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)
 		return;
 	}
 	const float Gap = Offset.Size2D()-Hero->GetSimpleCollisionRadius()-Enemy->GetSimpleCollisionRadius()-C.ActiveSet->ChaseGap;
-	const float Advance = FMath::Clamp(Gap*Delta/FMath::Max(.001f,Time),0.f,Correction);
+	const float Alpha = FMath::Clamp(Delta/FMath::Max(.001f,Time),0.f,1.f);
+	const float Advance = FMath::Clamp(Gap*Alpha,0.f,Correction);
 	C.AttackDirection = Dir;
 	const float Shoulder = M.ID == TEXT("Fist.JabL") ? -1.f : M.ID == TEXT("Fist.Hook") ? 1.f : .0f;
 	const FVector Step = (Dir + FVector::CrossProduct(FVector::UpVector,Dir)*Shoulder*.085)*Advance;

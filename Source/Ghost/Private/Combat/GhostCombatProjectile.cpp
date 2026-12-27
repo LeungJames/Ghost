@@ -8,6 +8,7 @@
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "Engine/StaticMesh.h"
@@ -197,7 +198,7 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 	// Mark even an armored opponent. Pull resistance only affects displacement.
 	if (bPlayer && Hit.Spell == EGhostSpell::Gravity && Alive(Other))
 		if (auto* Mark = Other->FindComponentByClass<UGhostGravityMarkComponent>()) Mark->Mark(*Source);
-	if (Hit.Spell == EGhostSpell::Gravity && !Victim->Poise && Alive(Other) &&
+	if (Hit.Spell == EGhostSpell::Gravity && !Victim->Poise && Alive(Other) && !FGhostThreat::IsSpecialAttack(Other) &&
 		GetWorld()->GetTimeSeconds() >= Victim->GravityImmuneUntil)
 	{
 		Victim->GravityImmuneUntil = GetWorld()->GetTimeSeconds()+2.f;
@@ -334,6 +335,7 @@ void AGhostCombatProjectile::Tick(float Delta)
 			if (!GhostSpell::Alive(V) || UGhostExecutionComponent::Occupied(V) || Entry.Remaining <= 0.f) continue;
 			auto* Combat = V->FindComponentByClass<UGhostCombatComponent>();
 			if (!Combat || Combat->IsFrozen() || Combat->Poise || !LineClear(Center,GhostSpell::Aim(*V),V)) continue;
+			if (FGhostThreat::IsSpecialAttack(V)) { Entry.Remaining = 0.f; continue; }
 			FVector Offset = (Center - V->GetActorLocation()).GetSafeNormal2D();
 			const float Gap = FVector::Dist2D(Center,V->GetActorLocation())-24.f;
 			const float Step = FMath::Clamp(Gap,0.f,FMath::Min(Entry.Remaining,450.f*Delta));

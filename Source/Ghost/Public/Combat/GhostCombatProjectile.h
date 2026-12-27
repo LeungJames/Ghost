@@ -22,6 +22,7 @@ public:
 	virtual void Tick(float Delta) override;
 	float TimeToContact(const ACharacter& Hero) const;
 	bool WouldBlast(const ACharacter& Defender) const;
+	bool IsEnemyBoltInFlight() const { return !bPlayer && State == EState::Flying; }
 	FVector WarningCenter() const { return Center; }
 
 private:

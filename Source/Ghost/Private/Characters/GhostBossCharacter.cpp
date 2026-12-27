@@ -21,7 +21,7 @@ AGhostBossCharacter::AGhostBossCharacter()
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 225.f, 0.f);
 	GetCharacterMovement()->MaxWalkSpeed = 475.f;
 	ChaseStopDistance = 150.f;
-	Health->MaxHealth = 2200.f;
+	Health->MaxHealth = 2600.f;
 	WindupTurnRate = 135.f;
 	Poise = CreateDefaultSubobject<UGhostPoiseComponent>(TEXT("Poise"));
 }

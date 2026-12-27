@@ -2,6 +2,7 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Characters/GhostBossCharacter.h"
+#include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Components/AudioComponent.h"
@@ -22,6 +23,7 @@ static TAutoConsoleVariable<int32> Enabled(TEXT("Ghost.Feedback.Foley"), 1,
 
 static bool IsMage(const AActor* Actor)
 {
+	if (Actor->IsA<AGhostRangedEnemyCharacter>()) return true;
 	const auto* Party = Actor->FindComponentByClass<UGhostPartyComponent>();
 	return Party && Party->IsMage();
 }
@@ -47,7 +49,7 @@ struct FGhostFoleyMixer
 	struct FPlaying
 	{
 		TWeakObjectPtr<UAudioComponent> Sound;
-		float Gain;
+		float Priority;
 	};
 	struct FTail
 	{
@@ -62,6 +64,7 @@ struct FGhostFoleyMixer
 	TArray<FTail> Delayed;
 	TMap<Layer,int32> LastVariation;
 	FRandomStream Random;
+	uint64 LastBurstWindow = MAX_uint64;
 	double NextVoice = -1.;
 	double LastAccent = -1.;
 	double LastPull = -1.;
@@ -92,17 +95,20 @@ struct FGhostFoleyMixer
 		Pitch *= 1.f+Random.FRandRange(-Family->PitchSpread,Family->PitchSpread);
 
 		Playing.RemoveAll([](const FPlaying& V){ return !V.Sound.IsValid() || !V.Sound->IsPlaying(); });
+		// Warnings and execution cues have independent channels. Retain other decisive beats
+		// even if a louder succession of ordinary hits would otherwise evict them.
+		const float Priority = Gain + (Type==Layer::Parry || Type==Layer::Fall || Type==Layer::Burst ? 2.f : 0.f);
 		if (Playing.Num()>=FMath::Max(1,Profile->MaxVoices))
 		{
 			int32 Quiet = 0;
-			for (int32 I=1; I<Playing.Num(); ++I) if (Playing[I].Gain<Playing[Quiet].Gain) Quiet = I;
-			if (Gain<Playing[Quiet].Gain) return;
+			for (int32 I=1; I<Playing.Num(); ++I) if (Playing[I].Priority<Playing[Quiet].Priority) Quiet = I;
+			if (Priority<Playing[Quiet].Priority) return;
 			Playing[Quiet].Sound->FadeOut(.018f,0.f);
 			Playing.RemoveAtSwap(Quiet);
 		}
 		if (auto* Voice = UGameplayStatics::SpawnSoundAtLocation(Source.Get(), Wave, Point, FRotator::ZeroRotator,
 			Gain, Pitch, 0.f, Profile->Attenuation.Get()))
-			Playing.Add({Voice,Gain});
+			Playing.Add({Voice,Priority});
 #if !UE_BUILD_SHIPPING
 		if (FParse::Param(FCommandLine::Get(),TEXT("GhostAudioLog")))
 			UE_LOG(LogTemp,Display,TEXT("GHOST_SFX frame=%llu id=%s volume=%.3f pitch=%.3f pan=%.3f"),
@@ -147,6 +153,7 @@ void UGhostWeaponFXComponent::ResetFoley()
 	for (auto& Voice : Foley->Playing) if (Voice.Sound.IsValid()) Voice.Sound->Stop();
 	Foley->Playing.Reset();
 	Foley->Delayed.Reset();
+	Foley->LastBurstWindow = MAX_uint64;
 	Foley->NextVoice = Foley->LastAccent = Foley->LastPull = -1.;
 }
 
@@ -205,10 +212,17 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 	const bool bBoss = Contact.Victim->IsA<AGhostBossCharacter>();
 	const bool bStrong = Hit.bKilled || Hit.bBrokePoise || Cue.bHeavy || Cue.bCharged ||
 		Cue.bLaunch || Cue.bCounter || Cue.bSlam || Hit.WoundStacks>0;
+	// A cleave can touch an unmarked enemy before reaching the first open wound.
+	const uint64 Window = (uint64(Hit.AttackSerial)<<32) | uint32(Contact.HitIndex);
+	if (Hit.WoundStacks>0 && Mix.LastBurstWindow!=Window)
+	{
+		Mix.LastBurstWindow = Window;
+		Mix.Play(Layer::Burst,Contact.Victim->GetActorLocation(),FMath::Min(.75f,.46f+.07f*Hit.WoundStacks),.93f);
+	}
 	// The resolver chooses one accent per attack window. Keep the rest audible at their own location.
 	if (!Hit.bFirstInWindow)
 	{
-		Mix.Play(bGun ? Layer::Tissue : Layer::Body,At,AudioProfile->SecondaryGain);
+		Mix.Play(bGun ? Layer::Tissue : Layer::Body,Contact.Victim->GetActorLocation(),AudioProfile->SecondaryGain);
 		return;
 	}
 	const double Now = GetWorld()->GetAudioTimeSeconds();
@@ -237,9 +251,7 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 		Mix.Play(Layer::Plate,At,Level*(Hit.bBrokePoise ? .64f : bGun ? .21f : .4f),.88f);
 	else if (bStrong && !bGun && !bMagic && !bBlade)
 		Mix.Play(Layer::Bone,At,.45f*Level);
-	if (Hit.WoundStacks>0)
-		Mix.Play(Layer::Burst,At,FMath::Min(.75f,.46f+.07f*Hit.WoundStacks),.93f);
-	else if (Hit.Ignition>0 && Hit.bArmored)
+	if (Hit.Ignition>0 && Hit.bArmored)
 		Mix.Play(Layer::Tear,At,.35f*Level,1.15f);
 	if (Receiver && Receiver->Foley && Receiver->Foley->Active())
 	{

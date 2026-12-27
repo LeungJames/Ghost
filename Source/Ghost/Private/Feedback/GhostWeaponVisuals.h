@@ -124,6 +124,7 @@ struct FState
 {
 	FThreatSignal Signal;
 	TArray<FEdge> Path;
+	FTransform LastGrip = FTransform::Identity;
 	TArray<FCut> Cuts;
 	TArray<FBurst> Bursts;
 	TArray<FRound> Rounds;

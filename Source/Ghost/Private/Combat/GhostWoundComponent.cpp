@@ -19,6 +19,11 @@ int32 UGhostWoundComponent::Stacks() const
 	return Layers && GetWorld()->GetTimeSeconds() < Until ? Layers : 0;
 }
 
+float UGhostWoundComponent::Remaining() const
+{
+	return Layers ? FMath::Clamp(float(Until-GetWorld()->GetTimeSeconds())/FMath::Max(.001f,Lifetime),0.f,1.f) : 0.f;
+}
+
 void UGhostWoundComponent::Mark(AActor* Attacker, uint32 Serial, UGhostMoveSetDataAsset* Set)
 {
 	if (Last == Serial && Source == Attacker) return;

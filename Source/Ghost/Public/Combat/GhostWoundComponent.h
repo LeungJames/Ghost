@@ -14,6 +14,7 @@ class GHOST_API UGhostWoundComponent : public UActorComponent
 public:
 	UGhostWoundComponent();
 	int32 Stacks() const;
+	float Remaining() const;
 	void Mark(AActor* Attacker, uint32 Serial, UGhostMoveSetDataAsset* Set);
 	void Clear();
 	UPROPERTY(EditAnywhere,Category=Wounds) float Lifetime = 8.f;

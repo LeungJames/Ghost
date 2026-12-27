@@ -105,6 +105,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UGhostHealthComponent> Health;
 	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> Poise;
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Montage;
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Brace;
 	UPROPERTY(Transient) TObjectPtr<UGhostWeaponFXComponent> FX;
 	UPROPERTY(Transient) TObjectPtr<UGhostWarpComponent> Warp;
 	UPROPERTY(Transient) TObjectPtr<UGhostBoneImpactComponent> BoneImpact;

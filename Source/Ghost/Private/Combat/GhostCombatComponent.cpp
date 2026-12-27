@@ -107,7 +107,7 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 {
 	if (!Equipment || IsStunned() || UGhostExecutionComponent::Occupied(Character)) return;
 	Equipment->Cycle(Direction);
-	if (!Active && !(Approach && Approach->Running())) Equipment->Present(SelectedSet());
+	if (!Active && !Brace && !(Approach && Approach->Running())) Equipment->Present(SelectedSet());
 }
 
 void UGhostCombatComponent::SelectTarget(bool bRanged)
@@ -330,7 +330,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 				SetHang(0);
 				Movement->Velocity.Z = 0.;
 			}
-			else BeginDive(Move->VerticalSpeed, bCarryTarget);
+			// A directional plunge can reacquire a different lock after the previous hit.
+			else BeginDive(Move->VerticalSpeed, bCarryTarget && Target == PreviousTarget);
 		}
 		else if (bOrbitDive)
 		{
@@ -488,6 +489,13 @@ void UGhostCombatComponent::Freeze(float Duration)
 void UGhostCombatComponent::Thaw()
 {
 	if (!IsFrozen()) return;
+	if (Brace)
+	{
+		if (auto* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.08f,Brace);
+		Brace = nullptr;
+		SetDrawn(false);
+		if (Equipment) Equipment->Present(SelectedSet());
+	}
 	FreezeRemaining = 0;
 	Character->GetMesh()->bPauseAnims = bWasPaused;
 	Movement->SetComponentTickEnabled(bMovementWasEnabled);

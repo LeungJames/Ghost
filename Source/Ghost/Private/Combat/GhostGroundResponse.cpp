@@ -1,6 +1,7 @@
 #include "Combat/GhostCombatComponent.h"
 
 #include "Characters/GhostCharacter.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostWarpComponent.h"
@@ -168,5 +169,6 @@ void UGhostCombatComponent::UpdatePursuit()
 	}
 	bPursuing = false;
 	StopStep();
+	if (Approach) Approach->Track(0.f);
 	if (Warp) Warp->CancelApproach();
 }

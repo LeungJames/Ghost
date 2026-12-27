@@ -197,6 +197,8 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName Launcher;
+	UPROPERTY(EditAnywhere, Category=Defense) TObjectPtr<UAnimSequence> ParryPose;
+	UPROPERTY(EditAnywhere, Category=Defense, meta=(ClampMin="0")) int32 ParryFrame = 0;
 	UPROPERTY(EditAnywhere, Category=Entry) FName WaveCharge;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirFire;
