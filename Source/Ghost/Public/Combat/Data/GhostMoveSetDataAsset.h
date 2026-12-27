@@ -18,6 +18,33 @@ UENUM(BlueprintType)
 enum class EGhostCommand : uint8 { None, Light, Heavy, Dodge, Shoot };
 
 UENUM(BlueprintType)
+enum class EGhostTechnique : uint8 { Normal, Pause, ForwardForward, BackForward, Counter };
+
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostCommandTiming
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0", Units="s")) float DoubleTap = .28f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0", Units="s")) float Reverse = .32f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0", Units="s")) float ButtonGrace = .12f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0", ClampMax="1")) float Engage = .65f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0", ClampMax="1")) float Neutral = .25f;
+};
+
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostSkillEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostTechnique Technique = EGhostTechnique::ForwardForward;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostCommand Command = EGhostCommand::Light;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bAir = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Move;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Alternate;
+};
+
+UENUM(BlueprintType)
 enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
 UENUM(BlueprintType)
@@ -48,6 +75,8 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float Damage = 15;
 	/** Negative uses the defender's standard damage-to-poise ratio. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float PoiseDamage = -1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanClash = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanBeClashed = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<USoundBase> ShotSound;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<UMaterialInterface> TracerMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;
@@ -71,6 +100,8 @@ struct GHOST_API FGhostBranch
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Start = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 End = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bRequireHit = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostTechnique Technique = EGhostTechnique::Normal;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Priority = 0;
 };
 
 USTRUCT(BlueprintType)
@@ -104,6 +135,8 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) float Distance = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) float TravelSeconds = .18f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0")) float TravelDelay = 0;
+	/** Backstep during TravelDelay, then advance along the committed attack direction. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0")) float RetreatDistance = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) TObjectPtr<UCurveFloat> StrengthCurve;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) float VerticalSpeed = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion) FGhostWarpSettings Warp;
@@ -118,6 +151,8 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FGhostCommandTiming CommandTiming;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry, meta=(TitleProperty="Move")) TArray<FGhostSkillEntry> Skills;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundHeavy;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirLight;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirHeavy;
@@ -142,6 +177,7 @@ public:
 	TArray<FGhostMoveDefinition> Moves;
 
 	const FGhostMoveDefinition* Find(FName ID) const;
+	const FGhostSkillEntry* FindSkill(EGhostTechnique Technique, EGhostCommand Command, bool bAir) const;
 	bool CheckMoves(TArray<FText>& Errors) const;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;

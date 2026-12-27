@@ -1,0 +1,162 @@
+#include "Combat/GhostCombatComponent.h"
+
+#include "Characters/GhostCharacter.h"
+#include "Combat/GhostCommandInputComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostTargetingComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+
+namespace GhostCommands
+{
+	using T = EGhostTechnique;
+	using C = EGhostCommand;
+
+	bool IsMotion(T Technique)
+	{
+		return Technique == T::ForwardForward || Technique == T::BackForward;
+	}
+
+	const FGhostBranch* Match(const FGhostMoveDefinition& Move, C Command, T Technique, float From, float To, bool bConfirmed)
+	{
+		const FGhostBranch* Best = nullptr;
+		for (const auto& Branch : Move.Branches)
+		{
+			if (Branch.Command != Command || Branch.Technique != Technique || Branch.Start > To ||
+				From >= Branch.End + 1 || (Branch.bRequireHit && !bConfirmed)) continue;
+			if (!Best || Branch.Priority > Best->Priority) Best = &Branch;
+		}
+		return Best;
+	}
+}
+
+int32 UGhostCombatComponent::FBufferedCommand::Order() const
+{
+	if (Input == EGhostCommand::None) return 0;
+	if (bAutomatic) return 1;
+	if (Input == EGhostCommand::Dodge) return 6;
+	if (Technique == EGhostTechnique::Counter) return 5;
+	if (GhostCommands::IsMotion(Technique)) return 4;
+	return Technique == EGhostTechnique::Pause ? 3 : 2;
+}
+
+void UGhostCombatComponent::RecordDirection(FVector2D Axis)
+{
+	if (!CommandInput || !MoveSet) return;
+	CommandInput->Record(Axis, GetWorld()->GetTimeSeconds(), MoveSet->CommandTiming);
+	if (IsStunned()) CommandInput->ResetHistory();
+}
+
+void UGhostCombatComponent::ResetDirection()
+{
+	if (CommandInput) CommandInput->ResetHistory();
+	if (GhostCommands::IsMotion(Pending.Technique)) Pending = {};
+}
+
+void UGhostCombatComponent::ReleaseHeavy()
+{
+	bHeavyDown = false;
+}
+
+void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
+{
+	QueueCommand(Command, false);
+}
+
+void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
+{
+	using namespace GhostCommands;
+	if (IsStunned() || !MoveSet || !Movement || Command == C::None) return;
+	const bool bShoot = Command == C::Shoot;
+	auto* Set = bShoot ? (Equipment ? Equipment->Ranged() : nullptr) : SelectedSet();
+	if (!Set) return;
+	const bool bFresh = !bAutomatic && (!bShoot || !bShootDown);
+	if (bShoot) bShootDown = true;
+	if (Command == C::Heavy)
+	{
+		bHeavyDown = true;
+		++HeavyPress;
+	}
+
+	const bool bAir = Movement->IsFalling();
+	const FVector Direction = Character->IsA<AGhostCharacter>()
+		? CastChecked<AGhostCharacter>(Character)->GetCombatDirection() : Character->GetLastMovementInputVector();
+	FBufferedCommand Request{Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction, T::Normal, bAutomatic};
+	const auto Gesture = bFresh && CommandInput
+		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
+	if (Command == C::Dodge)
+	{
+		if ((bAir && bAirDodged) || (Active && Active->DodgeFrom < 0)) return;
+	}
+	else if (IsMotion(Gesture) && Set->FindSkill(Gesture, Command, bAir))
+	{
+		if (Active && Active->LinkFrom < 0 && !Match(*Active, Command, Gesture, Frame, Active->EndFrame, true)) return;
+		Request.Technique = Gesture;
+		if (Targeting) Request.Direction = Targeting->MovementRotation().Vector();
+	}
+	else if (Active)
+	{
+		if (Set != ActiveSet)
+		{
+			if (Active->LinkFrom < 0) return;
+		}
+		// Classify on the actual button edge. Waiting for a link or a hit stop must not turn an early tap into a pause.
+		else if (bFresh && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
+			Request.Technique = T::Pause;
+		else if (!Match(*Active, Command, T::Normal, Frame, Active->EndFrame, true))
+			return;
+	}
+	if (Request.Order() <= Pending.Order()) return;
+	Pending = Request;
+	if (!IsFrozen()) Consume(Frame);
+}
+
+bool UGhostCombatComponent::Consume(float From)
+{
+	using namespace GhostCommands;
+	if (Pending.Input == C::None || IsFrozen() || IsStunned()) return false;
+	const bool bAir = Movement->IsFalling();
+	FName Next;
+	const bool bShoot = Pending.Input == C::Shoot;
+	auto* Set = bShoot ? Equipment->Ranged() : SelectedSet();
+	if (!Set) return false;
+	if (Pending.Input == C::Dodge)
+	{
+		if (Active && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
+		if (bAir && bAirDodged) return false;
+		if ((bAir ? Set->AirDodges : Set->GroundDodges).IsEmpty()) Set = MoveSet;
+		const auto& Dodges = bAir ? Set->AirDodges : Set->GroundDodges;
+		const FVector Dir = Pending.Direction.IsNearlyZero() ? -Character->GetActorForwardVector() : Pending.Direction;
+		const float LocalYaw = Character->GetActorQuat().UnrotateVector(Dir).Rotation().Yaw;
+		const int32 Sector = (FMath::RoundToInt(LocalYaw / 45.f) + 8) % 8;
+		if (Dodges.IsValidIndex(Sector)) Next = Dodges[Sector];
+	}
+	else if (IsMotion(Pending.Technique))
+	{
+		const auto* Branch = Active && ActiveSet == Set
+			? Match(*Active, Pending.Input, Pending.Technique, From, Frame, bConfirmed) : nullptr;
+		if (Branch) Next = Branch->Next;
+		else
+		{
+			if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
+			if (const auto* Skill = Set->FindSkill(Pending.Technique, Pending.Input, bAir)) Next = Skill->Move;
+		}
+	}
+	else if (!Active || Set != ActiveSet)
+	{
+		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
+		if (bShoot || Pending.Input == C::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
+	}
+	else if (const auto* Branch = Match(*Active, Pending.Input, Pending.Technique, From, Frame, bConfirmed))
+		Next = Branch->Next;
+
+	if (Next.IsNone()) return false;
+	if (bShoot && !bAir && Pending.Technique == T::Normal && Targeting &&
+		Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)
+		Next = Set->GroundHeavy;
+	MovePress = Pending.Press;
+	AttackDirection = Pending.Direction.GetSafeNormal2D();
+	Pending = {};
+	return StartMove(Set, Next);
+}

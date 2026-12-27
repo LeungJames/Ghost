@@ -13,6 +13,14 @@ const FGhostMoveDefinition* UGhostMoveSetDataAsset::Find(FName ID) const
 	return Moves.FindByPredicate([ID](const auto& Move) { return Move.ID == ID; });
 }
 
+const FGhostSkillEntry* UGhostMoveSetDataAsset::FindSkill(EGhostTechnique Technique, EGhostCommand Command, bool bAir) const
+{
+	return Skills.FindByPredicate([=](const FGhostSkillEntry& Entry)
+	{
+		return Entry.Technique == Technique && Entry.Command == Command && Entry.bAir == bAir;
+	});
+}
+
 bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 {
 	TSet<FName> Seen;
@@ -25,6 +33,24 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (Link.IsNone() || !Find(Link)) Error(ID, TEXT("Missing destination move"));
 	};
 	CheckLink(NAME_None, GroundLight);
+	if (CommandTiming.Neutral >= CommandTiming.Engage || CommandTiming.Neutral < 0 || CommandTiming.Engage > 1 ||
+		CommandTiming.DoubleTap <= 0 || CommandTiming.Reverse <= 0 || CommandTiming.ButtonGrace < 0)
+		Error(NAME_None, TEXT("Invalid command timing or stick thresholds"));
+	for (const FGhostSkillEntry& Entry : Skills)
+	{
+		if (Entry.Technique == EGhostTechnique::Normal || Entry.Technique == EGhostTechnique::Pause ||
+			Entry.Command == EGhostCommand::None || Entry.Command == EGhostCommand::Dodge ||
+			FindSkill(Entry.Technique, Entry.Command, Entry.bAir) != &Entry)
+			Error(Entry.Move, TEXT("Invalid or duplicate skill input"));
+		auto CheckSkill = [&](FName ID)
+		{
+			const auto* M = Find(ID);
+			if (!M || M->bAir != Entry.bAir || (M->Action == EGhostAction::Shoot) != (Entry.Command == EGhostCommand::Shoot))
+				Error(ID, TEXT("Invalid skill destination"));
+		};
+		CheckSkill(Entry.Move);
+		if (!Entry.Alternate.IsNone()) CheckSkill(Entry.Alternate);
+	}
 	for (const auto& Part : Parts)
 		if (!Part.Mesh || Part.Bone.IsNone()) Error(NAME_None, TEXT("Incomplete weapon attachment"));
 	for (const auto* Loops : {&Walk, &Run})
@@ -47,7 +73,7 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (M.ID.IsNone() || Seen.Contains(M.ID)) Error(M.ID, TEXT("Missing or duplicate ID"));
 		Seen.Add(M.ID);
 		auto Valid = [&](int32 A, int32 B) { return A >= M.StartFrame && B >= A && B <= M.EndFrame; };
-		if (M.TravelDelay < 0.f || (M.Distance != 0.f && M.TravelSeconds <= 0.f))
+		if ((M.RetreatDistance > 0.f && M.TravelDelay <= 0.f) || M.TravelDelay < 0.f || (M.Distance != 0.f && M.TravelSeconds <= 0.f))
 			Error(M.ID, TEXT("Invalid movement timing"));
 		if (M.Warp.bEnabled && M.Warp.Source.Get() == M.Animation && !M.Warp.IsValidFor(M))
 			Error(M.ID, TEXT("Invalid warp clip, distance or window"));

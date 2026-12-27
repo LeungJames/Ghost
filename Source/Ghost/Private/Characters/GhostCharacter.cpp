@@ -17,6 +17,7 @@
 #include "InputActionValue.h"
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
@@ -33,6 +34,7 @@ AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
+	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
@@ -221,8 +223,15 @@ void AGhostCharacter::Look(const FInputActionValue& Value)
 	DoLook(LookAxisVector.X, LookAxisVector.Y);
 }
 
+void AGhostCharacter::StopMoveInput()
+{
+	CombatDirection = FVector::ZeroVector;
+	Combat->RecordDirection(FVector2D::ZeroVector);
+}
+
 void AGhostCharacter::DoMove(float Right, float Forward)
 {
+	Combat->RecordDirection(FVector2D(Right, Forward));
 	if (GetController() != nullptr)
 	{
 		const FRotator YawRotation = Targeting->MovementRotation();
@@ -302,7 +311,7 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
 
-void AGhostCharacter::ShootPressed()
+void AGhostCharacter::SampleMoveInput()
 {
 	// Started can run before the movement action's Triggered delegate on the same input frame.
 	const auto* PC = Cast<APlayerController>(Controller);
@@ -310,17 +319,19 @@ void AGhostCharacter::ShootPressed()
 	if (Input && MoveAction)
 	{
 		const FVector2D Axis = Input->GetActionValue(MoveAction).Get<FVector2D>();
+		Combat->RecordDirection(Axis);
 		CombatDirection = Targeting->MovementRotation().RotateVector(FVector(Axis.Y, Axis.X, 0)).GetSafeNormal2D();
 	}
-	Combat->SubmitCommand(EGhostCommand::Shoot);
 }
+
+void AGhostCharacter::ShootPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Shoot); }
 void AGhostCharacter::ShootReleased() { Combat->ReleaseShoot(); }
 void AGhostCharacter::ToggleLock() { Targeting->ToggleLock(); }
 void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }
-void AGhostCharacter::LightPressed() { Combat->SubmitCommand(EGhostCommand::Light); }
-void AGhostCharacter::HeavyPressed() { Combat->SubmitCommand(EGhostCommand::Heavy); }
+void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Light); }
+void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Heavy); }
 void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
-void AGhostCharacter::DodgePressed() { Combat->SubmitCommand(EGhostCommand::Dodge); }
+void AGhostCharacter::DodgePressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Dodge); }
 void AGhostCharacter::ToggleEnemy()
 {
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->ToggleEnemy();

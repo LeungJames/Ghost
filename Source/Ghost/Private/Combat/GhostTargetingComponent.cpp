@@ -104,6 +104,7 @@ void UGhostTargetingComponent::ToggleLock()
 	if (!Player || !Player->IsLocallyControlled()) return;
 	Locked = SelectTarget(FVector::ZeroVector, true, nullptr);
 	if (!Locked.IsValid()) return;
+	if (auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>()) Combat->ResetDirection();
 	Boom = Player->FindComponentByClass<USpringArmComponent>();
 	if (Boom.IsValid())
 	{
@@ -116,6 +117,7 @@ void UGhostTargetingComponent::ToggleLock()
 
 void UGhostTargetingComponent::ResetLock()
 {
+	if (auto* Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>()) Combat->ResetDirection();
 	if (Boom.IsValid())
 	{
 		Boom->RemoveTickPrerequisiteComponent(this);

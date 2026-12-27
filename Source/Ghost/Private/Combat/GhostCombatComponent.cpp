@@ -7,6 +7,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
@@ -59,6 +60,7 @@ void UGhostCombatComponent::BeginPlay()
 		return;
 	}
 	Targeting = Character->FindComponentByClass<UGhostTargetingComponent>();
+	CommandInput = Character->FindComponentByClass<UGhostCommandInputComponent>();
 	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
 	if (Equipment) Equipment->Initialize(MoveSet);
 }
@@ -89,90 +91,6 @@ void UGhostCombatComponent::CycleWeapon()
 	if (!Equipment || IsStunned()) return;
 	Equipment->Cycle();
 	if (!Active) Equipment->Present(SelectedSet());
-}
-
-void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
-{
-	if (IsStunned() || !MoveSet || !Movement || Command == EGhostCommand::None) return;
-	const bool bShoot = Command == EGhostCommand::Shoot;
-	if (bShoot && (!Equipment || !Equipment->Ranged())) return;
-	if (bShoot) bShootDown = true;
-	if (Command == EGhostCommand::Heavy)
-	{
-		bHeavyDown = true;
-		++HeavyPress;
-	}
-	if (Pending.Input != EGhostCommand::None && Command != EGhostCommand::Dodge) return;
-	const bool bAir = Movement->IsFalling();
-	if (Command == EGhostCommand::Dodge)
-	{
-		if ((bAir && bAirDodged) || (Active && Active->DodgeFrom < 0)) return;
-	}
-	else if (Active)
-	{
-		const auto* Destination = bShoot ? Equipment->Ranged() : SelectedSet();
-		if (Destination != ActiveSet)
-		{
-			if (Active->LinkFrom < 0) return;
-		}
-		else if (!Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
-			{ return B.Command == Command && Frame <= B.End; })) return;
-	}
-
-	const FVector Direction = Character->IsA<AGhostCharacter>()
-		? CastChecked<AGhostCharacter>(Character)->GetCombatDirection() : Character->GetLastMovementInputVector();
-	Pending = {Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction};
-	if (!IsFrozen()) Consume(Frame);
-}
-
-void UGhostCombatComponent::ReleaseHeavy()
-{
-	bHeavyDown = false;
-}
-
-bool UGhostCombatComponent::Consume(float From)
-{
-	if (Pending.Input == EGhostCommand::None || IsFrozen() || IsStunned()) return false;
-	const bool bAir = Movement->IsFalling();
-	FName Next;
-	const bool bShoot = Pending.Input == EGhostCommand::Shoot;
-	auto* Set = bShoot ? Equipment->Ranged() : SelectedSet();
-	if (!Set) return false;
-	if (Pending.Input == EGhostCommand::Dodge)
-	{
-		if (Active && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
-		if (bAir && bAirDodged) return false;
-		if ((bAir ? Set->AirDodges : Set->GroundDodges).IsEmpty()) Set = MoveSet;
-		const auto& Dodges = bAir ? Set->AirDodges : Set->GroundDodges;
-		const FVector Dir = Pending.Direction.IsNearlyZero() ? -Character->GetActorForwardVector() : Pending.Direction;
-		const float LocalYaw = Character->GetActorQuat().UnrotateVector(Dir).Rotation().Yaw;
-		const int32 Sector = (FMath::RoundToInt(LocalYaw / 45.f) + 8) % 8;
-		if (Dodges.IsValidIndex(Sector)) Next = Dodges[Sector];
-	}
-	else if (!Active || Set != ActiveSet)
-	{
-		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
-		if (bShoot || Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
-		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
-	}
-	else
-	{
-		for (const auto& B : Active->Branches)
-		{
-			if (B.Command == Pending.Input && Frame >= B.Start && From <= B.End && (!B.bRequireHit || bConfirmed))
-			{
-				Next = B.Next;
-				break;
-			}
-		}
-	}
-	if (Next.IsNone()) return false;
-	if (bShoot && !bAir && Targeting && Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)
-		Next = Set->GroundHeavy;
-	MovePress = Pending.Press;
-	AttackDirection = Pending.Direction.GetSafeNormal2D();
-	Pending = {};
-	return StartMove(Set, Next);
 }
 
 void UGhostCombatComponent::SelectTarget(bool bRanged)
@@ -379,6 +297,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 
 void UGhostCombatComponent::InterruptMove()
 {
+	ResetDirection();
 	Thaw();
 	if (FX) FX->ResetPerfectDodge();
 	if (BoneImpact) BoneImpact->ResetImpact();
@@ -402,6 +321,7 @@ void UGhostCombatComponent::ResetCombat()
 	bAirDodged = bHeavyDown = bWasAir = bChase = false;
 	AirHits = AirVolleys = 0;
 	AttackDirection = FVector::ZeroVector;
+	OnCombatReset.Broadcast();
 }
 
 void UGhostCombatComponent::SetHang(float Duration, float Speed)
@@ -456,6 +376,7 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 {
 	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
+	ResetDirection();
 	Health->TakeHit(Hit.Damage);
 	if (Health->IsDead())
 	{
@@ -584,6 +505,9 @@ void UGhostCombatComponent::TickMove(float Delta)
 	if (M.DrawFrame >= 0 && From < M.DrawFrame && Frame >= M.DrawFrame) SetDrawn(true);
 	if (M.SheatheFrame >= 0 && From < M.SheatheFrame && Frame >= M.SheatheFrame) SetDrawn(false);
 	if (FX) FX->Sample(M, From, Frame, bDrawn);
+	if (Pending.Input == EGhostCommand::None && !bShootDown && M.Branches.ContainsByPredicate([&](const auto& Branch)
+		{ return Branch.Technique == EGhostTechnique::Pause && From < Branch.Start && Frame >= Branch.Start; }))
+		OnPauseWindow.Broadcast();
 
 	if (!M.Hits.IsEmpty())
 	{
@@ -600,9 +524,9 @@ void UGhostCombatComponent::TickMove(float Delta)
 	// Continuous fire may chain at a real branch, but never reserves the manual input buffer.
 	if (bShootDown && M.Action == EGhostAction::Shoot && Pending.Input == EGhostCommand::None &&
 		M.Branches.ContainsByPredicate([&](const auto& Branch)
-			{ return Branch.Command == EGhostCommand::Shoot && Frame >= Branch.Start && From <= Branch.End; }))
+			{ return Branch.Technique == EGhostTechnique::Normal && Branch.Command == EGhostCommand::Shoot && Frame >= Branch.Start && From <= Branch.End; }))
 	{
-		Pending = { EGhostCommand::Shoot, M.BufferSeconds, HeavyPress, FVector::ZeroVector };
+		Pending = { EGhostCommand::Shoot, M.BufferSeconds, HeavyPress, FVector::ZeroVector, EGhostTechnique::Normal, true };
 		if (Consume(From)) return;
 	}
 	if (M.Action == EGhostAction::Charge && (!bHeavyDown || MovePress != HeavyPress || Frame >= M.EndFrame))
@@ -679,7 +603,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	// A held trigger outlives the short tap buffer, including when pressed during a melee windup.
 	if (bShootDown && !IsStunned() && Pending.Input == EGhostCommand::None &&
 		(!Active || (Active->Action != EGhostAction::Shoot && Active->LinkFrom >= 0 && Frame >= Active->LinkFrom)))
-		SubmitCommand(EGhostCommand::Shoot);
+		QueueCommand(EGhostCommand::Shoot, true);
 	if (Active) TickMove(Delta);
 	if (Target.IsValid())
 	{

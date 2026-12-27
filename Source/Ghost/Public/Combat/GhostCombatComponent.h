@@ -6,6 +6,7 @@
 #include "GhostCombatComponent.generated.h"
 
 class ACharacter;
+class UGhostCommandInputComponent;
 class UGhostEquipmentComponent;
 class UGhostHitDetectionComponent;
 class UGhostHealthComponent;
@@ -32,12 +33,16 @@ public:
 	UPROPERTY(BlueprintAssignable) FGhostMoveEvent OnMoveEnded;
 	/** Fired once per successful dodge even if several attacks would connect. */
 	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnPerfectDodge;
+	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnPauseWindow;
+	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnCombatReset;
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnHit;
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnReceivedHit;
 	UPROPERTY(BlueprintAssignable) FGhostContactEvent OnContact;
 	FGhostNativeContactEvent OnNativeContact;
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
+	void RecordDirection(FVector2D Axis);
+	void ResetDirection();
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
 	UFUNCTION(BlueprintCallable) void ReleaseShoot() { bShootDown = false; }
 	UFUNCTION(BlueprintCallable) void CycleWeapon();
@@ -63,6 +68,7 @@ protected:
 private:
 	UPROPERTY(Transient) TObjectPtr<ACharacter> Character;
 	UPROPERTY(Transient) TObjectPtr<UGhostEquipmentComponent> Equipment;
+	UPROPERTY(Transient) TObjectPtr<UGhostCommandInputComponent> CommandInput;
 	UPROPERTY(Transient) TObjectPtr<class UGhostTargetingComponent> Targeting;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> ActiveSet;
 	UPROPERTY(Transient) TObjectPtr<UCharacterMovementComponent> Movement;
@@ -84,6 +90,9 @@ private:
 		float Remaining = 0;
 		uint32 Press = 0;
 		FVector Direction = FVector::ZeroVector;
+		EGhostTechnique Technique = EGhostTechnique::Normal;
+		bool bAutomatic = false;
+		int32 Order() const;
 	};
 	FBufferedCommand Pending;
 	uint32 HeavyPress = 0, MovePress = 0;
@@ -109,6 +118,7 @@ private:
 	void Thaw();
 	void Dash(FVector Direction, float Distance, float Duration, UCurveFloat* Curve);
 	void SelectTarget(bool bRanged);
+	void QueueCommand(EGhostCommand Command, bool bAutomatic);
 	bool Consume(float From);
 	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID);
 	void BeginStep(const FGhostMoveDefinition& Move);

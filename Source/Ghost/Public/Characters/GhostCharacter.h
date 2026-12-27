@@ -46,7 +46,8 @@ class GHOST_API AGhostCharacter : public ACharacter
 
 	FTransform SheathedTransform;
 	FVector CombatDirection = FVector::ZeroVector;
-	void StopMoveInput() { CombatDirection = FVector::ZeroVector; }
+	void StopMoveInput();
+	void SampleMoveInput();
 	void BindCombatInputs(class UEnhancedInputComponent* Input);
 	void LightPressed();
 	void HeavyPressed();
