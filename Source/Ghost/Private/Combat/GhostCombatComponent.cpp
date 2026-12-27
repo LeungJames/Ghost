@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Training/GhostTrainingRules.h"
 #include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
@@ -534,7 +535,10 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	ResetDirection();
 	ClearCounter();
 	LastPush = 0.f;
-	Health->TakeHit(Hit.Damage);
+	float DamageTaken = Hit.Damage;
+	if (const auto* Lab = GhostPractice::Active(GetWorld()); Lab && Lab->Health!=0)
+		DamageTaken = FMath::Min(DamageTaken,FMath::Max(0.f,Health->Health-1.f));
+	Health->TakeHit(DamageTaken);
 	if (Health->IsDead() && BladeHeat) BladeHeat->Reset();
 	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	if (Health->IsDead())
@@ -543,7 +547,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		Movement->StopMovementImmediately();
 		if (MoveSet)
 			if (const FName* Death = MoveSet->Reactions.Moves.Find(EGhostReactionType::Death)) TryStartMove(*Death);
-		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
+		OnReceivedHit.Broadcast(Attacker, DamageTaken);
 		Freeze(Hit.HitStop);
 		return true;
 	}
@@ -551,13 +555,13 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		(Active && FGhostThreat::IsSpecialAttack(Character)))
 	{
 		ApplyPoise(Hit);
-		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
+		OnReceivedHit.Broadcast(Attacker, DamageTaken);
 		return true;
 	}
 	InterruptMove();
 	StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
 	ResolveReaction(Attacker, Hit, Contact);
-	OnReceivedHit.Broadcast(Attacker, Hit.Damage);
+	OnReceivedHit.Broadcast(Attacker, DamageTaken);
 	Freeze(Hit.HitStop);
 	return true;
 }

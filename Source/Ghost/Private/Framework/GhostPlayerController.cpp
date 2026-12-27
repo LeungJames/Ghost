@@ -2,12 +2,21 @@
 
 
 #include "Framework/GhostPlayerController.h"
+#include "Training/GhostLabPanel.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
 #include "InputMappingContext.h"
 #include "Blueprint/UserWidget.h"
 #include "Ghost/Ghost.h"
 #include "Widgets/Input/SVirtualJoystick.h"
+
+bool AGhostPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	if (GetPawn())
+		if (auto* Panel = GetPawn()->FindComponentByClass<UGhostLabPanel>(); Panel && Panel->Handle(Params.Key,Params.Event))
+			return true;
+	return Super::InputKey(Params);
+}
 
 void AGhostPlayerController::BeginPlay()
 {

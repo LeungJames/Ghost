@@ -1,4 +1,5 @@
 #include "Combat/GhostBladeHeatComponent.h"
+#include "Training/GhostTrainingRules.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
@@ -16,6 +17,12 @@ UGhostBladeHeatComponent::UGhostBladeHeatComponent()
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
+}
+
+int32 UGhostBladeHeatComponent::Cells() const
+{
+	const auto* Lab = GhostPractice::Active(GetWorld());
+	return Lab && Lab->bHeat ? 3 : Energy;
 }
 
 int32 UGhostBladeHeatComponent::Award(float ErrorSeconds)
@@ -81,8 +88,8 @@ void UGhostBladeHeatComponent::Advance(UGhostCombatComponent& C)
 	if (!bSpent)
 	{
 		bSpent = true;
-		Level = M.bSpendAll ? Energy : FMath::Min(Energy,1);
-		Energy -= Level;
+		Level = M.bSpendAll ? Cells() : FMath::Min(Cells(),1);
+		Energy = FMath::Max(0,Energy-Level);
 	}
 	if (!Level) return;
 	for (auto& Hit : M.Hits)

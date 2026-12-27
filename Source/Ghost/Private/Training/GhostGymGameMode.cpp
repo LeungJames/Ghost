@@ -229,13 +229,41 @@ void AGhostGymGameMode::Reinforce()
 	Director->ResetFormation();
 }
 
+bool AGhostGymGameMode::UseTrainingEnemy(TSubclassOf<AGhostEnemyCharacter> Type)
+{
+	if (Director || bExecuting || Enemies.Num()!=1 || StartingPositions.Num()!=1 || !IsValid(Enemies[0])) return false;
+	auto* Old = Enemies[0].Get();
+	if (!OriginalOpponent)
+	{
+		OriginalOpponent = Old->GetClass();
+		OriginalStart = StartingPositions[0];
+	}
+	if (!Type) Type = OriginalOpponent;
+	if (Type == Old->GetClass()) return true;
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	auto* Partner = GetWorld()->SpawnActor<AGhostEnemyCharacter>(Type, OriginalStart, Params);
+	if (!Partner || !Partner->Combat->MoveSet)
+	{
+		if (Partner) Partner->Destroy();
+		return false;
+	}
+	Old->Health->OnHealthChanged.RemoveDynamic(this,&AGhostGymGameMode::OnFighterHealthChanged);
+	Old->SetPassive(true);
+	Old->Destroy();
+	Enemies.Reset();
+	StartingPositions[0] = OriginalStart;
+	RegisterFighter(*Partner);
+	return true;
+}
+
 void AGhostGymGameMode::ResetGym()
 {
 	GetWorldTimerManager().ClearTimer(ResetTimer);
 	GetWorldTimerManager().ClearTimer(ProtectionTimer);
 	bExecuting = bIntermission = false;
 	Wave = 1;
-	if (Director) AGhostCombatProjectile::Clear(*GetWorld());
+	AGhostCombatProjectile::Clear(*GetWorld());
 	// Release a possible execution partner before removing the second-wave actors.
 	Restore(UGameplayStatics::GetPlayerCharacter(this, 0), PlayerStartTransform);
 	while (Enemies.Num() > StartingPositions.Num())

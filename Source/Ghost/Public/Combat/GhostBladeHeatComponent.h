@@ -29,7 +29,7 @@ class GHOST_API UGhostBladeHeatComponent : public UActorComponent
 	GENERATED_BODY()
 public:
 	UGhostBladeHeatComponent();
-	int32 Cells() const { return Energy; }
+	int32 Cells() const;
 	int32 ActiveLevel() const { return Level; }
 	float Pulse() const;
 	static int32 Award(float ErrorSeconds);

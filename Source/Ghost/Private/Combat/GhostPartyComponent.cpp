@@ -1,4 +1,5 @@
 #include "Combat/GhostPartyComponent.h"
+#include "Training/GhostTrainingRules.h"
 #include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
@@ -57,6 +58,7 @@ void UGhostPartyComponent::EndPlay(EEndPlayReason::Type Reason)
 
 float UGhostPartyComponent::Cooldown() const
 {
+	if (const auto* Lab = GhostPractice::Active(GetWorld()); Lab && Lab->bParty) return 0.f;
 	return GetWorld() ? FMath::Max(0.f, float(ReadyAt - GetWorld()->GetAudioTimeSeconds())) : 0.f;
 }
 

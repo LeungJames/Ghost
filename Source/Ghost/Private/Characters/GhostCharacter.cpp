@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Characters/GhostCharacter.h"
+#include "Training/GhostTrainingComponent.h"
+#include "Training/GhostLabPanel.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Camera/CameraComponent.h"
@@ -47,6 +49,8 @@ AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
+	CreateDefaultSubobject<UGhostLabPanel>(TEXT("LabPanel"));
+	CreateDefaultSubobject<UGhostTrainingComponent>(TEXT("Training"));
 	CreateDefaultSubobject<UGhostCombatRecorder>(TEXT("PracticeRecorder"));
 	CreateDefaultSubobject<UGhostEncoreComponent>(TEXT("Encore"));
 	CreateDefaultSubobject<UGhostBladeHeatComponent>(TEXT("BladeHeat"));
@@ -468,6 +472,7 @@ void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
 void AGhostCharacter::DodgePressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Dodge); }
 void AGhostCharacter::ToggleEnemy()
 {
+	if (FindComponentByClass<UGhostTrainingComponent>()->IsDrilling()) return;
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->ToggleEnemy();
 }
 void AGhostCharacter::ResetGym()

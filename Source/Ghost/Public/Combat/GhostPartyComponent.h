@@ -41,6 +41,7 @@ protected:
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
+	friend class UGhostTrainingComponent;
 	UPROPERTY(EditDefaultsOnly, Category=Party) TObjectPtr<UGhostPartyProfile> Profile;
 	UPROPERTY(Transient) TObjectPtr<AGhostCharacter> Hero;
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;

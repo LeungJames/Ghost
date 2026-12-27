@@ -40,7 +40,7 @@ void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldo
 	if (Exchanges.IsEmpty() || (Key!="X" && Key!="Y" && Key!="E")) return;
 	auto& E = Exchanges.Last();
 	if (E.At < ResetAt || E.Result!=EGhostRead::Hit || E.bHasEdge || E.LimitMs<=0.f ||
-		Now <= E.At || Now-E.At>.2 || E.Reason!=TEXT("未检测到新的迎击输入")) return;
+		Now <= E.At || Now-E.At>.2 || !E.bAcceptLatePress || (E.bProjectile && Key!="E")) return;
 	E.bTimed = E.bHasEdge = true;
 	E.Response = Key;
 	E.ErrorMs = float((Now-E.At)*1000.);
@@ -65,7 +65,11 @@ void UGhostCombatRecorder::BeginAttack(UGhostCombatComponent& Enemy)
 	A.Setup.Distance = Offset.Size2D();
 	A.Setup.Angle = FMath::FindDeltaAngleDegrees(Offset.Rotation().Yaw,Hero->GetActorRotation().Yaw);
 	if (auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>()) A.Setup.bMage = Party->IsMage();
-	if (auto* Equipment = Hero->FindComponentByClass<UGhostEquipmentComponent>()) A.Setup.WeaponIndex = Equipment->SlotIndex();
+	if (const auto* Equipment = Hero->FindComponentByClass<UGhostEquipmentComponent>())
+	{
+		A.Setup.WeaponIndex = Equipment->SlotIndex();
+		A.Setup.ReserveIndex = Equipment->ReserveSlotIndex();
+	}
 }
 
 void UGhostCombatRecorder::EndAttack(UGhostCombatComponent& Enemy)
@@ -86,7 +90,9 @@ void UGhostCombatRecorder::Resolve(UGhostCombatComponent& Enemy,uint32 Serial,in
 	});
 	if (Index == INDEX_NONE) return;
 	auto* A = &Recorder->Attacks[Index];
-	if (A->Spent.Contains(Window) || (Outcome==EGhostRead::Miss && !A->Spent.IsEmpty())) return;
+	if (Outcome==EGhostRead::Miss) Recorder->FinishEvades(*A,true);
+	if (A->Spent.Contains(Window) || (Outcome==EGhostRead::Miss && !A->Spent.IsEmpty()) ||
+		(Outcome==EGhostRead::Evade && A->PendingEvades.Contains(Window))) return;
 	Recorder->Record(*A,Window,Fraction,Outcome,ForecastSeconds,DodgeLimit);
 }
 
@@ -94,7 +100,6 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 {
 	const auto* Move = Attack.Set.IsValid() ? Attack.Set->Find(Attack.Setup.Move) : nullptr;
 	if (!Attack.Enemy.IsValid() || !Move || !Move->Hits.IsValidIndex(Window)) return;
-	Attack.Spent.Add(Window);
 	const auto& Hit = Move->Hits[Window];
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	const float Tail = GetWorld()->GetTime().GetDeltaRealTimeSeconds()*(1.f-FMath::Clamp(Fraction,0.f,1.f));
@@ -110,12 +115,14 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		return C.SampleTick == GFrameCounter ? FMath::Lerp(C.SampleStart,C.Frame,Fraction) : C.Frame;
 	};
 	const float Speed = FMath::Max(.001f,UGameplayStatics::GetGlobalTimeDilation(this));
-	if (Outcome!=EGhostRead::Dodge && Hit.Shape!=EGhostHitShape::Spell &&
-		Attack.Enemy->AttackSerial==Attack.Serial && Attack.Enemy->Active==Move)
+	const auto* Playing = Attack.Enemy->Active;
+	if (Outcome!=EGhostRead::Dodge && Hit.Shape!=EGhostHitShape::Spell && Playing &&
+		Attack.Enemy->AttackSerial==Attack.Serial && Playing->ID==Attack.Setup.Move && Playing->Hits.IsValidIndex(Window))
 	{
-		const float Unit = 1000.f/(Speed*Move->FPS()*Move->Rate);
-		E.ActiveBeginMs = (Hit.Start-Pose(*Attack.Enemy))*Unit;
-		E.ActiveMs = (Hit.End+1.f-Hit.Start)*Unit;
+		const auto& Live = Playing->Hits[Window];
+		const float Unit = 1000.f/(Speed*Playing->FPS()*Playing->Rate);
+		E.ActiveBeginMs = (Live.Start-Pose(*Attack.Enemy))*Unit;
+		E.ActiveMs = (Live.End+1.f-Live.Start)*Unit;
 	}
 	if (const auto* Hero = GetOwner()->FindComponentByClass<UGhostCombatComponent>(); Hero && Hero->Active && !Hero->IsFrozen())
 	{
@@ -152,13 +159,15 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		E.LeadMs = float((E.At-Press->At)*1000.);
 		if (Press->Frame==GFrameCounter && (Press->Key=="X" || Press->Key=="Y")) E.LeadMs = 0.f;
 	}
+	E.bProjectile = bBolt;
+	E.bAcceptLatePress = !Press && (bMelee || bBolt);
 	if (bMelee || bBolt) E.LimitMs = FGhostThreat::InstantSeconds*1000.f;
 	if (Outcome==EGhostRead::Miss) E.Reason = TEXT("挥空 · 未发生有效接触");
 	else if (Outcome==EGhostRead::Evade) E.Reason = TEXT("普通闪避 · 未触发完美防御");
 	else if (Outcome==EGhostRead::Dodge)
 	{
-		E.LimitMs = DodgeLimit*1000.f;
-		E.LeadMs = ForecastSeconds*1000.f;
+		E.LimitMs = DodgeLimit*1000.f/Speed;
+		E.LeadMs = ForecastSeconds*1000.f/Speed;
 		E.bTimed = true;
 		E.Reason = FString::Printf(TEXT("完美闪避 · 预计 %.0f ms 后进入危险帧"),E.LeadMs);
 	}
@@ -186,6 +195,34 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		E.Reason = FString::Printf(TEXT("%s过早 %.0f ms"),E.Response=="E" ? TEXT("换人") : TEXT("拼刀"),-E.ErrorMs);
 	}
 	else E.Reason = TEXT("接触时防御未生效");
+	// Melee can stay live after grazing an invulnerable capsule. A subsequent
+	// real hit must take precedence without changing combat's own spent set.
+	if (Outcome==EGhostRead::Evade && Hit.Shape!=EGhostHitShape::Spell)
+	{
+		Attack.PendingEvades.Add(Window,MoveTemp(E));
+		return;
+	}
+	Attack.PendingEvades.Remove(Window);
+	Attack.Spent.Add(Window);
+	Publish(E);
+}
+
+void UGhostCombatRecorder::FinishEvades(FAttack& Attack,bool bForce)
+{
+	const auto* Enemy = Attack.Enemy.Get();
+	for (auto It=Attack.PendingEvades.CreateIterator();It;++It)
+	{
+		if (!bForce && Enemy && Enemy->Active && Enemy->AttackSerial==Attack.Serial &&
+			Enemy->Active->Hits.IsValidIndex(It.Key()) && Enemy->Frame<Enemy->Active->Hits[It.Key()].End+1.f)
+			continue;
+		Attack.Spent.Add(It.Key());
+		Publish(It.Value());
+		It.RemoveCurrent();
+	}
+}
+
+void UGhostCombatRecorder::Publish(const FGhostExchange& E)
+{
 	if (Exchanges.Num()==10) Exchanges.RemoveAt(0,1,EAllowShrinking::No);
 	Exchanges.Add(E);
 	OnExchange.Broadcast(E);
@@ -194,6 +231,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 void UGhostCombatRecorder::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta,Type,Tick);
+	for (auto& A : Attacks) if (!A.PendingEvades.IsEmpty()) FinishEvades(A,false);
 	const double Cut = GetWorld()->GetAudioTimeSeconds()-20.;
 	Edges.RemoveAll([Cut](const auto& P){return P.At<Cut;});
 	Attacks.RemoveAll([Cut](const auto& A){return A.Start<Cut || !A.Enemy.IsValid();});

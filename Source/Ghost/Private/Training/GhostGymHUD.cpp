@@ -15,6 +15,8 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
+#include "Training/GhostLabPanel.h"
+#include "Training/GhostTrainingComponent.h"
 #include "Characters/GhostRivalCharacter.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
@@ -316,6 +318,11 @@ void AGhostGymHUD::DrawHUD()
 		return;
 	}
 
+	if (const auto* Lab = Player->FindComponentByClass<UGhostLabPanel>())
+	{
+		Lab->Paint(*Canvas);
+		if (Lab->Open()) return;
+	}
 	// Keep the bars at the edges of wide viewports and the command strip centered.
 	const float Unit = FMath::Min(Canvas->SizeX / 1280.f, Canvas->SizeY / 720.f);
 	const float Width = Canvas->SizeX / Unit;
@@ -366,8 +373,13 @@ void AGhostGymHUD::DrawHUD()
 	DrawClash(*Player, Unit);
 	DrawParty(*Player, Unit, 32.f, 81.f);
 	const bool bPlayerDown = HealthBar(Player, *GhostHUD::WeaponLabel(*Player), Jade, false);
-	const bool bEnemyDown = HealthBar(Enemy, TEXT("BOXER"), Coral, true);
+	const auto* Practice = Player->FindComponentByClass<UGhostTrainingComponent>();
+	const TCHAR* Opponent = Enemy->IsA<AGhostRivalCharacter>() ? TEXT("WANING MOON") :
+		Enemy->IsA<AGhostBossCharacter>() ? TEXT("WARDEN") :
+		Enemy->IsA<AGhostRangedEnemyCharacter>() ? TEXT("PYROMANCER") : TEXT("BOXER");
+	const bool bEnemyDown = HealthBar(Enemy, Opponent, Coral, true);
 	const TCHAR* Status = bPlayerDown || bEnemyDown ? TEXT("K.O.   /   RESETTING")
+		: Practice && Practice->IsActive() ? TEXT("COMBAT LAB")
 		: (Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING"));
 	Rect(Width * .5f - 102.f, 24.f, 204.f, 34.f, Panel);
 	Label(Status, Width * .5f, 41.f, FLinearColor::White, .5f);
@@ -552,7 +564,13 @@ void AGhostEclipseHUD::DrawHUD()
 		PlayerMeter.Update(Ratio(Health), Now, GetWorld()->GetDeltaSeconds());
 		EnemyMeter.Update(Ratio(Enemy->Health), Now, GetWorld()->GetDeltaSeconds());
 	}
+	if (const auto* Lab = Player->FindComponentByClass<UGhostLabPanel>(); Lab && Lab->Open())
+	{
+		Lab->Paint(*Canvas);
+		return;
+	}
 	if (Mode == EMode::Hidden) return;
+	if (const auto* Lab = Player->FindComponentByClass<UGhostLabPanel>()) Lab->Paint(*Canvas);
 
 	const bool bFull = Mode == EMode::Full;
 	const auto* Boss = Cast<AGhostBossCharacter>(Enemy);
@@ -652,11 +670,13 @@ void AGhostEclipseHUD::DrawHUD()
 		Label(Boss->Poise->IsBroken() ? TEXT("STAGGERED") : TEXT("POISE"), End-Length, PY + 19.f, 14.f, Gold);
 	}
 	const bool bDown = Health->IsDead() || Gym->AliveCount() == 0;
+	const auto* Practice = Player->FindComponentByClass<UGhostTrainingComponent>();
 	const TCHAR* Status = Gym->BetweenWaves() ? TEXT("NEXT WAVE") : bDown ? TEXT("K.O.   /   RESETTING")
+		: Practice && Practice->IsActive() ? TEXT("COMBAT LAB")
 		: Gym->IsPassive() ? TEXT("TRAINING DUMMY") : Gym->IsHorde() ? TEXT("HORDE") : (Boss || Rival) ? TEXT("DUEL") : TEXT("SPARRING");
 	const float SY = bFull ? 40.f : 30.f;
 	Label(Status, Center, SY, bFull ? 16.f : 14.f, bDown ? Rose : White, .5f);
-	if (!bFull) return;
+	if (!bFull || (Practice && Practice->IsDrilling())) return;
 	for (const float Sign : {-1.f, 1.f})
 	{
 		const FLinearColor Accent = Sign < 0.f ? Ice : Rose;

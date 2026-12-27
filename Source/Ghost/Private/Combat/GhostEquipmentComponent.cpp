@@ -23,6 +23,8 @@ void UGhostEquipmentComponent::Initialize(UGhostMoveSetDataAsset* InPrimary)
 	if (!Loadout && FPackageName::DoesPackageExist(DefaultPath))
 		Loadout = LoadObject<UGhostLoadoutDataAsset>(nullptr, *(DefaultPath + TEXT(".DA_PlayerLoadout")));
 	Primary = InPrimary;
+	Slots.Reset();
+	Standby = nullptr;
 	Choices.Reset();
 	SetFighter(nullptr, nullptr);
 }
@@ -46,6 +48,7 @@ void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* Alternate, UGh
 	WheelStart = -1.;
 	StopMorph();
 	auto* Base = Alternate ? Alternate : Primary.Get();
+	if (!Slots.IsEmpty() && Slots[0] != Base) Standby = Slots[0];
 	CurrentLoadout = Alternate ? InLoadout : Loadout.Get();
 	Slots.Reset();
 	Slots.Add(Base);
@@ -76,14 +79,27 @@ void UGhostEquipmentComponent::Cycle(int32 Direction)
 	bQueuedChange = Selected() != Displayed;
 }
 
-void UGhostEquipmentComponent::ResetSelection()
+int32 UGhostEquipmentComponent::ReserveSlotIndex() const
+{
+	return Standby ? Choices.FindRef(Standby) : 0;
+}
+
+void UGhostEquipmentComponent::RestoreSelection(int32 ActiveSlot, int32 ReserveSlot)
 {
 	bQueuedChange = false;
 	WheelStart = -1.;
 	StopMorph();
 	Choices.Reset();
-	SelectedIndex = 0;
+	SelectedIndex = Slots.IsValidIndex(ActiveSlot) ? ActiveSlot : 0;
+	if (SelectedIndex) Choices.Add(Slots[0],SelectedIndex);
+	// SetFighter validates the reserve index against that fighter's loadout on entry.
+	if (Standby && ReserveSlot > 0) Choices.Add(Standby,ReserveSlot);
 	Present(Selected());
+}
+
+void UGhostEquipmentComponent::ResetSelection()
+{
+	RestoreSelection(0,0);
 }
 
 void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)

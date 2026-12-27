@@ -31,6 +31,9 @@ public:
 	void Initialize(UGhostMoveSetDataAsset* InPrimary);
 	void Cycle(int32 Direction = 1);
 	int32 SlotIndex() const { return SelectedIndex; }
+	int32 ReserveSlotIndex() const;
+	/** Restore both fighters without queuing a wheel change or playing materialization FX. */
+	void RestoreSelection(int32 ActiveSlot, int32 ReserveSlot);
 	int32 SlotCount() const { return Slots.Num(); }
 	const UGhostMoveSetDataAsset* Neighbor(int32 Direction) const;
 	bool HasQueuedChange() const { return bQueuedChange; }
@@ -50,6 +53,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Displayed;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Primary;
+	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Standby;
 	UPROPERTY(Transient) TObjectPtr<UGhostLoadoutDataAsset> CurrentLoadout;
 	UPROPERTY(Transient) TMap<TObjectPtr<UGhostMoveSetDataAsset>, int32> Choices;
 	double WheelStart = -1.;

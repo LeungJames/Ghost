@@ -18,6 +18,8 @@ class AGhostPlayerController : public APlayerController
 {
 	GENERATED_BODY()
 
+public:
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 protected:
 
 	/** Input Mapping Contexts */

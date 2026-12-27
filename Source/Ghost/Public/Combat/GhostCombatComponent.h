@@ -82,6 +82,7 @@ private:
 	friend class UGhostClashSubsystem;
 	friend class UGhostGuardComponent;
 	friend class UGhostCombatRecorder;
+	friend class UGhostLabPanel;
 	uint64 SampleTick = 0;
 	float SampleStart = 0.f;
 	friend class UGhostApproachComponent;

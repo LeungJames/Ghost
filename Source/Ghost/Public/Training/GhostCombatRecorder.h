@@ -19,6 +19,7 @@ struct GHOST_API FGhostExchange
 	double At = 0.;
 	bool bMage = false;
 	int32 WeaponIndex = 0;
+	int32 ReserveIndex = 0;
 	TSubclassOf<AGhostEnemyCharacter> EnemyClass;
 	EGhostRead Result = EGhostRead::Miss;
 	float LeadMs = 0.f, LimitMs = 0.f, Facing = 0.f;
@@ -26,6 +27,7 @@ struct GHOST_API FGhostExchange
 	// Time relative to contact. A missing montage sample is deliberately left blank.
 	float ActiveBeginMs = 0.f, PlayerBeginMs = 0.f, PlayerActiveMs = 0.f;
 	bool bHasEdge = false;
+	bool bAcceptLatePress = false, bProjectile = false;
 	FName Response;
 };
 struct FGhostPracticeInput
@@ -63,6 +65,7 @@ private:
 		double Start;
 		FGhostExchange Setup;
 		TSet<int32> Spent;
+		TMap<int32,FGhostExchange> PendingEvades;
 		TWeakObjectPtr<UGhostMoveSetDataAsset> Set;
 	};
 	TArray<FAttack> Attacks;
@@ -70,5 +73,7 @@ private:
 	TArray<FGhostExchange> Exchanges;
 	double ResetAt = -1.;
 	static UGhostCombatRecorder* Find(UGhostCombatComponent& Enemy);
+	void Publish(const FGhostExchange& Exchange);
+	void FinishEvades(FAttack& Attack, bool bForce);
 	void Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit);
 };

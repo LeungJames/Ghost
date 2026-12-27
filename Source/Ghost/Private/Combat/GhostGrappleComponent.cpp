@@ -1,4 +1,5 @@
 #include "Combat/GhostGrappleComponent.h"
+#include "Training/GhostTrainingRules.h"
 #include "Combat/GhostGuardComponent.h"
 
 #include "Characters/GhostCharacter.h"
@@ -69,6 +70,7 @@ UGhostGrappleComponent::UGhostGrappleComponent()
 
 float UGhostGrappleComponent::Cooldown() const
 {
+	if (const auto* Lab = GhostPractice::Active(GetWorld()); Lab && Lab->bChain) return 0.f;
 	return FMath::Max(0.f,float(Ready-GetWorld()->GetTimeSeconds()));
 }
 

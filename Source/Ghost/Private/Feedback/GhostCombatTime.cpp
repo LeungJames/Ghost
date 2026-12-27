@@ -29,9 +29,20 @@ void UGhostCombatTime::Cancel(const AActor* Owner)
 	if (Source.IsValid() && Source->GetOwner() == Owner) Clear();
 }
 
-void UGhostCombatTime::Deinitialize()
+void UGhostCombatTime::SetTrainingSpeed(float Speed)
 {
 	Clear();
+	if (!GetWorld() || !GetWorld()->GetWorldSettings()) return;
+	auto* Settings = GetWorld()->GetWorldSettings();
+	if (TrainingRate == 1.f && Speed == 1.f) return;
+	if (TrainingRate == 1.f) TrainingBase = Settings->TimeDilation;
+	TrainingRate = FMath::Clamp(Speed, .25f, 1.f);
+	Settings->SetTimeDilation(TrainingBase * TrainingRate);
+}
+
+void UGhostCombatTime::Deinitialize()
+{
+	SetTrainingSpeed(1.f);
 	Super::Deinitialize();
 }
 

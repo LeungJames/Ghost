@@ -19,6 +19,7 @@ public:
 	void Clash(UGhostCombatComponent& Hero, bool bShatter);
 	void Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDodgeSettings& Settings);
 	void Cancel(const AActor* Owner);
+	void SetTrainingSpeed(float Speed);
 	virtual void Deinitialize() override;
 	virtual void Tick(float Delta) override;
 	virtual TStatId GetStatId() const override;
@@ -28,6 +29,7 @@ private:
 	enum class EBeat : uint8 { None, Heavy, Dodge, Clash, Shatter, Kill };
 	EBeat Beat = EBeat::None;
 	TWeakObjectPtr<UGhostCombatComponent> Source;
+	float TrainingRate = 1.f, TrainingBase = 1.f;
 	float Original = 1.f, Applied = 1.f, Factor = 1.f, Duration = 0.f;
 	double Until = 0.;
 	bool bApplied = false;

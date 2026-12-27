@@ -21,6 +21,7 @@ public:
 
 	void ToggleEnemy();
 	void ResetGym();
+	bool UseTrainingEnemy(TSubclassOf<AGhostEnemyCharacter> Type);
 	AGhostEnemyCharacter* GetEnemy() const;
 	const TArray<TObjectPtr<AGhostEnemyCharacter>>& GetEnemies() const { return Enemies; }
 	int32 AliveCount() const;
@@ -37,6 +38,8 @@ public:
 
 private:
 	UPROPERTY(Transient) TArray<TObjectPtr<AGhostEnemyCharacter>> Enemies;
+	UPROPERTY(Transient) TSubclassOf<AGhostEnemyCharacter> OriginalOpponent;
+	FTransform OriginalStart;
 	FTransform PlayerStartTransform = FTransform::Identity;
 	TArray<FTransform> StartingPositions;
 	FTimerHandle ResetTimer, ProtectionTimer;

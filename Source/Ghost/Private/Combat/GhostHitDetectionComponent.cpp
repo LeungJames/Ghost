@@ -1,4 +1,5 @@
 #include "Combat/GhostHitDetectionComponent.h"
+#include "Training/GhostTrainingRules.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Combat/GhostRangedAttack.h"
@@ -176,7 +177,14 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 			Current.Add(Hit.Bone, UGhostBoneImpactComponent::UnshakenHand(Owner->GetMesh(), Hit.Bone));
 	const auto* PC = GetWorld()->GetFirstPlayerController();
 	auto* HUD = PC ? PC->GetHUD() : nullptr;
-	const bool bDebug = HUD && HUD->ShouldDisplayDebug(TEXT("GhostCombat"));
+	const auto* Lab = GhostPractice::Active(GetWorld());
+	const bool bDebug = (Lab && Lab->bTraces) || (HUD && HUD->ShouldDisplayDebug(TEXT("GhostCombat")));
+	if (Lab && Lab->bTraces)
+	{
+		const FVector Start = Owner->GetActorLocation() - FVector(0.,0.,Owner->GetSimpleCollisionHalfHeight()-8.);
+		DrawDebugDirectionalArrow(GetWorld(), Start, Start+Owner->GetActorForwardVector()*115., 25.f,
+			Owner->IsPlayerControlled() ? FColor::Cyan : FColor::Orange, false, 0.f, 0, 2.f);
+	}
 	const FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostWeapon), false, Owner);
 	auto AlphaAt = [&](float Frame) { return FMath::Clamp((Frame - From)/FMath::Max(.001f, To-From), 0.f, 1.f); };
 	for (int32 Index = 0; Index < Move.Hits.Num(); ++Index)

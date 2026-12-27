@@ -320,7 +320,13 @@ void AGhostCombatProjectile::ResolveImpact(ACharacter* Other, FVector Point, flo
 	if (!IsValid(this)) return;
 	if (bReflected) { bReflected = false; return; }
 	if (Radius > 0.f && Other) Area();
-	else { Burst(); Destroy(); }
+	else
+	{
+		if (!bPlayer && Contacts.IsEmpty() && Caster.IsValid())
+			UGhostCombatRecorder::Resolve(*Caster,Serial,Window,Fraction,EGhostRead::Miss);
+		Burst();
+		Destroy();
+	}
 }
 
 void AGhostCombatProjectile::Tick(float Delta)
@@ -334,7 +340,13 @@ void AGhostCombatProjectile::Tick(float Delta)
 		if (!Caster->Active || Caster->AttackSerial != Serial) { Destroy(); return; }
 		Origin = GhostSpell::Emitter(*Caster->Character, *Caster->ActiveSet, Hit);
 	}
-	else if (Age >= Duration) { Destroy(); return; }
+	else if (Age >= Duration)
+	{
+		if (!bPlayer && State==EState::Flying && Contacts.IsEmpty())
+			UGhostCombatRecorder::Resolve(*Caster,Serial,Window,1.f,EGhostRead::Miss);
+		Destroy();
+		return;
+	}
 	else if (State == EState::Flying) Fly(Delta);
 	else if (State == EState::Field)
 	{

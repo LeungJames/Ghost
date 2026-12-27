@@ -1,0 +1,161 @@
+#include "Training/GhostLabPanel.h"
+#include "Training/GhostCombatRecorder.h"
+#include "Training/GhostGymGameMode.h"
+#include "Training/GhostTrainingComponent.h"
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Engine/World.h"
+
+UGhostLabPanel::UGhostLabPanel()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+}
+
+void UGhostLabPanel::BeginPlay()
+{
+	Super::BeginPlay();
+	Lab = GetOwner()->FindComponentByClass<UGhostTrainingComponent>();
+	Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>();
+	Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+}
+
+void UGhostLabPanel::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (bOwnPause && GetWorld() && !GetWorld()->bIsTearingDown) UGameplayStatics::SetGamePaused(this,false);
+	Super::EndPlay(Reason);
+}
+
+void UGhostLabPanel::Toggle()
+{
+	if (bOpen)
+	{
+		bOpen = false;
+		if (bOwnPause) UGameplayStatics::SetGamePaused(this,false);
+		bOwnPause = false;
+		return;
+	}
+	if (UGameplayStatics::IsGamePaused(this) || UGhostExecutionComponent::Occupied(GetOwner())) return;
+	bOpen = bOwnPause = UGameplayStatics::SetGamePaused(this,true);
+	Page = Recorder->Recent().IsEmpty() ? 1 : 0;
+	Cursor = 0;
+	Error.Reset();
+}
+
+void UGhostLabPanel::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick)
+{
+	Super::TickComponent(Delta,Type,Tick);
+	if (ViewDown>=0. && GetWorld()->GetRealTimeSeconds()-ViewDown >= .4)
+	{
+		ViewDown = -1.;
+		SetComponentTickEnabled(false);
+		Toggle();
+	}
+}
+
+int32 UGhostLabPanel::Count() const
+{
+	switch (Page)
+	{
+	case 0: return FMath::Max(1,Recorder->Recent().Num());
+	case 1: return 3;
+	case 2: return 15;
+	default: return FMath::Clamp(Recorder->Inputs().Num(),1,10);
+	}
+}
+
+void UGhostLabPanel::Adjust(int32 Direction)
+{
+	auto& O = Lab->Options;
+	auto Step = [Direction](int32& I,int32 Size){ I = (I+Size+Direction)%Size; };
+	if (Page!=2) return;
+	switch (Cursor)
+	{
+	case 0: Step(O.Mode,4); break;
+	case 1: Step(O.Health,3); break;
+	case 2: Step(O.Distance,5); break;
+	case 3: Step(O.Angle,3); break;
+	case 4: Step(O.Speed,4); break;
+	case 5: Step(O.Hint,4); break;
+	case 6: Step(O.Variation,4); break;
+	case 7: O.bFullCombo = !O.bFullCombo; break;
+	case 8: O.bHeat = !O.bHeat; break;
+	case 9: O.bParty = !O.bParty; break;
+	case 10: O.bChain = !O.bChain; break;
+	case 11: O.bFrames = !O.bFrames; break;
+	case 12: O.bTraces = !O.bTraces; break;
+	case 13: O.bResources = !O.bResources; break;
+	case 14: Step(O.Drill,3); break;
+	}
+}
+
+void UGhostLabPanel::Act(bool Demo)
+{
+	bool Started = false;
+	if (Page==0)
+	{
+		const auto& History = Recorder->Recent();
+		if (!History.IsValidIndex(History.Num()-1-Cursor)) return;
+		const auto Event = History[History.Num()-1-Cursor];
+		Started = Lab->StartRecent(Event,Demo);
+	}
+	else if (Page==1) Started = Lab->StartDrill(Cursor,Demo);
+	else if (Page==2) Started = Demo ? Lab->StartDrill(Lab->Options.Drill,true) : Lab->StartFree();
+	else return;
+	if (Started) Toggle();
+	else Error = TEXT("无法开始练习，请重置后重试");
+}
+
+bool UGhostLabPanel::Handle(FKey Key,EInputEvent Event)
+{
+	if (!Gym.IsValid() || Gym->IsHorde() || !Lab || !Recorder) return false;
+	const bool Press = Event==IE_Pressed;
+	if (Key==EKeys::Gamepad_Special_Left)
+	{
+		if (Press)
+		{
+			if (bOpen) Toggle();
+			else { ViewDown = GetWorld()->GetRealTimeSeconds(); SetComponentTickEnabled(true); }
+		}
+		else if (Event==IE_Released && ViewDown>=0.)
+		{
+			const bool Long = GetWorld()->GetRealTimeSeconds()-ViewDown>=.4;
+			ViewDown = -1.;
+			SetComponentTickEnabled(false);
+			if (Long) Toggle();
+			else if (!Lab->IsDrilling()) Gym->ToggleEnemy();
+		}
+		return true;
+	}
+	if (Key==EKeys::I)
+	{
+		if (Press) Toggle();
+		return true;
+	}
+	if (!bOpen) return false;
+	if (!Press && Event!=IE_Repeat) return Event!=IE_Released;
+	Error.Reset();
+	if (Press && (Key==EKeys::BackSpace || Key==EKeys::Gamepad_FaceButton_Right)) Toggle();
+	else if (Press && (Key==EKeys::R || Key==EKeys::Gamepad_Special_Right))
+	{
+		if (!Lab->Retry()) Gym->ResetGym();
+		Toggle();
+	}
+	else if (Press && (Key==EKeys::F || Key==EKeys::Gamepad_FaceButton_Top))
+	{
+		Lab->Stop();
+		Toggle();
+	}
+	else if (Press && (Key==EKeys::Enter || Key==EKeys::Gamepad_FaceButton_Bottom)) Act(false);
+	else if (Press && (Key==EKeys::D || Key==EKeys::Gamepad_FaceButton_Left)) Act(true);
+	else if (Key==EKeys::Tab || Key==EKeys::Gamepad_RightShoulder || Key==EKeys::Gamepad_LeftShoulder)
+	{
+		if (Press) { Page=(Page+(Key==EKeys::Gamepad_LeftShoulder?3:1))%4; Cursor=0; }
+	}
+	else if (Key==EKeys::Up || Key==EKeys::Gamepad_DPad_Up || Key==EKeys::MouseScrollUp) Cursor=(Cursor+Count()-1)%Count();
+	else if (Key==EKeys::Down || Key==EKeys::Gamepad_DPad_Down || Key==EKeys::MouseScrollDown) Cursor=(Cursor+1)%Count();
+	else if (Key==EKeys::Left || Key==EKeys::Gamepad_DPad_Left) Adjust(-1);
+	else if (Key==EKeys::Right || Key==EKeys::Gamepad_DPad_Right) Adjust(1);
+	return true;
+}
