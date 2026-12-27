@@ -1,0 +1,154 @@
+#include "Combat/GhostApproachComponent.h"
+#include "Characters/GhostCharacter.h"
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostTargetingComponent.h"
+#include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
+#include "Feedback/GhostWeaponFXComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimMontage.h"
+#include "Engine/World.h"
+
+static TAutoConsoleVariable<int32> GhostAutoApproach(TEXT("Ghost.Combat.Approach"), 1, TEXT("Enable extended melee pursuit"));
+
+bool UGhostApproachComponent::SafeStep(ACharacter& Pawn, FVector Delta, bool bCheckGround)
+{
+	if (bCheckGround)
+	{
+		const float Floor = Pawn.GetSimpleCollisionHalfHeight();
+		const FVector Start = Pawn.GetActorLocation();
+		const int32 Samples = FMath::Max(1,FMath::CeilToInt(Delta.Size2D()/32.));
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostStepFloor),false,&Pawn);
+		for (int32 I=1; I<=Samples; ++I)
+		{
+			FHitResult Ground;
+			const FVector At = Start + Delta * (double(I)/Samples);
+			if (!Pawn.GetWorld()->LineTraceSingleByChannel(Ground, At, At-FVector::UpVector*(Floor+36.f),
+				ECC_Visibility,Query) || !Pawn.GetCharacterMovement()->IsWalkable(Ground)) return false;
+		}
+	}
+	FHitResult Hit;
+	Pawn.AddActorWorldOffset(Delta,true,&Hit);
+	return !Hit.bBlockingHit;
+}
+
+bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataAsset& Set, FName Move)
+{
+	if (!GhostAutoApproach.GetValueOnGameThread() || !C.Targeting || Set.ChaseGap < 0.f) return false;
+	auto* Hero = CastChecked<AGhostCharacter>(C.Character);
+	const bool bAir = C.Movement->IsFalling();
+	const FVector View = Hero->GetControlRotation().Vector().GetSafeNormal2D();
+	const FVector Input = Hero->GetCombatDirection();
+	const FVector Aim = (View + Input * .4).GetSafeNormal2D();
+	bLocked = C.Targeting->GetLockedTarget() != nullptr;
+	auto* Target = C.Targeting->SelectTarget(Aim,false,C.Target.Get(),bLocked ? 1000.f : 800.f);
+	if (!Target || (C.Active && C.Target.IsValid() && C.Target.Get()!=Target) || (bAir && !Target->GetCharacterMovement()->IsFalling())) return false;
+	const FVector Offset = Target->GetActorLocation() - Hero->GetActorLocation();
+	const FVector Dir = Offset.GetSafeNormal2D();
+	if ((!bLocked && Dir.Dot(View)<.55) || Input.Dot(Dir)<-.25 || FMath::Abs(Offset.Z)>160.) return false;
+	const float Distance = Offset.Size2D();
+	const float Gap = Distance - Hero->GetSimpleCollisionRadius() - Target->GetSimpleCollisionRadius() - Set.ChaseGap;
+	if (Gap < 125.f || (C.Active && C.bConfirmed && Gap < 300.f)) return false;
+	const auto* Def = Set.Find(Move);
+	if (!Def || Def->bAir != bAir || (bAir && !C.HasAirStrikeRemaining())) return false;
+	C.FinishMove(false);
+	C.Equipment->Present(&Set);
+	C.Target = Focus = Target;
+	C.Movement->Velocity.X = C.Movement->Velocity.Y = 0;
+	Hero->ConsumeMovementInputVector();
+	Entry = Move;
+	Weapon = &Set;
+	Elapsed = 0.f;
+	MaxTravel = Gap + 70.f;
+	Seconds = FMath::Clamp(.036f + Gap*.00045f,.09f,.42f);
+	if (!bAir && Set.Run.IsValidIndex(0) && Set.Run[0])
+	{
+		auto* Anim = Hero->GetMesh()->GetAnimInstance();
+		C.Montage = Anim->PlaySlotAnimationAsDynamicMontage(Set.Run[0],TEXT("DefaultSlot"),.04f,.06f,1.55f);
+	}
+	if (C.FX) C.FX->Start(*Def,Gap);
+	return true;
+}
+
+void UGhostApproachComponent::Cancel()
+{
+	if (!Running()) return;
+	if (auto* Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>())
+	{
+		if (Combat->FX) Combat->FX->EndSwing();
+		if (Combat->Montage)
+		{
+			if (auto* Anim = Combat->Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.065f,Combat->Montage);
+			Combat->Montage = nullptr;
+		}
+	}
+	Entry = NAME_None;
+	Weapon.Reset();
+	Focus.Reset();
+}
+
+void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
+{
+	auto* Hero = CastChecked<AGhostCharacter>(C.Character);
+	auto* Enemy = Focus.Get();
+	auto* HP = Enemy ? Enemy->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+	auto* Lock = C.Targeting->GetLockedTarget();
+	const auto* Move = Weapon.IsValid() ? Weapon->Find(Entry) : nullptr;
+	if (!Move || !HP || HP->IsDead() || C.IsStunned() || UGhostExecutionComponent::Protected(Enemy) ||
+		Lock != (bLocked ? Enemy : nullptr) || Move->bAir != C.Movement->IsFalling())
+	{
+		Cancel();
+		return;
+	}
+	const FVector Offset = Enemy->GetActorLocation()-Hero->GetActorLocation();
+	const FVector Heading = Offset.GetSafeNormal2D();
+	const float Gap = Offset.Size2D()-Hero->GetSimpleCollisionRadius()-Enemy->GetSimpleCollisionRadius()-Weapon->ChaseGap;
+	const float Step = FMath::Clamp(Gap*Delta/FMath::Max(.001f,Seconds-Elapsed),0.f,MaxTravel);
+	Hero->SetActorRotation(Heading.Rotation());
+	if (Hero->GetCombatDirection().Dot(Heading)<-.25 ||
+		(!SafeStep(*Hero, Heading*Step, !Move->bAir) &&
+			Hero->GetHorizontalDistanceTo(Enemy)>Hero->GetSimpleCollisionRadius()+Enemy->GetSimpleCollisionRadius()+Weapon->ChaseGap+18.f))
+	{
+		Cancel();
+		return;
+	}
+	MaxTravel -= Step;
+	Elapsed += Delta;
+	if (Elapsed+.0001f<Seconds && Gap>Step+1.f && MaxTravel>1.f) return;
+	auto* Set = Weapon.Get();
+	const FName Next = Entry;
+	Cancel();
+	C.AttackDirection = Heading;
+	C.StartMove(Set,Next,false,true,Enemy);
+}
+
+void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)
+{
+	if (Correction <= 0.f || !C.Active || !C.Target.IsValid() || !GhostAutoApproach.GetValueOnGameThread()) return;
+	const auto& M = *C.Active;
+	const bool bRising = M.Action == EGhostAction::Rise;
+	const float Time = bRising ? .14f-(C.Frame-M.StartFrame)/(M.FPS()*M.Rate) :
+		M.Hits.IsEmpty() ? 0.f : (M.Hits[0].Start-C.Frame)/(M.FPS()*M.Rate);
+	auto* Hero = CastChecked<AGhostCharacter>(C.Character);
+	auto* Enemy = C.Target.Get();
+	auto* HP = Enemy->FindComponentByClass<UGhostHealthComponent>();
+	const FVector Offset = Enemy->GetActorLocation() - Hero->GetActorLocation();
+	const FVector Dir = Offset.GetSafeNormal2D();
+	auto* Lock = C.Targeting->GetLockedTarget();
+	if (Time<-.001f || !HP || HP->IsDead() || (Lock && Lock!=Enemy) ||
+		Hero->GetCombatDirection().Dot(Dir)<-.25 || Dir.Dot(Hero->GetActorForwardVector())<.15)
+	{
+		Correction = 0;
+		return;
+	}
+	const float Gap = Offset.Size2D()-Hero->GetSimpleCollisionRadius()-Enemy->GetSimpleCollisionRadius()-C.ActiveSet->ChaseGap;
+	const float Advance = FMath::Clamp(Gap*Delta/FMath::Max(.001f,Time),0.f,Correction);
+	C.AttackDirection = Dir;
+	const float Shoulder = M.ID == TEXT("Fist.JabL") ? -1.f : M.ID == TEXT("Fist.Hook") ? 1.f : .0f;
+	const FVector Step = (Dir + FVector::CrossProduct(FVector::UpVector,Dir)*Shoulder*.085)*Advance;
+	if (Advance > .01f && !SafeStep(*Hero,Step,!M.bAir)) Correction = 0;
+	else Correction -= Advance;
+}

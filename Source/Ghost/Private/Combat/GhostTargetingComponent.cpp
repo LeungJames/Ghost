@@ -46,24 +46,25 @@ ACharacter* UGhostTargetingComponent::GetLockedTarget() const
 	return GhostTargeting::Alive(Enemy) && GetOwner()->GetDistanceTo(Enemy) <= ShotRange ? Enemy : nullptr;
 }
 
-ACharacter* UGhostTargetingComponent::SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous) const
+ACharacter* UGhostTargetingComponent::SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous, float OverrideRange) const
 {
 	const auto* Player = Cast<ACharacter>(GetOwner());
 	if (!GhostTargeting::Alive(Player)) return nullptr;
+	const float Range = OverrideRange > 0.f ? OverrideRange : bRanged ? LockRange : MeleeRange;
 	if (ACharacter* Focus = GetLockedTarget())
 	{
 		// Do not silently redirect an attack to a different pawn during the occlusion grace period.
-		return (bRanged || Player->GetDistanceTo(Focus) <= MeleeRange) && GhostTargeting::Visible(*Player, *Focus)
+		return (bRanged || Player->GetDistanceTo(Focus) <= Range) && GhostTargeting::Visible(*Player, *Focus)
 			? Focus : nullptr;
 	}
 	if (!bRanged && Player->GetCharacterMovement()->IsFalling() && GhostTargeting::Alive(Previous)
-		&& Player->GetDistanceTo(Previous) <= MeleeRange && GhostTargeting::Visible(*Player, *Previous))
+		&& Player->GetDistanceTo(Previous) <= Range && GhostTargeting::Visible(*Player, *Previous))
 		return Previous;
 
 	// Backward input is a retreat shot, so face the view even when moving away.
 	if (bRanged) Direction = Player->GetControlRotation().Vector();
 	const FVector Forward = Direction.GetSafeNormal2D(UE_SMALL_NUMBER, Player->GetActorForwardVector());
-	const float Range = bRanged ? LockRange : MeleeRange;
+
 	const FVector Origin = Player->GetActorLocation();
 	TArray<FOverlapResult> Overlaps;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostSelectTarget), false, Player);
@@ -214,9 +215,9 @@ void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActo
 	}
 	if (Boom.IsValid())
 	{
-		const float Extra = FMath::Clamp(Height * 1.45f + Distance * .075f, 0.f, 320.f);
+		const float Extra = FMath::Clamp(Height * 1.3f + (Distance-360.f) * .055f, 0.f, 175.f);
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, RestLength + Extra, Delta, 6.f);
-		const FVector Raised = RestOffset + FVector::UpVector * FMath::Min(95.f, 28.f + Height * .4f)
+		const FVector Raised = RestOffset + FVector::UpVector * FMath::Min(95.f, 13.f + Height * .4f)
 			+ View.RotateVector(FVector::RightVector) * Bias;
 		Boom->TargetOffset = FMath::VInterpTo(Boom->TargetOffset, Raised, Delta, 6.f);
 	}

@@ -67,6 +67,7 @@ private:
 	double GuardAt = -1., DodgeAt = -1., SwitchedAt = -1., StormAt = -1., BurstAt = -1., TensionAt = -1., VortexAt = -2.;
 	FVector GuardPoint = FVector::ZeroVector, DodgePoint = FVector::ZeroVector, SwapPoint = FVector::ZeroVector;
 	FVector MagicCenter = FVector::ZeroVector;
+	float ShoulderDistance = 285.f, ShoulderFOV = 86.f;
 	float Tension = 0.f, Dim = 0.f;
 	bool bHandoff = false;
 	uint64 ContactFrame = MAX_uint64;

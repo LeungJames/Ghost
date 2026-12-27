@@ -43,6 +43,8 @@ void UGhostCombatCameraModifier::ResetPresentation()
 	Impact = {};
 	Framing = Applied = {};
 	Opponent.Reset();
+	ShoulderDistance = 285.f;
+	ShoulderFOV = 86.f;
 	LastView = ShotAt = WoundAt = InkAt = BlurAt = -1.;
 	GuardAt = DodgeAt = SwitchedAt = StormAt = BurstAt = TensionAt = -1.;
 	VortexAt = -2.;

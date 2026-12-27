@@ -70,7 +70,7 @@ void UGhostExecutionComponent::TakeControl(FParticipant& Fighter, ACharacter& Bo
 {
 	auto* C = Body.FindComponentByClass<UGhostCombatComponent>();
 	C->StopStep();
-	C->bHeavyDown = false;
+	C->bLaunchDown = C->bHeavyDown = false;
 	Body.StopJumping();
 	Body.ConsumeMovementInputVector();
 	if (auto* Controller = Body.GetController()) Controller->StopMovement();

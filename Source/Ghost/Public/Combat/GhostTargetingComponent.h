@@ -20,7 +20,7 @@ public:
 	UFUNCTION(BlueprintCallable) void ResetLock();
 	FRotator MovementRotation() const;
 	UFUNCTION(BlueprintPure) ACharacter* GetLockedTarget() const;
-	ACharacter* SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous) const;
+	ACharacter* SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous, float OverrideRange = 0.f) const;
 
 	static FVector AimPoint(const ACharacter& Fighter);
 	static constexpr float ShotRange = 2400.f;

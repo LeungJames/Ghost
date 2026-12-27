@@ -184,6 +184,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0", Units="cm")) float PursuitLimit = 0.f;
+	/** Negative disables melee run-in for ranged and anchored weapons. */
+	UPROPERTY(EditAnywhere, Category=Motion, meta=(Units="cm")) float ChaseGap = -1.f;
 #if WITH_EDITORONLY_DATA
 	/** Migration marker, so a designer may subsequently disable pursuit or a specific slide. */
 	UPROPERTY() bool bHasGroundReactions = false;

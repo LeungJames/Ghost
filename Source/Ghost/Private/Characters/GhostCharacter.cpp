@@ -18,6 +18,7 @@
 #include "InputActionValue.h"
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
@@ -40,6 +41,7 @@ AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
+	CreateDefaultSubobject<UGhostApproachComponent>(TEXT("Approach"));
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
 	CreateDefaultSubobject<UGhostMoonFXComponent>(TEXT("MoonFX"));
 	CreateDefaultSubobject<UGhostOrbitBladeComponent>(TEXT("OrbitBlades"));
@@ -79,13 +81,15 @@ AGhostCharacter::AGhostCharacter()
 	// Create a camera boom (pulls in towards the player if there is a collision)
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	CameraBoom->TargetArmLength = 400.0f;
+	CameraBoom->TargetArmLength = 285.f;
+	CameraBoom->SocketOffset = FVector(0,32,8);
 	CameraBoom->bUsePawnControlRotation = true;
 
 	// Create a follow camera
 	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false;
+	FollowCamera->FieldOfView = 86.f;
 
 	// Locomotion carries the sheathed blade in the left hand. The UE5 skeleton
 	// lacks the source weapon bones, so both meshes share the grip's transform.

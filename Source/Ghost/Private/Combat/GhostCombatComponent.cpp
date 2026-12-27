@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostGravityMarkComponent.h"
@@ -69,6 +70,7 @@ void UGhostCombatComponent::BeginPlay()
 	}
 	Targeting = Character->FindComponentByClass<UGhostTargetingComponent>();
 	CommandInput = Character->FindComponentByClass<UGhostCommandInputComponent>();
+	Approach = Character->FindComponentByClass<UGhostApproachComponent>();
 	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
 	if (Equipment) Equipment->Initialize(MoveSet);
 }
@@ -86,7 +88,7 @@ bool UGhostCombatComponent::IsStunned() const
 
 bool UGhostCombatComponent::IsBusy() const
 {
-	return Active || IsStunned() || IsFrozen() || UGhostExecutionComponent::Occupied(GetOwner());
+	return Active || (Approach && Approach->Running()) || IsStunned() || IsFrozen() || UGhostExecutionComponent::Occupied(GetOwner());
 }
 
 UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
@@ -98,7 +100,7 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 {
 	if (!Equipment || IsStunned() || UGhostExecutionComponent::Occupied(Character)) return;
 	Equipment->Cycle(Direction);
-	if (!Active) Equipment->Present(SelectedSet());
+	if (!Active && !(Approach && Approach->Running())) Equipment->Present(SelectedSet());
 }
 
 void UGhostCombatComponent::SelectTarget(bool bRanged)
@@ -231,6 +233,17 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
 		if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
 	}
+	if (Approach && Target.IsValid() && Set->ChaseGap > 0 && !bReaction && (Pushed <= 0 || bPursuing) &&
+		(Kind == EGhostAction::Rise || (bAim && !Move->Hits.IsEmpty() && !Move->Warp.bEnabled &&
+		Move->RetreatDistance <= 0 && Move->TravelDelay <= 0 && Move->Distance >= 0 && Move->Distance <= 130 &&
+		(Kind == EGhostAction::Strike || Kind == EGhostAction::Launcher || Kind == EGhostAction::AirStrike))))
+	{
+		const float Limit = FMath::Max(Playing.Distance, FMath::Min(130.f, Set->PursuitLimit));
+		Approach->Track(Limit);
+		Playing.Distance = 0.f;
+	}
+	if (Kind == EGhostAction::Dodge && SelectedSet() && SelectedSet()->GroundLight == TEXT("Fist.JabL"))
+		Playing.Distance = FMath::Clamp(Playing.Distance,180.f,240.f);
 	Montage = bAim && Warp ? Warp->TryPlay(*Move, Target.Get(), AttackDirection) : nullptr;
 	const bool bWarped = Montage != nullptr;
 	if (!Montage)
@@ -312,6 +325,11 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 
 void UGhostCombatComponent::FinishMove(bool bChain)
 {
+	if (Approach)
+	{
+		Approach->Cancel();
+		Approach->Track(0.f);
+	}
 	if (!Active) return;
 	if (Telegraph.IsValid()) Telegraph->Destroy();
 	Telegraph.Reset();
@@ -595,6 +613,7 @@ void UGhostCombatComponent::TickMove(float Delta)
 	const float From = Frame;
 	Frame = Anim->Montage_GetPosition(Montage) * M.FPS();
 	UpdatePursuit();
+	if (Approach) Approach->Align(*this, Delta);
 	const float StepFrame = M.StartFrame + M.TravelDelay * M.FPS() * M.Rate;
 	if (M.TravelDelay > 0.f && From < StepFrame && Frame >= StepFrame) BeginStep(M);
 	if (M.DrawFrame >= 0 && From < M.DrawFrame && Frame >= M.DrawFrame) SetDrawn(true);
@@ -672,6 +691,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		Thaw();
 		Delta = 0.f;
 	}
+	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
 	if (CounterRemaining > 0.f && (CounterRemaining -= Delta) <= 0.f) ClearCounter();
 	if (bChase && Active)
 	{

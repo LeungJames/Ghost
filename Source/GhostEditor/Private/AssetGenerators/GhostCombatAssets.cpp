@@ -287,7 +287,15 @@ static bool UpgradeCommands()
 		const bool bNew = Set->Launcher.IsNone();
 		if (bNew) Set->Launcher = Entry.Launcher;
 		const auto* Move = Set->Find(Set->Launcher);
-		if (!Move || Move->Action != EGhostAction::Launcher || (bNew && !Save(Set))) return false;
+		const bool bSword = Entry.Launcher == TEXT("Katana.Ground.Launcher");
+		const bool bFist = Entry.Launcher == TEXT("Fist.Launcher");
+		const bool bMigrate = Set->ChaseGap < 0.f && (bSword || bFist);
+		if (bMigrate)
+		{
+			Set->ChaseGap = bSword ? 52.f : 11.f;
+			if (bFist) Set->PursuitLimit = 130.f;
+		}
+		if (!Move || Move->Action != EGhostAction::Launcher || ((bNew || bMigrate) && !Save(Set))) return false;
 	}
 	return true;
 }

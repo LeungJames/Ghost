@@ -78,7 +78,7 @@ void UGhostPartyComponent::ReleaseMove()
 	Combat->ClearCounter();
 	Combat->ResetDirection();
 	Combat->Pending = {};
-	Combat->bShootDown = Combat->bHeavyDown = Combat->bChase = Combat->bCounterDive = false;
+	Combat->bShootDown = Combat->bLaunchDown = Combat->bHeavyDown = Combat->bChase = Combat->bCounterDive = false;
 	Combat->AttackDirection = FVector::ZeroVector;
 }
 

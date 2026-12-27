@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 
@@ -69,6 +70,11 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 {
 	using namespace GhostCommands;
 	if (UGhostExecutionComponent::Occupied(Character) || IsStunned() || !MoveSet || !Movement || Command == C::None) return;
+	if (Approach && Approach->Running())
+	{
+		if (Command != C::Dodge && Command != C::Launch) return;
+		Approach->Cancel();
+	}
 	const bool bShoot = Command == C::Shoot;
 	auto* Set = bShoot ? (Equipment ? Equipment->Ranged() : nullptr) : SelectedSet();
 	if (!Set) return;
@@ -208,7 +214,9 @@ bool UGhostCombatComponent::Consume(float From)
 	const bool bLock = Set->OrbitProfile && Pending.Input == C::Heavy;
 	const FVector Origin = Pending.PressLocation;
 	const bool bCounter = Pending.Technique == T::Counter;
+	const bool bRunIn = (Pending.Input == C::Launch || Pending.Input == C::Light) && Pending.Technique == T::Normal;
 	Pending = {};
+	if (bRunIn && Approach && Approach->Begin(*this,*Set,Next)) return true;
 	if (!StartMove(Set, Next, bCounter, true)) return false;
 	if (bLock)
 		if (auto* Blades = Character->FindComponentByClass<UGhostOrbitBladeComponent>())

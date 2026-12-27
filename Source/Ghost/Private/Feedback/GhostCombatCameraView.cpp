@@ -11,6 +11,10 @@
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Engine/Scene.h"
+#include "Combat/GhostApproachComponent.h"
+#include "Training/GhostGymGameMode.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
@@ -37,9 +41,28 @@ namespace GhostCombatView
 
 	static float Margin(const FMinimalViewInfo& View, float Aspect, const AActor& Actor)
 	{
-		const FVector2D UV = Project(View, Aspect, Actor.GetActorLocation());
-		const double Dist = FMath::Max(FMath::Abs(UV.X-.5), FMath::Abs(UV.Y-.5));
-		return 1.f - FMath::SmoothStep(.29f, .49f, float(Dist));
+		float Safe = 1.f;
+		auto Check = [&](FVector At, float Limit)
+		{
+			const FVector2D UV = Project(View, Aspect, At);
+			const float D = FMath::Max(FMath::Abs(UV.X-.5), FMath::Abs(UV.Y-.5));
+			Safe = FMath::Min(Safe,1.f-FMath::SmoothStep(Limit-.13f,Limit,D));
+		};
+		const FVector P = Actor.GetActorLocation();
+		const FVector Extent = FVector::UpVector * Actor.GetSimpleCollisionHalfHeight();
+		Check(P+Extent,.5f);
+		Check(P+Extent*.32,.49f);
+		Check(P-Extent,Actor.IsA<AGhostCharacter>() ? .59f : .50f);
+		if (const auto* Enemy = Cast<AGhostBossCharacter>(&Actor))
+		{
+			const auto* Weapon = Enemy->Combat->CurrentSet();
+			if (Weapon && !Enemy->Combat->CurrentMove().IsNone())
+			{
+				const auto Grip = Weapon->Grip * Enemy->GetMesh()->GetSocketTransform(TEXT("hand_r"));
+				Check(Grip.TransformPosition(Weapon->BladeTip),.53f);
+			}
+		}
+		return Safe;
 	}
 }
 
@@ -274,10 +297,48 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		NextBossQuery = Now + 1.;
 		for (TActorIterator<AGhostBossCharacter> It(GetWorld()); It; ++It) { Boss = *It; break; }
 	}
+	const auto* Target = Targeting.IsValid() ? Targeting->GetLockedTarget() : nullptr;
+	const auto* Set = Combat->CurrentSet();
+	const auto* Move = Set ? Set->Find(Combat->CurrentMove()) : nullptr;
+	const auto* Approach = Hero->FindComponentByClass<UGhostApproachComponent>();
+	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+	const bool bSprint = Approach && Approach->Running();
+	const bool bDuel = Target || Move || Impact.Kind != EBeat::None;
+	const bool bFist = Set && Set->GroundLight == TEXT("Fist.JabL");
+	float Arm = !bDuel ? 285.f : bFist ? 248.f : 271.f;
+	float Lens = !bDuel ? 86.f : bFist ? 84.f : 85.f;
+	if (Move && Set->DisplayName == TEXT("AXE")) { Arm = 328.f; Lens = 90.f; }
+	if (Hero->GetCharacterMovement()->IsFalling()) { Arm = 333.f; Lens = 91.f; }
+	if (Gym && Gym->AliveCount() > 1) { Arm = 365.f; Lens = 93.f; }
+	if (Boss.IsValid() && Hero->GetDistanceTo(Boss.Get()) < 1250.f)
+	{
+		const bool bAttack = !Boss->Combat->CurrentMove().IsNone();
+		Arm = bAttack ? 435.f : 365.f;
+		Lens = bAttack ? 94.f : 90.f;
+	}
+	if (bSprint) { Arm = FMath::Max(Arm,325.f); Lens = 99.f; }
+	const float BlendTime = FMath::Clamp(DeltaTime,0.f,.05f);
+	ShoulderDistance = FMath::FInterpTo(ShoulderDistance,Arm,BlendTime,9.f);
+	ShoulderFOV = FMath::FInterpTo(ShoulderFOV,Lens,BlendTime,bSprint ? 19.f : 10.f);
+	const auto* Boom = Hero->GetCameraBoom();
+	const FVector Base = Hero->GetActorLocation()+Boom->TargetOffset;
+	const FVector Back = -View.Rotation.Vector();
+	const float Available = FMath::Min(ShoulderDistance,float((View.Location-Base).Dot(Back))
+		+ FMath::Max(0.f,ShoulderDistance-Boom->TargetArmLength));
+	if (Available > 70.f)
+	{
+		const FVector Offset = View.Rotation.RotateVector(FVector(0,Target ? 8 : 32,8));
+		const FVector Desired = Base+Back*Available+Offset;
+		FHitResult Obstruction;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShoulder),false,Hero.Get());
+		if (!GetWorld()->SweepSingleByChannel(Obstruction,Base,Desired,FQuat::Identity,ECC_Camera,
+			FCollisionShape::MakeSphere(12.f),Query)) View.Location = Desired;
+		else if (!Obstruction.bStartPenetrating) View.Location = Obstruction.Location;
+	}
+	View.FOV = ShoulderFOV;
 	const float Visible = Boss.IsValid() && Hero->GetDistanceTo(Boss.Get()) < 1100.f ? Margin(View,Aspect,*Boss) : 0.f;
 	if (Impact.Kind != EBeat::None && Age() >= Impact.Seconds) Impact = {};
 	UpdateFraming(Now, Visible);
-	const auto* Target = Targeting.IsValid() ? Targeting->GetLockedTarget() : nullptr;
 	const AActor* FocusActor = Target ? Target : Impact.Kind != EBeat::None ? Opponent.Get() : nullptr;
 	float Safe = Margin(View,Aspect,*Hero);
 	if (IsValid(FocusActor)) Safe = FMath::Min(Safe,Margin(View,Aspect,*FocusActor));
