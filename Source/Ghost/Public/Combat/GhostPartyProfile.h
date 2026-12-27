@@ -9,6 +9,24 @@ class UMaterialInterface;
 class UNiagaraSystem;
 class USoundBase;
 
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostAssistMoves
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) TObjectPtr<UGhostMoveSetDataAsset> Set;
+	UPROPERTY(EditAnywhere) FName Ground;
+	UPROPERTY(EditAnywhere) FName Air;
+	UPROPERTY(EditAnywhere) FName Ranged;
+	UPROPERTY(EditAnywhere) FName AirRanged;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0", Units="cm")) float Approach = 0.f;
+
+	FName Select(bool bProjectile, bool bAir) const
+	{
+		return bProjectile ? (bAir ? AirRanged : Ranged) : (bAir ? Air : Ground);
+	}
+};
+
 /** Both fighters use the same Quinn skeleton, capsule and health. */
 UCLASS(BlueprintType)
 class GHOST_API UGhostPartyProfile : public UDataAsset
@@ -23,4 +41,13 @@ public:
 	UPROPERTY(EditAnywhere, Category=Switch) TObjectPtr<UNiagaraSystem> SwitchFX;
 	UPROPERTY(EditAnywhere, Category=Switch) TObjectPtr<UMaterialInterface> Echo;
 	UPROPERTY(EditAnywhere, Category=Switch) TObjectPtr<USoundBase> SwitchSound;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(TitleProperty="Ground")) TArray<FGhostAssistMoves> Assists;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin=".45", Units="s")) float AssistCooldown = 3.f;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0", Units="s")) float AssistWindow = .15f;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0", ClampMax="180", Units="deg")) float HalfAngle = 60.f;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0", Units="s")) float HitStop = .11f;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0", Units="s")) float Stun = .65f;
+	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0")) float PoiseDamage = 25.f;
+	UPROPERTY(EditAnywhere, Category=Assist) TObjectPtr<UNiagaraSystem> AssistFX;
+	UPROPERTY(EditAnywhere, Category=Assist) TObjectPtr<USoundBase> AssistSound;
 };

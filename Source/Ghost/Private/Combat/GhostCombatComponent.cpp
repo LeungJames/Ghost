@@ -648,14 +648,14 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	{
 		bAirDodged = false;
 		AirHits = AirVolleys = 0;
-		Target.Reset();
+		if (!Active || !Active->bUninterruptible) Target.Reset();
 		SetHang(0);
 		if (Active && (Active->Action == EGhostAction::DiveStart || Active->Action == EGhostAction::DiveLoop))
 		{
 			const auto* Loop = Active->Action == EGhostAction::DiveStart ? ActiveSet->Find(Active->FollowUp) : Active;
 			if (!Loop || !StartMove(ActiveSet, Loop->FollowUp)) InterruptMove();
 		}
-		else if (Active && Active->bAir)
+		else if (Active && Active->bAir && !Active->bUninterruptible)
 		{
 			const bool bContinueFire = bShootDown;
 			InterruptMove();

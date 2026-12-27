@@ -3,6 +3,7 @@
 #include "Animation/AnimMontage.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Feedback/GhostCombatTime.h"
@@ -120,6 +121,8 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 			if (!Event.Contact.HitBone.IsNone())
 				Event.Contact.ImpactPoint = Bone + (Event.Point - Bone).GetClampedToMaxSize(9.);
 		}
+		if (auto* Party = Victim->Character->FindComponentByClass<UGhostPartyComponent>();
+			Party && Party->TryAssist(*Source, Event.Contact, false, Event.Time)) continue;
 		if (Event.Guard != INDEX_NONE && GuardWindow(Event) == Event.Guard)
 		{
 			Victim->PerfectClash(*Source, Event.Contact, Event.Point, Event.Guard);

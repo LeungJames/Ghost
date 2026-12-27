@@ -25,6 +25,8 @@ bool BuildGhostMage();
 
 bool BuildGhostParty();
 
+bool BuildGhostAssists();
+
 class FGhostEditorModule final : public IModuleInterface
 {
 public:
@@ -47,6 +49,12 @@ public:
 			{
 				const bool Ok = BuildGhostParty();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildParty %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BuildAssistsCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildAssists"),
+			TEXT("Install the dual-role assist attacks."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostAssists();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildAssists %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
 			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
@@ -123,6 +131,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BuildAssistsCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildPartyCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildMageCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneFXCommand;

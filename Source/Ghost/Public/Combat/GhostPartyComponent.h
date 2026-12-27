@@ -17,6 +17,7 @@ class UNiagaraSystem;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
 class USoundBase;
+struct FGhostHitContext;
 struct FMinimalViewInfo;
 
 /** Pose and equipment snapshots have no gameplay collision, tick or independent animation. */
@@ -47,6 +48,8 @@ public:
 	UFUNCTION(BlueprintCallable) bool TrySwitch();
 	UFUNCTION(BlueprintCallable) void ResetParty();
 	void ModifyCamera(FMinimalViewInfo& View) const;
+	/** Called by melee or bolt collision resolution, with the actual fraction of this frame. */
+	bool TryAssist(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, bool bProjectile, float ContactTime);
 
 protected:
 	virtual void BeginPlay() override;

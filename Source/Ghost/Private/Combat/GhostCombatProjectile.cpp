@@ -2,6 +2,7 @@
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -138,6 +139,34 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 	C.ImpactPoint = Point;
 	C.ImpactNormal = -C.AttackDirection;
 	C.HitBone = Other->GetMesh()->FindClosestBone(Point);
+	if (!bPlayer && State == EState::Flying && Hit.Spell == EGhostSpell::Bolt && Hit.bCanBeClashed)
+	{
+		auto* Party = Other->FindComponentByClass<UGhostPartyComponent>();
+		if (Party && Party->TryAssist(*Source, C, true, Fraction))
+		{
+			// Reverse the original projectile, keeping its remaining travel subject to cover.
+			bReflected = bPlayer = true;
+			Caster = Victim;
+			Target = Source->Character;
+			SetOwner(Other);
+			Serial = MAX_uint32;
+			ID = TEXT("Assist.Reflection");
+			Hit.Damage = 18.f;
+			Hit.PoiseDamage = 5.f;
+			Hit.Presentation = LoadObject<UGhostCombatPresentationProfile>(nullptr,
+				TEXT("/Game/Combat/Feedback/DA_ArcaneBolt.DA_ArcaneBolt"));
+			Hit.HitStop = 0.f;
+			Hit.bCanBeClashed = false;
+			Contacts.Reset();
+			Last = Origin = Center = Point;
+			Velocity = (Aim(*Target) - Point).GetSafeNormal() * Hit.ProjectileSpeed * 1.6f;
+			Age = 0.f;
+			if (FApp::CanEverRender())
+				Sparks = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Combat/FX/Niagara/NS_Assist.NS_Assist"));
+			Burst();
+			return false;
+		}
+	}
 	if (!Source->ApplyHit(C, Hit, Serial, bFirst)) return false;
 	bFirst = false;
 	if (Hit.Spell == EGhostSpell::Gravity && !Victim->Poise && Alive(Other) &&
