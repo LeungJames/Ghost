@@ -15,6 +15,9 @@ class UCharacterMovementComponent;
 class UGhostWeaponFXComponent;
 class UGhostWarpComponent;
 class UGhostBoneImpactComponent;
+struct FGhostResolvedHit;
+DECLARE_MULTICAST_DELEGATE_OneParam(FGhostResolvedHitEvent, const FGhostResolvedHit&);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FGhostGunFiredEvent, FName, bool);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostNativeContactEvent, const FGhostHitContext&);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGhostContactEvent, const FGhostHitContext&, Contact);
 
@@ -41,6 +44,8 @@ public:
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnReceivedHit;
 	UPROPERTY(BlueprintAssignable) FGhostContactEvent OnContact;
 	FGhostNativeContactEvent OnNativeContact;
+	FGhostResolvedHitEvent OnResolvedHit;
+	FGhostGunFiredEvent OnGunFired;
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
 	void RecordDirection(FVector2D Axis);
@@ -109,6 +114,11 @@ private:
 	bool bClashed = false, bCounterLeft = false, bCounterDive = false;
 	float CounterRemaining = 0.f;
 	uint32 ResetSerial = 0;
+	uint32 AttackSerial = 0;
+	TSet<int32> PresentedWindows;
+	int32 LastWindow = INDEX_NONE;
+	float LastPush = 0.f;
+	bool ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
 	int32 AirHits = 0;
 	int32 AirVolleys = 0;
 	bool bShootDown = false;
@@ -116,6 +126,7 @@ private:
 	float NormalGravity = 1;
 	uint16 MotionID = 0;
 	uint64 FreezeStarted = 0;
+	double FrozenUntil = 0.;
 	FVector AttackDirection = FVector::ZeroVector;
 	bool bMovementWasEnabled = true, bWasPaused = false;
 

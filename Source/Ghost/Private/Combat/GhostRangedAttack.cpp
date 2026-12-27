@@ -2,6 +2,7 @@
 
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -102,6 +103,16 @@ bool FGhostRangedAttack::Fire(ACharacter* Owner, ACharacter* Target, const FGhos
 	// A hand can extend through thin cover, or inside a target at point-blank range.
 	const bool bClipped = GhostGun::Trace(*Owner->GetWorld(), Chest, Muzzle, Params, Contact);
 	const bool bHit = bClipped || GhostGun::Trace(*Owner->GetWorld(), Muzzle, End, Params, Contact);
+	if (auto* Combat = Owner->FindComponentByClass<UGhostCombatComponent>())
+	{
+		const auto* Set = Combat->CurrentSet();
+		const auto* Move = Set ? Set->Find(MoveID) : nullptr;
+		const bool bVolley = Move && Move->Hits.ContainsByPredicate([&](const FGhostHitWindow& Other)
+		{
+			return Other.Shape == EGhostHitShape::Shot && Other.Bone != Hit.Bone && Other.Start == Hit.Start;
+		});
+		Combat->OnGunFired.Broadcast(Hit.Bone, bVolley);
+	}
 	GhostGun::Flash(*Owner, Hit, bClipped ? Contact.ImpactPoint : Muzzle, bHit ? Contact.ImpactPoint : End);
 	auto* Victim = bHit ? Cast<ACharacter>(Contact.GetActor()) : nullptr;
 	if (!Victim) return false;

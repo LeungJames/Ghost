@@ -1,0 +1,100 @@
+#include "Feedback/GhostCombatTime.h"
+
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostHealthComponent.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/WorldSettings.h"
+
+TStatId UGhostCombatTime::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UGhostCombatTime, STATGROUP_Tickables);
+}
+
+void UGhostCombatTime::Clear()
+{
+	if (bApplied)
+	{
+		auto* World = GetWorld();
+		auto* Settings = World ? World->GetWorldSettings() : nullptr;
+		if (Settings && Settings->TimeDilation == Applied) Settings->SetTimeDilation(Original);
+	}
+	bApplied = false;
+	Beat = EBeat::None;
+	Source.Reset();
+}
+
+void UGhostCombatTime::Cancel(const AActor* Owner)
+{
+	if (Source.IsValid() && Source->GetOwner() == Owner) Clear();
+}
+
+void UGhostCombatTime::Deinitialize()
+{
+	Clear();
+	Super::Deinitialize();
+}
+
+void UGhostCombatTime::Apply()
+{
+	auto* Settings = GetWorld()->GetWorldSettings();
+	Original = Settings->TimeDilation;
+	Applied = Settings->SetTimeDilation(Original * Factor);
+	// Audio time advances in real seconds, excluding pauses. Dodge is authored in game seconds.
+	Until = GetWorld()->GetAudioTimeSeconds() + (Beat == EBeat::Dodge
+		? Duration / FMath::Max(.01f, Settings->GetEffectiveTimeDilation()) : Duration);
+	bApplied = true;
+}
+
+void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float Scale, float Seconds)
+{
+	const auto* Pawn = Cast<APawn>(Hero.GetOwner());
+	if (!Pawn || !Pawn->IsLocallyControlled() || !Pawn->IsPlayerControlled() || Event < Beat) return;
+	Clear();
+	if (Seconds <= 0.f || Scale >= 1.f || Scale <= 0.f) return;
+	Source = &Hero;
+	Beat = Event;
+	Factor = Scale;
+	Duration = Seconds;
+	if (!Hero.IsFrozen()) Apply();
+}
+
+void UGhostCombatTime::Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDodgeSettings& Settings)
+{
+	Request(Hero, EBeat::Dodge, Settings.TimeDilation, Settings.SlowMoSeconds);
+}
+
+void UGhostCombatTime::Clash(UGhostCombatComponent& Hero, bool bShatter)
+{
+	if (bShatter && GhostFeedback::SlowMotion()) Request(Hero, EBeat::Shatter, .35f, .2f);
+	else Request(Hero, EBeat::Clash, 1.f, 0.f);
+}
+
+void UGhostCombatTime::Impact(UGhostCombatComponent& Hero, const FGhostResolvedHit& Hit)
+{
+	if (!GhostFeedback::SlowMotion()) return;
+	if (Hit.bKilled) Request(Hero, EBeat::Kill, Hit.Cue.SlowRate, Hit.Cue.SlowSeconds);
+	else if (Hit.bBrokePoise) Request(Hero, EBeat::Shatter, .35f, .2f);
+	else if (Hit.bFirstInWindow && Hit.Cue.SlowSeconds > 0.f)
+		Request(Hero, EBeat::Heavy, Hit.Cue.SlowRate, Hit.Cue.SlowSeconds);
+}
+
+void UGhostCombatTime::Tick(float Delta)
+{
+	Super::Tick(Delta);
+	if (Beat == EBeat::None) return;
+	const auto* Pawn = Source.IsValid() ? Cast<APawn>(Source->GetOwner()) : nullptr;
+	const auto* Health = Pawn ? Pawn->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+	if (!Health || Health->IsDead() || !Pawn->IsLocallyControlled() || !Pawn->IsPlayerControlled() ||
+		(Beat != EBeat::Dodge && !GhostFeedback::SlowMotion()))
+	{
+		Clear();
+		return;
+	}
+	if (!bApplied)
+	{
+		if (!Source->IsFrozen()) Apply();
+	}
+	else if (GetWorld()->GetWorldSettings()->TimeDilation != Applied || GetWorld()->GetAudioTimeSeconds() + 1.e-6 >= Until)
+		Clear();
+}

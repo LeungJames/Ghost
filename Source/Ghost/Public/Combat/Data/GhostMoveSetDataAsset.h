@@ -101,6 +101,9 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float ShakeScale = .28f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FGhostReactionSettings Reaction;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UGhostImpactProfile> Impact;
+	UPROPERTY(EditAnywhere, Category=Presentation) TObjectPtr<class UGhostCombatPresentationProfile> Presentation;
+	UPROPERTY(EditAnywhere, Category=Presentation, meta=(ClampMin="0", ClampMax="2")) float PresentationScale = 1.f;
+	UPROPERTY(EditAnywhere, Category=Presentation, meta=(ClampMin="-1", ClampMax="1")) float SwingSide = 0.f;
 };
 
 USTRUCT(BlueprintType)
@@ -164,6 +167,7 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0", Units="cm")) float PursuitLimit = 0.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FGhostCommandTiming CommandTiming;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry, meta=(TitleProperty="Move")) TArray<FGhostSkillEntry> Skills;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundHeavy;

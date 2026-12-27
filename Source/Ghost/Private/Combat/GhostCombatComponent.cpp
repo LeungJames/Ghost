@@ -1,5 +1,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostClashSubsystem.h"
+#include "Feedback/GhostCombatTime.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Ghost/Ghost.h"
 #include "Characters/GhostCharacter.h"
@@ -198,6 +200,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	ActiveSet = Set;
 	if (Equipment)
 		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
+	++AttackSerial;
+	PresentedWindows.Reset();
 	Playing = *Move;
 	Active = &Playing;
 	bClashed = false;
@@ -333,6 +337,8 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	LastWindow = INDEX_NONE;
+	LastPush = 0.f;
 	InterruptMove();
 	if (Equipment) Equipment->ResetSelection();
 	if (Targeting) Targeting->ResetLock();
@@ -372,6 +378,7 @@ void UGhostCombatComponent::BeginDive(float Speed, bool bCarryTarget)
 
 void UGhostCombatComponent::Freeze(float Duration)
 {
+	Duration *= GhostFeedback::HitStopScale();
 	if (Duration <= 0) return;
 	if (!IsFrozen())
 	{
@@ -384,6 +391,7 @@ void UGhostCombatComponent::Freeze(float Duration)
 	}
 	FreezeStarted = GFrameCounter;
 	FreezeRemaining = FMath::Max(Duration, FreezeRemaining);
+	FrozenUntil = GetWorld()->GetAudioTimeSeconds() + FreezeRemaining;
 }
 
 void UGhostCombatComponent::Thaw()
@@ -403,6 +411,11 @@ void UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit)
 }
 
 bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& Hit)
+{
+	return ResolveDamage(Attacker, Hit, nullptr);
+}
+
+bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
 {
 	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
@@ -473,8 +486,34 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
 	if (!Victim || Victim == this || Other->IsA<AGhostCharacter>() == Character->IsA<AGhostCharacter>()) return false;
 	const auto* SourceMontage = Montage.Get();
-	if (!Victim->ReceiveHit(Character, Hit)) return false;
+	const bool bProtected = Victim->Poise && !Victim->Poise->IsBroken();
+	FGhostResolvedHit Resolved;
+	Resolved.Contact = Contact;
+	Resolved.AttackSerial = AttackSerial;
+	auto& Cue = Resolved.Cue;
+	if (Hit.Presentation) Cue = Hit.Presentation->Cue;
+	else Cue.Stop = Hit.HitStop;
+	if (Hit.SwingSide != 0.f) Cue.Side = Hit.SwingSide;
+	Cue.Strength *= Hit.PresentationScale;
+	if (bCounterDive)
+	{
+		Cue.bCounter = true;
+		Cue.Strength *= 1.25f;
+	}
+	FGhostHitWindow Damage = Hit;
+	Damage.HitStop = Cue.Stop;
+	if (!Victim->ResolveDamage(Character, Damage, &Contact)) return false;
+	Resolved.bKilled = Victim->Health->IsDead();
+	Resolved.bBrokePoise = !Resolved.bKilled && bProtected && Victim->Poise->IsBroken();
+	Resolved.bArmored = !Resolved.bKilled && bProtected && !Resolved.bBrokePoise;
+	// Keep V2's short attacker-only stop against live super armor. A longer
+	// stop here would also extend the player's held clash pose.
+	if (Resolved.bArmored) Cue.Stop = FMath::Min(Cue.Stop, Hit.HitStop);
 	if (!Active || Montage.Get() != SourceMontage) return true;
+	Resolved.bFirstInWindow = !PresentedWindows.Contains(Contact.HitIndex);
+	PresentedWindows.Add(Contact.HitIndex);
+	LastWindow = Victim->LastWindow = Contact.HitIndex;
+	LastPush = Victim->LastPush = Resolved.bArmored ? 0.f : Hit.Reaction.PushDistance;
 	if (Hit.Impact)
 	{
 		const auto* Tuning = Hit.Impact->BoneImpactOverrides.Find(Contact.MoveID);
@@ -508,12 +547,18 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			Victim->SetHang(.48f, 25.f - Correction);
 			Target = Victim->Character;
 		}
+	}
+	bConfirmed = true;
+	if (Resolved.bFirstInWindow)
+	{
+		Freeze(Cue.Stop);
 		auto* Feedback = Character->FindComponentByClass<UGhostCombatFeedbackComponent>();
 		if (!Feedback) Feedback = Other->FindComponentByClass<UGhostCombatFeedbackComponent>();
 		if (Feedback) Feedback->PlayImpact(Hit.Shake, Hit.Modifier, Hit.ShakeScale);
 	}
-	bConfirmed = true;
-	Freeze(Hit.HitStop);
+	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Impact(*this, Resolved);
+	OnResolvedHit.Broadcast(Resolved);
+	Victim->OnResolvedHit.Broadcast(Resolved);
 	OnHit.Broadcast(Other, Hit.Damage);
 	return true;
 }
@@ -588,9 +633,10 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	{
 		if (FreezeStarted == GFrameCounter) return;
 		Character->GetMesh()->bPauseAnims = true;
-		if (FreezeRemaining > Delta + UE_SMALL_NUMBER)
+		const double Left = FrozenUntil - GetWorld()->GetAudioTimeSeconds();
+		if (Left > 1.e-6)
 		{
-			FreezeRemaining -= Delta;
+			FreezeRemaining = float(Left);
 			return;
 		}
 		Thaw();
@@ -671,6 +717,8 @@ FString UGhostCombatComponent::DebugString() const
 		Windows += TEXT(" ") + UEnum::GetValueAsString(Pending.Technique);
 	if (CanCounter()) Windows += FString::Printf(TEXT(" COUNTER %.2f"), CounterRemaining);
 	if (bWasAir) Windows += FString::Printf(TEXT(" air %d/3 + %d/2"), AirHits, AirVolleys);
+	const auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>();
+	Windows += FString::Printf(TEXT(" window %d slide %.0fcm time %.2fx"), LastWindow, LastPush, Time ? Time->Rate() : 1.f);
 	return FString::Printf(TEXT("%s f%.1f | %s %.0fms | %s%s%s | stun %.2f stop %.2f"),
 		*CurrentMove().ToString(), Frame, *UEnum::GetValueAsString(Pending.Input), Pending.Remaining*1000,
 		*Windows, bConfirmed ? TEXT(" HIT") : TEXT(""), bAirDodged ? TEXT(" air dodge used") : TEXT(""),

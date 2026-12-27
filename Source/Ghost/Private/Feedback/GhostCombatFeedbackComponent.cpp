@@ -8,7 +8,8 @@
 #include "GameFramework/GameplayCameraRigComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "GameFramework/WorldSettings.h"
+#include "Feedback/GhostCombatTime.h"
+#include "Combat/GhostCombatComponent.h"
 #include "Ghost/Ghost.h"
 #include "Characters/GhostCharacter.h"
 #include "Feedback/GhostPerfectDodgeCameraModifier.h"
@@ -123,19 +124,8 @@ void UGhostCombatFeedbackComponent::PlayPerfectDodge(const FGhostPerfectDodgeSet
 	auto* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
 	if (!Player || !Player->IsLocalPlayerController()) return;
 
-	// Both effects use game seconds, including the slow portion of the FOV pulse.
-	EndSlowMotion();
-	UWorld* World = GetWorld();
-	if (Settings.SlowMoSeconds > 0.f && Settings.TimeDilation > 0.f && Settings.TimeDilation < 1.f)
-	{
-		AWorldSettings* WorldSettings = World->GetWorldSettings();
-		SlowWorld = WorldSettings;
-		OriginalTimeDilation = WorldSettings->TimeDilation;
-		AppliedTimeDilation = WorldSettings->SetTimeDilation(OriginalTimeDilation * Settings.TimeDilation);
-		World->GetTimerManager().SetTimer(SlowMotionTimer, this, &UGhostCombatFeedbackComponent::EndSlowMotion,
-			Settings.SlowMoSeconds, false);
-	}
-
+	if (auto* Combat = Pawn->FindComponentByClass<UGhostCombatComponent>())
+		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Dodge(*Combat, Settings);
 	PulseFOV(Settings.FOVBoost, Settings.FOVSeconds);
 }
 
@@ -160,13 +150,8 @@ void UGhostCombatFeedbackComponent::PulseFOV(float Degrees, float Seconds, float
 
 void UGhostCombatFeedbackComponent::EndSlowMotion()
 {
-	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(SlowMotionTimer);
-	// Another system may have taken control of time dilation since this dodge began.
-	if (SlowWorld.IsValid() && SlowWorld->TimeDilation == AppliedTimeDilation)
-	{
-		SlowWorld->SetTimeDilation(OriginalTimeDilation);
-	}
-	SlowWorld.Reset();
+	if (auto* World = GetWorld())
+		if (auto* Time = World->GetSubsystem<UGhostCombatTime>()) Time->Cancel(GetOwner());
 }
 
 void UGhostCombatFeedbackComponent::RemoveFOVPulse()

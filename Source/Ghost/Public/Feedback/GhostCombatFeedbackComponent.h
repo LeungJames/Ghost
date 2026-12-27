@@ -9,7 +9,6 @@
 
 class AController;
 class APawn;
-class AWorldSettings;
 class UCameraRigAsset;
 class UCameraShakeAsset;
 class UGameplayCameraRigComponent;
@@ -59,10 +58,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UGhostPerfectDodgeCameraModifier> FOVPulse;
 
-	TWeakObjectPtr<AWorldSettings> SlowWorld;
-	float OriginalTimeDilation = 1.f;
-	float AppliedTimeDilation = 1.f;
-	FTimerHandle SlowMotionTimer;
 	FTimerHandle FOVPulseTimer;
 
 	UFUNCTION()

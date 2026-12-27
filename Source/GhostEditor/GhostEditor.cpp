@@ -3,6 +3,7 @@
 #include "Misc/CoreDelegates.h"
 
 bool BuildGhostClashFX();
+bool BuildGhostPresentation();
 bool BuildGhostKatanaSkills();
 bool BuildGhostArsenalSkills();
 bool BuildGhostArsenal();
@@ -23,6 +24,13 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
+			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostPresentation();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildCombatPresentation %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		ClashCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildClashFX"),
 			TEXT("Create missing clash feedback assets, keeping existing tuning."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -91,6 +99,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> PresentationCommand;
 	TUniquePtr<FAutoConsoleCommand> ClashCommand;
 	TUniquePtr<FAutoConsoleCommand> SkillsCommand;
 	TUniquePtr<FAutoConsoleCommand> ArenaCommand;

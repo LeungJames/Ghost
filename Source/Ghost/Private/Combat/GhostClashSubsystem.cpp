@@ -5,6 +5,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Combat/GhostPoiseComponent.h"
+#include "Feedback/GhostCombatTime.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -153,6 +154,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	bCounterLeft = FMath::Abs(Side) > 5. ? Side < 0. : Contact.SlashDirection.Dot(Right) > 0.;
 	const auto Settings = ActiveSet->PerfectClash;
 	CounterRemaining = Settings.CounterSeconds;
+	const bool bHadArmor = Enemy.Poise && !Enemy.Poise->IsBroken();
 	if (Enemy.Poise)
 	{
 		FGhostHitWindow Cost;
@@ -168,5 +170,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	// InterruptMove thaws the previous action. Freeze only after any stagger transition.
 	Enemy.Freeze(Settings.HitStop);
 	Freeze(Settings.HitStop);
+	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
+		Time->Clash(*this, bHadArmor && Enemy.Poise->IsBroken());
 	OnPerfectClash.Broadcast(Contact);
 }
