@@ -1,0 +1,56 @@
+#include "Modules/ModuleManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/CoreDelegates.h"
+
+bool BuildGhostCameraAssets();
+bool BuildGhostEnemyAssets();
+bool BuildGhostGymAssets();
+bool BuildGhostCombatAssets();
+bool BuildGhostBoneAssets();
+bool BuildGhostEclipseAssets();
+namespace GhostEffectsAssets { bool Upgrade(); }
+
+class FGhostEditorModule final : public IModuleInterface
+{
+public:
+	virtual void StartupModule() override
+	{
+		EclipseCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildEclipseGym"),
+			TEXT("Create the Eclipse training arena from the project FBX and shader sources."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostEclipseAssets();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildEclipseGym %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BoneCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildBoneImpact"),
+			TEXT("Create the combat post-process graph and configure impact profiles."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostBoneAssets();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildBoneImpact %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		UpgradeCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.UpgradeCombat"),
+			TEXT("Install missing combat effects and strike assets. Run on an unloaded project."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = GhostEffectsAssets::Upgrade();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.UpgradeCombat %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		// Explicit opt-in only. Existing tuning and map packages are never generated on editor startup.
+		Command = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombat"),
+			TEXT("Create the combat starter assets in an unloaded project."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool bSuccess = BuildGhostCameraAssets() && BuildGhostCombatAssets()
+					&& BuildGhostEnemyAssets() && BuildGhostGymAssets();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildCombat %s"), bSuccess ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+	}
+
+private:
+	TUniquePtr<FAutoConsoleCommand> EclipseCommand;
+	TUniquePtr<FAutoConsoleCommand> BoneCommand;
+	TUniquePtr<FAutoConsoleCommand> UpgradeCommand;
+	TUniquePtr<FAutoConsoleCommand> Command;
+};
+IMPLEMENT_MODULE(FGhostEditorModule, GhostEditor)

@@ -13,6 +13,10 @@ Content/Developers/
 Content/Collections/
 /Content/Katana_Animations/
 
+# Local model sources and generated audio intermediates
+/SourceArt/
+/Tools/Audio/Waves/
+
 # IDEs, project generators and local MCP clients
 .vs/
 .vsconfig
@@ -40,6 +44,8 @@ Content/Collections/
 *.bak
 *.md
 *.py
+!Tools/Audio/*.py
+!Tools/Eclipse/Blender/*.py
 *.ps1
 *.png
 *.jpg

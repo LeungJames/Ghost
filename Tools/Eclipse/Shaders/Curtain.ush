@@ -1,0 +1,9 @@
+float3 p = float3(Pos);
+float d=length(p.xy-Fighter.xy);
+float fade=(1-smoothstep(0,155,d))*(1-smoothstep(25,310,p.z));
+float u = p.x+p.y;
+float stripe = pow(saturate(.5+.5*cos(u*.19)),32);
+float spot = pow(saturate(.5+.5*cos(.11*p.z+.05*u-2*Clock)),12);
+float accent = .12+.42*stripe+.08*spot+.24*exp(-abs(p.z-65)*.3);
+Visibility = fade * accent;
+return float3(1.24,.027,.045);

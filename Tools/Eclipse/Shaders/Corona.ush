@@ -1,0 +1,61 @@
+// Directional skydome. Project the corona into its own tangent frame so
+// it stays circular and distant during the approach and the aerial camera.
+struct Clouds
+{
+    float hash(float2 x)
+    {
+        float3 p = frac(float3(x.xyx)*float3(.1031,.1030,.0973));
+        p += dot(p,p.yzx+33.33);
+        return frac((p.x+p.y)*p.z);
+    }
+    float noise(float2 p)
+    {
+        float2 i=floor(p), f=frac(p);
+        f=f*f*(3-2*f);
+        return lerp(lerp(hash(i),hash(i+float2(1,0)),f.x),
+            lerp(hash(i+float2(0,1)),hash(i+1),f.x),f.y);
+    }
+    float mist(float2 p)
+    {
+        float v=0, a=.52;
+        [unroll] for(int j=0;j<5;++j)
+        {
+            v+=a*noise(p);
+            p=mul(float2x2(1.65,1.19,-1.19,1.65),p)+7.61;
+            a*=.51;
+        }
+        return v;
+    }
+};
+Clouds n;
+float3 ray = -normalize(float3(Eye));
+float3 sun = normalize(float3(.42262,-.90631,.125));
+float2 q = float2(dot(ray,float3(.90631,.42262,0)),dot(ray,cross(sun,float3(.90631,.42262,0))));
+float r = length(ray-sun);
+float horizon = pow(saturate(1-abs(ray.z)*1.45),3);
+float2 coord = ray.xy*3.1 + ray.zz*float2(7.0,4.6);
+float noiseA = n.mist(coord + float2(Clock*.007,0));
+float noiseB = n.mist(3*coord + noiseA*3.5 + float2(-Clock*.013,.32));
+float cirrus = pow(saturate(noiseA*.9+noiseB*.5),3);
+float3 col = lerp(float3(.004,.0025,.012),float3(.115,.005,.022),horizon);
+col += float3(.36,.007,.022)*cirrus*(.17+horizon);
+col += float3(.14,.019,.028)*exp(-abs(ray.z+.01)*26.0);
+float2 star = (ray.xy+ray.z*float2(1.37,-.6))*136;
+float grain = n.hash(floor(star));
+col += float3(.92,.60,.55)*smoothstep(.968,1,grain)*saturate(1-length(frac(star)-.5)*7.5)*(.28+.72*pow(1-horizon,.3));
+float radius = .093;
+float2 unit = q / max(.0001,length(q));
+float plumes = n.mist(unit*6.9+float2(Clock*.032,r*13.0));
+float sparks = n.noise(unit*47+Clock*.06);
+float d = r - radius;
+float3 flare = float3(1,.048,.012);
+col += flare*(.20+cirrus*.26)*exp(-abs(d)*7.2);
+col += float3(.56,.043,.028)*pow(saturate(plumes+.13),2)*exp(-abs(d)*(18+sparks*30));
+col += float3(.32,.011,.007)*exp(-abs(q.y)*160)*exp(-r*2)*saturate(dot(ray,sun));
+float3 dark = float3(.003,.001,.007)+float3(.015,.001,.003)*pow(saturate(r/radius),3);
+col = lerp(dark,col,smoothstep(-.0007,.0007,d));
+float arc = (1.35+plumes*2.5+sparks*.6)*(1.05-.38*unit.x);
+col += flare * arc * exp(-abs(d)*410);
+col += float3(1,.43,.19)*arc*exp(-abs(d)*1280);
+col += float3(2.4,.85,.44)*exp(-length(q-float2(-.076,-.054))*84)*saturate(dot(ray,sun));
+return col;

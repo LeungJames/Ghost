@@ -1,0 +1,58 @@
+// Units are cm. Distance ticks are on the two exercise axes, not a full grid.
+struct Inlay
+{
+    float stripe(float d,float w,float aa){return saturate((w+.5*aa-abs(d))/aa);}
+    float tick(float2 p,float aa)
+    {
+        float d = abs(frac(p.x*.01+.5)-.5)*100;
+        float major = 1-step(1.5,abs(frac(p.x/500+.5)-.5)*500);
+        return stripe(d,.46+.36*major,aa)*(1-smoothstep(6+8*major,7+8*major,abs(p.y)));
+    }
+    float ring(float2 p, float3 source, float strength)
+    {
+        float d = length(p-source.xy) - source.z;
+        return strength*(exp(-abs(d)*.48)+.5*exp(-abs(d+12)*.24)+.16*exp(-abs(d+30)*.15));
+    }
+    float hash(float2 p)
+    {
+        float3 v=frac(p.xyx*.1031);
+        v+=dot(v,v.yzx+19.19);
+        return frac((v.x+v.y)*v.z);
+    }
+};
+Inlay m;
+float2 p = float3(Pos).xy;
+float r=length(p);
+float aa=clamp(length(fwidth(p))*.56,.18,5.0);
+float bounds = max(abs(p.x),abs(p.y));
+float edge = Fighter.z-bounds;
+float2 wall = float2(min(abs(p.x),abs(p.y)),edge-23.0);
+float local = 1-smoothstep(150,470,length(Fighter.xy-p));
+float frame = m.stripe(edge-7,1,aa)+m.stripe(edge-16,.3,aa)+m.tick(wall,aa);
+float ticks = m.tick(p,aa)+m.tick(p.yx,aa);
+ticks += .21*(m.stripe(p.y,.19,aa)+m.stripe(p.x,.19,aa))*smoothstep(60,280,r);
+float angle = atan2(p.y,p.x);
+float dial = m.stripe(r-345,.64,aa)+m.stripe(r-351,.29,aa)+m.stripe(r-714,.81,aa)+m.stripe(r-727,.34,aa);
+dial += (1-smoothstep(.05,.14,abs(sin(angle*90)))) * m.stripe(r-721,3.5,aa);
+float wave = m.ring(p,PulseA,Life.x)+m.ring(p,PulseB,Life.y)+m.ring(p,PulseC,Life.z);
+float2 noiseUV = mul(float2x2(.88,.48,-.48,.88),p);
+float metal = m.hash(floor(noiseUV*float2(.018,1.64)));
+float2 seam = abs(frac(p/600.+.5)-.5)*600.;
+float plate = 1-.35*m.stripe(min(seam.x,seam.y),.15,aa);
+float view = pow(1-saturate(float3(Eye).z),4);
+float gloss = saturate((.52+.48*sin(p.y*.075+p.x*.156+metal*1.5))*view);
+float3 silver = float3(.33,.42,.52);
+float3 glint = silver*(dial*.36+ticks*.51)+frame*lerp(silver,float3(3.1,.026,.035),local);
+glint += float3(.11,.004,.009)*local*exp(-max(0,edge)*.027);
+glint += wave*float3(2.2,.16,.14)+pow(saturate(wave),4)*float3(1.4,2.5,3.1);
+glint += float3(.002,.003,.006)*(1+gloss);
+float feather=saturate(1-abs(dot(normalize(float3(Eye).xy+float2(.000001,0)),float2(.90631,.42262)))*9);
+glint += float3(.022,.003,.001)*feather*(.1+gloss)*(.25+metal*.75);
+Albedo = float3(.004,.009,.019)*(.72+metal*.30)*plate;
+Rough = .152+metal*.065+wave*.14;
+Bump = normalize(float3(.004*(metal-.5)+.055*ddx(wave),.004*(metal-.5)+.055*ddy(wave),1));
+float2 st = float2(Coords.x,1-Coords.y);
+st += float2(ddx(wave),ddy(wave))*.038 + (metal-.5)*.0017;
+float3 reflected = Texture2DSampleLevel(Glass, GlassSampler, clamp(st,.001,.999), 0).rgb;
+return glint + min(reflected,4.0) * (.22-.13*view) * float3(.61,.89,1)
+    * (1 - .65*saturate(8*(reflected.r-reflected.g*3))*(1-smoothstep(.8,2.5,reflected.r)));

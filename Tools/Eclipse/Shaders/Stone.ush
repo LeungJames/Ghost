@@ -1,0 +1,9 @@
+float3 p = float3(Pos);
+float h = length(p.xy);
+float grain = frac(sin(dot(floor(p*.068),float3(13.7,17.1,5.7)))*56.59);
+float mist = smoothstep(4100,15500,h);
+float fresnel = pow(1-abs(dot(normalize(float3(Eye)),normalize(float3(Norm)))),2);
+Albedo = StoneTint*(.68+.34*grain);
+float3 ash = float3(.006,.003,.008)+float3(.115,.006,.009)*mist;
+float foot = 1-smoothstep(-1100,1700,p.z);
+return ash + fresnel*float3(.042,.011,.021)+foot*float3(.089,.005,.011);
