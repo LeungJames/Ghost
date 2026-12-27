@@ -45,6 +45,7 @@ class GHOST_API AGhostCharacter : public ACharacter
 	TObjectPtr<class UInputMappingContext> CombatInput;
 
 	FTransform SheathedTransform;
+	FTransform SheathGrip;
 	FVector CombatDirection = FVector::ZeroVector;
 	void StopMoveInput();
 	void SampleMoveInput();
@@ -112,6 +113,7 @@ public:
 	virtual void BeginPlay() override;
 	virtual void PawnClientRestart() override;
 	void SetKatanaVisible(bool bVisible);
+	void StowSheath(float Weight);
 	void SetBladeDrawn(bool bDraw, const FTransform& Grip);
 	UStaticMeshComponent* GetSword() const { return Sword; }
 	FVector GetCombatDirection() const { return CombatDirection; }

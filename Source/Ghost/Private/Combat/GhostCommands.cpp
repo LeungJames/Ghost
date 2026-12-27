@@ -91,9 +91,16 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	if (bAir && (Command == C::Launch || (Command == C::Dodge && bAirDodged))) return;
 	if (Chain && Chain->Pulling())
 	{
-		if (Command != C::Dodge) return;
-		Chain->Cancel();
-		SetHang(0);
+		if (Command == C::Dodge)
+		{
+			Chain->Cancel();
+			Pending = {};
+			bShootDown = false;
+			SetHang(0);
+		}
+		else if (bAutomatic || !Chain->CanBufferAttack() ||
+			(Command != C::Light && Command != C::Heavy && Command != C::Shoot) ||
+			(bAir && Command == C::Light && !HasAirStrikeRemaining())) return;
 	}
 	if (Approach && Approach->Running())
 	{
@@ -162,7 +169,8 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 bool UGhostCombatComponent::Consume(float From)
 {
 	using namespace GhostCommands;
-	if (Pending.Input == C::None || IsFrozen() || IsStunned()) return false;
+	// A late tap belongs to the arrival, never to the flight itself.
+	if (Pending.Input == C::None || IsFrozen() || IsStunned() || (Chain && Chain->Pulling())) return false;
 	if (Pending.bOnLanding && !Movement->IsMovingOnGround()) return false;
 	const bool bAir = Movement->IsFalling();
 	FName Next;

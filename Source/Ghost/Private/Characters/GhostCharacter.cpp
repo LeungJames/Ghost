@@ -121,6 +121,7 @@ AGhostCharacter::AGhostCharacter()
 void AGhostCharacter::BeginPlay()
 {
 	SheathedTransform = Sword->GetRelativeTransform();
+	SheathGrip = Sheath->GetRelativeTransform();
 	Super::BeginPlay();
 }
 
@@ -128,6 +129,29 @@ void AGhostCharacter::SetKatanaVisible(bool bVisible)
 {
 	Sword->SetVisibility(bVisible);
 	Sheath->SetVisibility(bVisible);
+}
+
+void AGhostCharacter::StowSheath(float Weight)
+{
+	if (Weight <= 0.f || !Sheath->IsVisible())
+	{
+		Sheath->SetRelativeTransform(SheathGrip);
+		return;
+	}
+
+	// Free hand_l for the tether. Follow the waist as the torso pitches into the
+	// dive, then blend back to the animated hand for the next draw.
+	const FVector Waist = GetMesh()->GetSocketLocation(TEXT("pelvis"));
+	const FVector Spine = (GetMesh()->GetSocketLocation(TEXT("spine_03")) - Waist).GetSafeNormal();
+	const FVector Side = GetActorRightVector();
+	const FVector Forward = Side.Cross(Spine).GetSafeNormal();
+	const FVector Mount = Waist - Side*19. + Forward*8. + Spine*3.;
+	const FQuat Rotation = FRotationMatrix::MakeFromZX(-Forward - Side*.12 - Spine*.24, Spine).ToQuat();
+	const auto Hand = GetMesh()->GetSocketTransform(TEXT("hand_l"));
+	const FTransform AtHip(Rotation, Mount, Hand.GetScale3D() * SheathGrip.GetScale3D());
+	FTransform Pose;
+	Pose.Blend(SheathGrip, AtHip.GetRelativeTransform(Hand), Weight);
+	Sheath->SetRelativeTransform(Pose);
 }
 
 void AGhostCharacter::SetBladeDrawn(bool bDraw, const FTransform& Grip)

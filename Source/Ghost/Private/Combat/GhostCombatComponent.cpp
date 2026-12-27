@@ -313,6 +313,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 				Feedback->PlayPerfectDodge(Set->PerfectDodge);
 		}
 		if (bAir) bAirDodged = true;
+		if (Chain) Chain->Cancel();
 		SetHang(0);
 		SetDrawn(false);
 		Target.Reset();
@@ -399,6 +400,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 
 void UGhostCombatComponent::InterruptMove()
 {
+	if (Chain) Chain->Cancel();
 	ResetDirection();
 	ClearCounter();
 	Thaw();
@@ -658,6 +660,13 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			Victim->SetHang(.38f, 15.f);
 			Target = Victim->Character;
 		}
+		else if (Active->Action == EGhostAction::AirStrike && Chain && Chain->IsAnchor(Victim->Character.Get()) &&
+			Movement->IsFalling() && Target.Get() == Other)
+		{
+			// A grounded boss supports only the attacker's juggle. Never lift or stall the boss.
+			if (HasAirStrikeRemaining() && !Victim->Health->IsDead()) SetHang(.48f, 25.f);
+			else ReleaseJuggle();
+		}
 		else if (Active->Action == EGhostAction::AirStrike && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
 			// A late tap or weapon swap can spend the last strike on a chain opener.
@@ -797,7 +806,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		Thaw();
 		Delta = 0.f;
 	}
-	if (Chain && Chain->Pulling()) Chain->Advance(*this,Delta);
+	if (Chain) Chain->Advance(*this,Delta);
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
 	if (CounterRemaining > 0.f && Delta > 0.f &&
 		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= 0.f) ClearCounter();

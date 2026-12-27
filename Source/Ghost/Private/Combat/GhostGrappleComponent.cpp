@@ -1,6 +1,11 @@
 #include "Combat/GhostGrappleComponent.h"
 
 #include "Characters/GhostCharacter.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostThreat.h"
 #include "Combat/GhostCombatComponent.h"
@@ -14,6 +19,50 @@
 #include "../Feedback/GhostSurfaceBatch.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
+
+namespace GhostChain
+{
+	constexpr float Windup = .055f;
+	constexpr float CatchTime = .17f;
+
+	FVector HookPoint(const ACharacter& Body, bool bLarge)
+	{
+		if (!bLarge) return Body.GetMesh()->GetSocketLocation(TEXT("spine_04"));
+		return Body.GetActorLocation() + FVector::UpVector * (.56f * Body.GetSimpleCollisionHalfHeight());
+	}
+
+	// Sample only the gesture within each clip. Distance changes travel time, not the
+	// point at which the arm straightens, the line tightens or the fighter lets go.
+	void Pose(ACharacter& Body, TWeakObjectPtr<UAnimMontage>& Track, UAnimSequence* Clip, float Key)
+	{
+		auto* Anim = Body.GetMesh()->GetAnimInstance();
+		if (!Anim || !Clip) return;
+		if (!Track.IsValid())
+		{
+			Track = Anim->PlaySlotAnimationAsDynamicMontage(Clip,TEXT("DefaultSlot"),.055f,.09f,1.f,1,0.f);
+			if (!Track.IsValid()) return;
+			Anim->Montage_SetPlayRate(Track.Get(),0.f);
+		}
+		Anim->Montage_SetPosition(Track.Get(), Key / float(Clip->GetSamplingFrameRate().AsDecimal()));
+	}
+
+	void Release(ACharacter* Body, TWeakObjectPtr<UAnimMontage>& Track)
+	{
+		if (Body && Track.IsValid())
+			if (auto* Anim = Body->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.09f,Track.Get());
+		Track.Reset();
+	}
+}
+
+UGhostGrappleComponent::UGhostGrappleComponent()
+{
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> CastClip(TEXT("/Game/Combat/Animations/AS_Arcane_skill6"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> FlyClip(TEXT("/Game/AnimationPacks/InsaneGunner/Animations/Gun_front_jump_shoot_rolling_Inplace"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> DragClip(TEXT("/Game/AnimationPacks/MartialArtsFightGame/Animations/Volume2/hit_light_blow"));
+	CastAndReel = CastClip.Object;
+	Vault = FlyClip.Object;
+	DragReaction = DragClip.Object;
+}
 
 float UGhostGrappleComponent::Cooldown() const
 {
@@ -39,7 +88,9 @@ bool UGhostGrappleComponent::TryLaunch()
 	bPullSelf = Other->FindComponentByClass<UGhostPoiseComponent>() != nullptr;
 	const FVector Aim = (Other->GetActorLocation()-Hero->GetActorLocation()).GetSafeNormal2D();
 	Stop = bPullSelf ? Hero->GetSimpleCollisionRadius()+Other->GetSimpleCollisionRadius()+FMath::Max(12.f,C->SelectedSet()->ChaseGap) : 120.f;
-	if (Hero->GetDistanceTo(Other)<Stop-15.f || Aim.IsNearlyZero()) return false;
+	const float Distance = Hero->GetHorizontalDistanceTo(Other);
+	if ((!bPullSelf && Hero->GetDistanceTo(Other)<Stop-15.f) || Aim.IsNearlyZero()) return false;
+	if (bPullSelf) Stop = FMath::Min(Stop,Distance);
 	C->FinishMove(false);
 	C->Pending = {};
 	C->ClearCounter();
@@ -51,7 +102,11 @@ bool UGhostGrappleComponent::TryLaunch()
 	Elapsed = 0.f;
 	bCaught = false;
 	Target = Other;
-	Duration = .12f + FMath::Clamp((Hero->GetDistanceTo(Other)-Stop)/3100.f,.115f,.48f);
+	Duration = GhostChain::CatchTime + FMath::Clamp((Distance-Stop)/3100.f,bPullSelf ? .27f : .21f,.48f);
+	AirTarget.Reset();
+	Hero->StopJumping();
+	Hero->ConsumeMovementInputVector();
+	GhostChain::Pose(*Hero, HeroPose, CastAndReel, 74.f);
 	if (bAir)
 	{
 		bAirSpent = true;
@@ -62,12 +117,23 @@ bool UGhostGrappleComponent::TryLaunch()
 	return true;
 }
 
-void UGhostGrappleComponent::Cancel()
+void UGhostGrappleComponent::EndTether()
 {
 	if (!Pulling()) return;
+	GhostChain::Release(Cast<ACharacter>(GetOwner()), HeroPose);
+	GhostChain::Release(Target.Get(), DragPose);
 	if (Surface) Surface->ClearAllMeshSections();
 	Duration = 0.f;
 	Target.Reset();
+}
+
+void UGhostGrappleComponent::Cancel()
+{
+	EndTether();
+	AirTarget.Reset();
+	// An execution or knockdown can take the slot before another combat tick.
+	if (StowWeight > 0.f) CastChecked<AGhostCharacter>(GetOwner())->StowSheath(0.f);
+	StowWeight = 0.f;
 }
 
 void UGhostGrappleComponent::Reset()
@@ -80,10 +146,21 @@ void UGhostGrappleComponent::Reset()
 
 void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 {
+	if (!Pulling() && StowWeight <= 0.f) return;
+	StowWeight = FMath::FInterpConstantTo(StowWeight, Pulling() ? 1.f : 0.f, Delta, 14.f);
+	CastChecked<AGhostCharacter>(GetOwner())->StowSheath(StowWeight);
+	if (!Pulling()) return;
+
 	auto* Other = Target.Get();
 	auto* Enemy = Other ? Other->FindComponentByClass<UGhostCombatComponent>() : nullptr;
 	auto* Hero = C.Character.Get();
-	auto Abort = [&] { Cancel(); C.SetHang(0.f); };
+	auto Abort = [&]
+	{
+		Cancel();
+		C.Pending = {};
+		C.bShootDown = false;
+		C.SetHang(0.f);
+	};
 	if (!Enemy || FGhostThreat::IsSpecialAttack(Other) || Enemy->Health->IsDead() || UGhostExecutionComponent::Protected(Other) ||
 		C.IsStunned() || Hero->GetDistanceTo(Other)>Range+50.f ||
 		(C.Targeting->GetLockedTarget() && C.Targeting->GetLockedTarget()!=Other)) return Abort();
@@ -91,13 +168,27 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	Q.AddIgnoredActor(Other);
 	if (GetWorld()->LineTraceTestByChannel(Hero->GetActorLocation(),Other->GetActorLocation(),ECC_Visibility,Q)) return Abort();
 	Elapsed += Delta;
-	if (FApp::CanEverRender()) Draw(*Hero,*Other);
-	if (Elapsed < .12f) return;
+	if (Elapsed <= GhostChain::CatchTime)
+	{
+		GhostChain::Pose(*Hero, HeroPose, CastAndReel, 74.f + 8.f * Elapsed / GhostChain::CatchTime);
+		if (FApp::CanEverRender() && Elapsed > GhostChain::Windup) Draw(*Hero,*Other);
+		return;
+	}
 	const bool bAir = C.Movement->IsFalling();
 	if (!bCaught)
 	{
 		bCaught = true;
-		if (!bPullSelf)
+		GhostFeedback::Sound(Hero,TEXT("IceBreak"),GhostChain::HookPoint(*Other,bPullSelf),.31f,1.26f);
+		Departure = (bPullSelf ? Hero : Other)->GetActorLocation();
+		if (bPullSelf)
+		{
+			GhostFeedback::Sound(Hero,TEXT("Wind"),Departure,.38f,1.29f);
+			GhostChain::Release(Hero, HeroPose);
+			bAirSpent = true;
+			C.Movement->SetMovementMode(MOVE_Falling);
+			C.SetHang(Duration - Elapsed + .05f);
+		}
+		else
 		{
 			ImmuneUntil.Add(Other,GetWorld()->GetTimeSeconds()+Resistance);
 			Enemy->InterruptMove();
@@ -111,17 +202,43 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 		}
 	}
 	auto& Mover = bPullSelf ? *Hero : *Other;
-	FVector Gap = Other->GetActorLocation()-Hero->GetActorLocation()-Hero->GetActorForwardVector()*Stop;
-	if (!bAir && (bPullSelf || !Enemy->Movement->IsFalling())) Gap.Z = 0.;
-	if (bPullSelf && bAir) Gap.Z = FMath::Min(0.,Gap.Z);
-	const FVector Step = Gap*(bPullSelf ? 1. : -1.)*FMath::Min(1.f,Delta/FMath::Max(.001f,Duration-Elapsed+Delta));
-	if (!UGhostApproachComponent::SafeStep(Mover,Step,Mover.GetCharacterMovement()->IsMovingOnGround())) return Abort();
-	if (Elapsed < Duration) return;
-	Cancel();
-	if (bAir)
+	const float T = FMath::Clamp((Elapsed-GhostChain::CatchTime)/(Duration-GhostChain::CatchTime),0.f,1.f);
+	const FVector StandOff = Hero->GetActorForwardVector() * Stop;
+	FVector Destination;
+	if (bPullSelf)
+	{
+		GhostChain::Pose(*Hero, HeroPose, Vault, 7.f + 15.f * T);
+		// The capsule travels with the leap. Finish at chest height, leaving the
+		// grounded target untouched. The crest adds lift even at point-blank range.
+		const FVector Aim = UGhostTargetingComponent::AimPoint(*Other) - StandOff;
+		Destination = FMath::Lerp(Departure, Aim, FMath::SmoothStep(0.f,1.f,T));
+		Destination.Z = FMath::Lerp(Departure.Z,Aim.Z,T) + 4.f*T*(1.f-T)*76.f;
+	}
+	else
+	{
+		GhostChain::Pose(*Hero, HeroPose, CastAndReel, 82.f + 13.f * T);
+		GhostChain::Pose(*Other, DragPose, DragReaction, 1.f + 14.f * T);
+		Destination = FMath::Lerp(Departure, Hero->GetActorLocation()+StandOff, FMath::SmoothStep(0.f,1.f,T));
+		if (!bAir && Enemy->Movement->IsMovingOnGround()) Destination.Z = Other->GetActorLocation().Z;
+	}
+	if (!UGhostApproachComponent::SafeStep(Mover,Destination-Mover.GetActorLocation(),Mover.GetCharacterMovement()->IsMovingOnGround()))
+		return Abort();
+	if (Elapsed < Duration)
+	{
+		if (FApp::CanEverRender()) Draw(*Hero,*Other);
+		return;
+	}
+	// On success the scabbard can blend back into the next attack.
+	EndTether();
+	if (bPullSelf)
+	{
+		AirTarget = Other;
+		C.SetHang(.36f);
+	}
+	else if (bAir)
 	{
 		C.SetHang(.19f);
-		if (!bPullSelf) Enemy->SetHang(.22f);
+		Enemy->SetHang(.22f);
 	}
 	GhostFeedback::Sound(Hero,TEXT("MorphIce"),Mover.GetActorLocation(),.45f,1.16f);
 }
@@ -141,16 +258,30 @@ void UGhostGrappleComponent::Draw(ACharacter& Hero,ACharacter& Other)
 	}
 	GhostSlash::FBatch Ink, Glow;
 	const FVector Start = Hero.GetMesh()->GetSocketLocation(TEXT("hand_l"));
-	const FVector End = FMath::Lerp(Start,UGhostTargetingComponent::AimPoint(Other), FMath::Clamp(Elapsed/.12f,0.f,1.f));
+	const float Reach = FMath::Clamp((Elapsed-GhostChain::Windup)/(GhostChain::CatchTime-GhostChain::Windup),0.f,1.f);
+	const FVector End = FMath::Lerp(Start,GhostChain::HookPoint(Other,bPullSelf),Reach);
 	const FVector Dir = (End-Start).GetSafeNormal();
-	const FVector Normal = Hero.GetActorRightVector();
-	const FVector Up = Dir.Cross(Normal);
+	const FVector Up = Dir.Cross(Hero.GetActorRightVector()).GetSafeNormal();
+	const FVector Normal = Up.Cross(Dir);
 	const int32 N = FMath::Clamp(FMath::CeilToInt((End-Start).Size()/13.),1,132);
-	const FLinearColor Pale(.68f,.91f,1.f), Iron(.025f,.034f,.057f);
+	const FLinearColor Pale(.68f,.91f,1.f), Iron(.025f,.034f,.057f), Frost(.08f,.55f,1.f);
+	const float Snap = FMath::Clamp((Elapsed - GhostChain::CatchTime)/.13f, 0.f, 1.f);
+	const float Tension = FMath::SmoothStep(.75f,1.f,Reach);
+	// A tightening line and a single returning pulse make contact readable.
+	Glow.Halo(Start,Normal*16.,Up*16.,Frost,.58f);
+	Glow.Ring(Start+Dir*5.,Normal,Up,7.f+Reach*2.f,1.2f,Frost,Pale,.72f);
+	if (bCaught)
+	{
+		Glow.Ring(End-Dir*12.,Normal,Up,9.f+Snap*32.f,3.f,Frost,Pale,1.f-Snap);
+		Glow.Star(End-Dir*12.,Up*55.,Normal*6.,Pale,1.f-Snap);
+		Glow.Star(End-Dir*12.,Normal*44.,Up*4.,Pale,1.f-Snap);
+	}
 	for (int32 I=0; I<N; ++I)
 	{
 		const float T = (I+.5f)/N;
-		const FVector At = FMath::Lerp(Start,End,T)-Up*(FMath::Sin(T*UE_PI)*(6.f+12.f*(1.f-FMath::Min(1.f,Elapsed/.18f))));
+		const FVector At = FMath::Lerp(Start,End,T)-Up*(FMath::Sin(T*UE_PI)*(1.5f+10.f*(1.f-Tension)));
+		const float Pulse = Tension * (1.f-Snap) * FMath::Max(0.f,1.f-7.f*FMath::Abs(T+Snap-1.f));
+		if (Pulse > 0.f) Glow.Star(At,Dir*18.,Up*6.,Frost,Pulse);
 		const FVector Y = (I%2 ? Normal : Up);
 		for (int32 J=0; J<=12; ++J)
 		{
@@ -168,7 +299,7 @@ void UGhostGrappleComponent::Draw(ACharacter& Hero,ACharacter& Other)
 		Glow.Star(Hook,Dir*24+Normal*(S*14),Up*7,Pale,1.f);
 		Glow.Star(Hook+Dir*13,Dir*9-Normal*(S*10),Up*6,Pale,1.f);
 	}
-	Glow.Halo(End,Normal*28,Up*28,Pale,.84f);
+	Glow.Halo(End,Normal*21.,Up*21.,Pale,.67f);
 	Ink.Apply(Surface,0);
 	Glow.Apply(Surface,1);
 }
