@@ -91,7 +91,7 @@ template<class T> static T* GetDistribution(UObject* Module, const TCHAR* Name, 
 	return P->ContainerPtrToValuePtr<T>(Module);
 }
 
-static UNiagaraSystem* CreateSparks(const FString& Name, float Scale, FLinearColor Color)
+UNiagaraSystem* CreateSparks(const FString& Name, float Scale, FLinearColor Color)
 {
 	const FString Path = TEXT("/Game/Combat/FX/Niagara/NS_") + Name;
 	if (FPackageName::DoesPackageExist(Path)) return Load<UNiagaraSystem>(Path);

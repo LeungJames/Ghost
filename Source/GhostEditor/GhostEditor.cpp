@@ -19,11 +19,19 @@ bool BuildGhostBoneAssets();
 bool BuildGhostEclipseAssets();
 namespace GhostEffectsAssets { bool Upgrade(); }
 
+bool BuildGhostArcaneFX();
+
 class FGhostEditorModule final : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override
 	{
+		BuildArcaneFXCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildArcaneFX"),
+			TEXT("Migrate obsolete pack notifies and create missing arcane Niagara systems."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostArcaneFX();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildArcaneFX %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
 			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -99,6 +107,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BuildArcaneFXCommand;
 	TUniquePtr<FAutoConsoleCommand> PresentationCommand;
 	TUniquePtr<FAutoConsoleCommand> ClashCommand;
 	TUniquePtr<FAutoConsoleCommand> SkillsCommand;
