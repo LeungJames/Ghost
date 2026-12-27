@@ -4,6 +4,7 @@
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Characters/GhostBossCharacter.h"
+#include "Characters/GhostRivalCharacter.h"
 #include "AI/NavigationSystemBase.h"
 #include "ActorFactories/ActorFactory.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -87,14 +88,15 @@ static bool PopulateGrayGym(UWorld* World, UStaticMesh* Cube)
 	return true;
 }
 
-enum class EGhostGymKind { Training, Eclipse, Boss, Horde };
+enum class EGhostGymKind { Training, Eclipse, Boss, Horde, Rival };
 
 static bool BuildGym(EGhostGymKind Kind)
 {
 	const bool bEclipse = Kind != EGhostGymKind::Training;
 	const bool bBoss = Kind == EGhostGymKind::Boss;
 	const bool bHorde = Kind == EGhostGymKind::Horde;
-	const FString MapPath(bHorde ? TEXT("/Game/Combat/Maps/Lvl_EclipseHorde") : bBoss ? TEXT("/Game/Combat/Maps/Lvl_EclipseBoss")
+	const bool bRival = Kind == EGhostGymKind::Rival;
+	const FString MapPath(bRival ? TEXT("/Game/Combat/Maps/Lvl_EclipseRival") : bHorde ? TEXT("/Game/Combat/Maps/Lvl_EclipseHorde") : bBoss ? TEXT("/Game/Combat/Maps/Lvl_EclipseBoss")
 		: bEclipse ? TEXT("/Game/Combat/Maps/Lvl_EclipseGym") : TEXT("/Game/Combat/Maps/Lvl_CombatGym"));
 	const bool bExisting = FPackageName::DoesPackageExist(MapPath);
 	const bool bRebuild = IsRunningCommandlet() && ((Kind == EGhostGymKind::Eclipse && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildEclipse")))
@@ -130,7 +132,7 @@ static bool BuildGym(EGhostGymKind Kind)
 		: bEclipse ? AGhostEclipseGameMode::StaticClass() : AGhostGymGameMode::StaticClass();
 	if (!(bEclipse ? GhostEclipseAssets::Populate(World, Cube) : PopulateGrayGym(World, Cube))) return false;
 
-	const FVector PlayerPosition(bBoss ? -350 : 0, 0, 100);
+	const FVector PlayerPosition(bBoss ? -350 : bRival ? -300 : 0, 0, 100);
 	auto* Start = World->SpawnActor<APlayerStart>(PlayerPosition, FRotator::ZeroRotator);
 	if (!Start) return false;
 	TArray<FVector> Spawns{PlayerPosition};
@@ -138,7 +140,7 @@ static bool BuildGym(EGhostGymKind Kind)
 	{
 		const FRotator Facing(0,(PlayerPosition-Position).Rotation().Yaw,0);
 		auto* Enemy = World->SpawnActor<AGhostEnemyCharacter>(Type, Position, Facing);
-		if (!Enemy || (bHorde && !Enemy->Combat->MoveSet))
+		if (!Enemy || ((bHorde || bRival) && !Enemy->Combat->MoveSet))
 		{
 			UE_LOG(LogTemp, Error, TEXT("Could not place %s or load its moves"), Label);
 			return false;
@@ -152,6 +154,10 @@ static bool BuildGym(EGhostGymKind Kind)
 		if (!Place(AGhostHordeFighter::StaticClass(), FVector(315,-180,100), TEXT("Vanguard West"))
 			|| !Place(AGhostHordeFighter::StaticClass(), FVector(350,195,100), TEXT("Vanguard East"))
 			|| !Place(AGhostRangedEnemyCharacter::StaticClass(), FVector(890,35,100), TEXT("Ember Caster"))) return false;
+	}
+	else if (bRival)
+	{
+		if (!Place(AGhostRivalCharacter::StaticClass(), FVector(300,0,100), TEXT("Waning Moon"))) return false;
 	}
 	else if (bBoss)
 	{
@@ -201,6 +207,7 @@ static bool BuildGym(EGhostGymKind Kind)
 
 bool BuildGhostGymAssets() { return BuildGym(EGhostGymKind::Training); }
 bool BuildGhostEclipseAssets() { return BuildGym(EGhostGymKind::Eclipse); }
+bool BuildGhostRivalGym() { return BuildGym(EGhostGymKind::Rival); }
 bool BuildGhostBossGym() { return BuildGym(EGhostGymKind::Boss); }
 namespace GhostCombatAssets { bool CreateInputs(); }
 bool BuildGhostHordeMoves();

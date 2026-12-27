@@ -1,4 +1,5 @@
 #include "Training/GhostGymGameMode.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "AI/GhostHordeDirector.h"
 #include "Characters/GhostHordeFighter.h"
@@ -284,7 +285,7 @@ void AGhostGymGameMode::RegisterFighter(AGhostEnemyCharacter& Fighter)
 {
 	Enemies.Add(&Fighter);
 	Fighter.Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostGymGameMode::OnFighterHealthChanged);
-	if (!IsEclipse()) return;
+	if (!IsEclipse() || Fighter.FindComponentByClass<UGhostGuardComponent>()) return;
 	if (Fighter.IsA<AGhostRangedEnemyCharacter>())
 		GhostEclipse::TintArmor(&Fighter, FLinearColor(.045f,.023f,.071f), FLinearColor(.41f,.062f,.011f));
 	else if (Fighter.IsA<AGhostBossCharacter>())

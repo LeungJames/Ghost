@@ -7,6 +7,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
+#include "Characters/GhostRivalCharacter.h"
 #include "Combat/GhostHealthComponent.h"
 #include "AIController.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -30,6 +31,7 @@ namespace GhostEnemy
 	static APawn* GetTarget(const AGhostEnemyCharacter& Enemy)
 	{
 		const auto* Gym = Enemy.GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+		if (const auto* Rival = Cast<AGhostRivalCharacter>(&Enemy); Rival && Rival->IsDrawing()) return nullptr;
 		// Keep spectators in Chase so they can sidestep. Only the chosen pair
 		// relinquishes movement to the execution timeline.
 		if (Enemy.IsPassive() || UGhostExecutionComponent::Occupied(&Enemy) || (Gym && Gym->bExecuting && !Gym->Director))

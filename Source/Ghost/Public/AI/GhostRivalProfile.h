@@ -1,0 +1,38 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "GhostRivalProfile.generated.h"
+
+/** Ranges are measured between horizontal capsule centres. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostRivalChoice
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName ID;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="cm", ClampMin=0)) float NearRange = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="cm", ClampMin=1)) float FarRange = 175.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s", ClampMin=0)) float Cooldown = 2.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s", ClampMin=0)) float Recovery = .42f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bLate = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin=0)) float Weight = 1.f;
+};
+
+/** Distinct from the player's sword and from giant boss armor. */
+UCLASS(BlueprintType)
+class GHOST_API UGhostRivalProfile : public UGhostMoveSetDataAsset
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(TitleProperty="ID")) TArray<FGhostRivalChoice> Attacks;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(ClampMin=0, ClampMax=1)) float PhaseThreshold = .5f;
+	UPROPERTY(EditAnywhere, Category=AI, meta=(Units="s", ClampMin=".18", ClampMax=".25")) float ReactionDelay = .21f;
+	UPROPERTY(EditAnywhere, Category=AI, meta=(Units="s", ClampMin=1, ClampMax=10)) float Memory = 6.f;
+	UPROPERTY(EditAnywhere, Category=AI, meta=(ClampMin=0, ClampMax=".65")) float ReadChance = .61f;
+
+	const FGhostRivalChoice* Choice(FName ID) const
+	{
+		return Attacks.FindByPredicate([ID](const FGhostRivalChoice& Attack) { return Attack.ID == ID; });
+	}
+};
