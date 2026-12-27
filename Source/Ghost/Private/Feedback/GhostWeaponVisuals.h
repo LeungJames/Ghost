@@ -2,6 +2,7 @@
 
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GhostSurfaceBatch.h"
+#include "Combat/GhostThreat.h"
 
 namespace GhostWeaponVisuals
 {
@@ -110,8 +111,16 @@ struct FHeat
 	double LastSample = -1.;
 };
 
+struct FThreatSignal
+{
+	EGhostThreatType Type = EGhostThreatType::Normal;
+	float Progress = 0.f, Radius = 0.f;
+	FVector Crest = FVector::ZeroVector, Floor = FVector::ZeroVector;
+};
+
 struct FState
 {
+	FThreatSignal Signal;
 	TArray<FEdge> Path;
 	TArray<FCut> Cuts;
 	TArray<FBurst> Bursts;
@@ -133,12 +142,13 @@ struct FState
 	{
 		++Stroke;
 		Window = LastShock = INDEX_NONE;
+		Signal = {};
 		Warning = Charge = Pull = 0.f;
 		bSliding = false;
 	}
 	bool IsVisible() const
 	{
-		return Warning > 0 || Charge > 0 || Pull > 0 || Heat.Strength > 0 || !Fields.IsEmpty() || !Cuts.IsEmpty() || !Path.IsEmpty() ||
+		return Signal.Type != EGhostThreatType::Normal || Warning > 0 || Charge > 0 || Pull > 0 || Heat.Strength > 0 || !Fields.IsEmpty() || !Cuts.IsEmpty() || !Path.IsEmpty() ||
 			!Bursts.IsEmpty() || !Rounds.IsEmpty() || !Skids.IsEmpty();
 	}
 	void Age(float Dt, float SwingDt)
@@ -168,6 +178,7 @@ struct FView
 	void Ribbon(const TArray<FEdge>& Path) const;
 	void Slash(const FCut& Cut) const;
 	void Windup(const FState& State) const;
+	void Threat(const FThreatSignal& Signal) const;
 	void Field(const FElementField& Event) const;
 	void Flame(FVector P, FVector Flow, float Width, float Phase, float Alpha) const;
 	void Lightning(FVector A, FVector B, float Width, float Alpha, int32 Seed) const;

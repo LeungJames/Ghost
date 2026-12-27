@@ -21,6 +21,8 @@ public:
 	static void Clear(UWorld& World, AActor* Owner = nullptr);
 	virtual void Tick(float Delta) override;
 	float TimeToContact(const ACharacter& Hero) const;
+	bool WouldBlast(const ACharacter& Defender) const;
+	FVector WarningCenter() const { return Center; }
 
 private:
 	friend class UGhostClashSubsystem;
@@ -43,7 +45,8 @@ private:
 	bool bPlayer = false, bFirst = true, bReflected = false, bImpactPending = false;
 	float Age = 0.f, Duration = 0.f, Radius = 0.f;
 	static AGhostCombatProjectile* Create(UGhostCombatComponent& Owner, int32 Index);
-	bool LineClear(FVector A, FVector B, AActor* Ignore) const;
+	bool LineClear(FVector A, FVector B, const AActor* Ignore) const;
+	bool InArea(const ACharacter& Other) const;
 	bool Strike(ACharacter* Other, FVector Point, float Fraction);
 	void ResolveImpact(ACharacter* Other, FVector Point, float Fraction);
 	void Area();

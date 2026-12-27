@@ -63,6 +63,10 @@ enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, 
 UENUM(BlueprintType)
 enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell, OrbitBlade };
 
+/** Incoming attack policy. A mixed attack can change policy between contacts. */
+UENUM(BlueprintType)
+enum class EGhostThreatType : uint8 { Normal, Blue, Red };
+
 UENUM(BlueprintType)
 enum class EGhostOrbitPath : uint8 { Send, Cross, Wheel, Split, Guard, Recall, Lift, Crush, Surge };
 
@@ -102,6 +106,7 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float PoiseDamage = -1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanClash = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanBeClashed = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) EGhostThreatType Threat = EGhostThreatType::Normal;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<USoundBase> ShotSound;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<UMaterialInterface> TracerMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;

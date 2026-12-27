@@ -1,6 +1,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 
@@ -64,7 +65,19 @@ void UGhostCombatComponent::ReleaseHeavy()
 
 void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 {
+	// Enhanced Input calls this on Started. Buffered and held-fire paths never mint a guard.
+	const bool bAttack = Command == EGhostCommand::Light || Command == EGhostCommand::Heavy;
+	const bool bEligible = bAttack && Character && Character->IsPlayerControlled() && Movement && SelectedSet() && (Active || !IsBusy()) &&
+		!UGhostExecutionComponent::Occupied(Character) && !IsStunned() && !IsFrozen() && !CanCounter() &&
+		!bShootDown && (Command != EGhostCommand::Heavy || !bHeavyDown) && FGhostThreat::CanPress(Active,Frame);
+	const uint32 BeforeReset = ResetSerial;
 	QueueCommand(Command, false);
+	if (bEligible && BeforeReset == ResetSerial && !IsStunned() && !(Active && Active->bUninterruptible))
+	{
+		GuardPressedAt = GetWorld()->GetAudioTimeSeconds();
+		GuardInputFrame = GFrameCounter;
+		GuardAttack = AttackSerial;
+	}
 }
 
 void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)

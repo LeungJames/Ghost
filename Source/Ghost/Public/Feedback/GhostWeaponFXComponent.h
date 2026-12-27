@@ -58,6 +58,7 @@ private:
 	double PerfectEchoAt = 0.;
 	float PerfectEchoLifetime = 0.f;
 	int32 EchoCount = 0;
+	int32 LastThreatWindow = INDEX_NONE;
 	bool bSwingSound = false, bEcho = false, bHasGeometry = false;
 	TArray<TWeakObjectPtr<class UAudioComponent>> Voices;
 	double LastSound = -1.;

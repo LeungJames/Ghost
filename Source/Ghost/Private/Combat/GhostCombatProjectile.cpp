@@ -132,7 +132,7 @@ void AGhostCombatProjectile::Release(UGhostCombatComponent& Owner, int32 Index)
 	}
 }
 
-bool AGhostCombatProjectile::LineClear(FVector A, FVector B, AActor* Ignore) const
+bool AGhostCombatProjectile::LineClear(FVector A, FVector B, const AActor* Ignore) const
 {
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostSpellLOS),false,GetOwner());
 	if (Ignore) Query.AddIgnoredActor(Ignore);
@@ -206,6 +206,20 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 	return true;
 }
 
+bool AGhostCombatProjectile::InArea(const ACharacter& Other) const
+{
+	return FVector::Dist2D(Other.GetActorLocation(),Center) <= Radius + Other.GetSimpleCollisionRadius() &&
+		FMath::Abs(Other.GetActorLocation().Z-Center.Z) <= Radius + Other.GetSimpleCollisionHalfHeight() &&
+		LineClear(Center, GhostSpell::Aim(Other), &Other);
+}
+
+bool AGhostCombatProjectile::WouldBlast(const ACharacter& Defender) const
+{
+	return State == EState::Charging && !bPlayer && Hit.Spell == EGhostSpell::Blast &&
+		Hit.Threat == EGhostThreatType::Red && Caster.IsValid() && IsValid(Caster->Character) &&
+		LineClear(GhostSpell::Aim(*Caster->Character),Center,Target.Get()) && InArea(Defender);
+}
+
 void AGhostCombatProjectile::Area()
 {
 	using namespace GhostSpell;
@@ -220,7 +234,8 @@ void AGhostCombatProjectile::Area()
 		if (auto* FX = GetOwner()->FindComponentByClass<UGhostWeaponFXComponent>())
 		{
 			if (Hit.Spell == EGhostSpell::Gravity) FX->GravityField(Center,Radius);
-			if (ID == TEXT("Mage.Thunder") || ID == TEXT("Mage.Storm")) FX->Storm(Center, ID == TEXT("Mage.Storm"));
+			if (ID == TEXT("Mage.Thunder") || ID == TEXT("Mage.Storm") || ID == TEXT("Mage.Counter") || ID == TEXT("Mage.Counter.Air"))
+				FX->Storm(Center, ID == TEXT("Mage.Storm"));
 		}
 		if (ID == TEXT("Mage.Storm"))
 			if (auto* Feedback = GetOwner()->FindComponentByClass<UGhostCombatFeedbackComponent>())
@@ -231,9 +246,7 @@ void AGhostCombatProjectile::Area()
 	{
 		auto* Other = *It;
 		if (Other->IsA<AGhostCharacter>() == bPlayer || !Alive(Other)) continue;
-		if (FVector::Dist2D(Other->GetActorLocation(),Center) > Radius+Other->GetSimpleCollisionRadius() ||
-			FMath::Abs(Other->GetActorLocation().Z-Center.Z) > Radius + Other->GetSimpleCollisionHalfHeight()) continue;
-		if (LineClear(Center,Aim(*Other),Other)) Victims.Add(Other);
+		if (InArea(*Other)) Victims.Add(Other);
 	}
 	Victims.Sort([this](const ACharacter& A, const ACharacter& B)
 	{

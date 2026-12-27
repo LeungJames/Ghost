@@ -18,6 +18,7 @@ struct GHOST_API FGhostBossAttack
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="s")) float Cooldown = 3.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="s")) float Recovery = 1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bSecondPhaseOnly = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bFirstPhaseOnly = false;
 };
 
 UCLASS(BlueprintType)

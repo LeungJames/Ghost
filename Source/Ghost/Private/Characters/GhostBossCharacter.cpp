@@ -4,6 +4,7 @@
 #include "Animation/AnimInstance.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -71,14 +72,26 @@ FName AGhostBossCharacter::SelectAttack(const APawn& Target, bool bPursuing) con
 	FRandomStream Variation(AttackCount);
 	double BestScore = -1.;
 	FName Best;
+	FName Special;
+	double Oldest = TNumericLimits<double>::Max();
 	for (const auto& Choice : Set->Attacks)
 	{
-		if (Distance < Choice.MinRange || Distance > Choice.MaxRange || (Choice.bSecondPhaseOnly && !bPhaseTwo)) continue;
+		if (Distance < Choice.MinRange || Distance > Choice.MaxRange || (Choice.bSecondPhaseOnly && !bPhaseTwo)
+			|| (Choice.bFirstPhaseOnly && bPhaseTwo)) continue;
 		const double* Last = LastAttackTimes.Find(Choice.MoveID);
 		if (Last && Now - *Last < Choice.Cooldown) continue;
+		const auto* Move = Set->Find(Choice.MoveID);
+		if (Move && FGhostThreat::IsSpecial(*Move))
+		{
+			if (Now >= SpecialReadyAt && (!Last || *Last < Oldest))
+			{
+				Special = Choice.MoveID;
+				Oldest = Last ? *Last : -1.;
+			}
+			continue;
+		}
 		if (bAirborne)
 		{
-			const auto* Move = Set->Find(Choice.MoveID);
 			if (Move && Move->Hits.ContainsByPredicate([](const FGhostHitWindow& Hit) { return Hit.LaunchSpeed > 0.f; }))
 				return Choice.MoveID;
 		}
@@ -93,13 +106,15 @@ FName AGhostBossCharacter::SelectAttack(const APawn& Target, bool bPursuing) con
 			Best = Choice.MoveID;
 		}
 	}
-	return Best;
+	return Special.IsNone() ? Best : Special;
 }
 
 void AGhostBossCharacter::AttackStarted(FName MoveID)
 {
 	const auto* Set = CastChecked<UGhostBossMoveSet>(Combat->MoveSet.Get());
 	LastAttackTimes.Add(MoveID, GetWorld()->GetTimeSeconds());
+	if (const auto* Move = Set->Find(MoveID); Move && FGhostThreat::IsSpecial(*Move))
+		SpecialReadyAt = GetWorld()->GetTimeSeconds() + FGhostThreat::BossCooldown;
 	LastAttack = MoveID;
 	++AttackCount;
 	const auto* Choice = Set->Attacks.FindByPredicate([MoveID](const auto& Entry) { return Entry.MoveID == MoveID; });
@@ -115,6 +130,7 @@ float AGhostBossCharacter::AttackRecovery() const
 void AGhostBossCharacter::ResetAI()
 {
 	LastAttackTimes.Reset();
+	SpecialReadyAt = 0.;
 	LastAttack = NAME_None;
 	AttackCount = 0;
 	Recovery = 0.f;

@@ -252,12 +252,13 @@ void FView::Slash(const FCut& Cut) const
 
 void FView::Windup(const FState& State) const
 {
+	if (State.Signal.Type != EGhostThreatType::Normal) Threat(State.Signal);
 	if (State.Warning > 0.f)
 	{
 		const FVector D = State.BladeTip - State.BladeBase;
 		const FVector Side = FVector::CrossProduct(ToEye, D).GetSafeNormal(UE_SMALL_NUMBER, Right);
-		const float A = State.Warning*(State.bPhaseTwo ? 1.f : .76f);
-		const FLinearColor Red = Hue(EWeapon::Boss);
+		const float A = State.Warning*(State.bPhaseTwo ? .37f : .29f);
+		const FLinearColor Red(.88f,.28f,.045f);
 		Light.Star(State.BladeBase + D*.55, D*.56, Side*23, Red, A*.47f);
 		Light.Star(State.BladeBase + D*.55, D*.47, Side*4, FLinearColor(1,.21f,.015f), A*.58f);
 		const FVector Gleam = State.BladeBase + D*(.13 + .85*State.Warning);

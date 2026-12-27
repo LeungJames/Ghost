@@ -5,6 +5,8 @@
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostClashSubsystem.h"
+#include "Combat/GhostThreat.h"
+#include "GameTime.h"
 #include "Combat/GhostCombatProjectile.h"
 #include "Feedback/GhostCombatTime.h"
 #include "Feedback/GhostHitFlashComponent.h"
@@ -145,7 +147,7 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 	bool bEvaded = false;
 	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
 	{
-		const auto* Source = It->Combat.Get();
+		auto* Source = It->Combat.Get();
 		if (!Source || !Source->Active || Source->Active->Hits.IsEmpty() || !Source->Montage ||
 			!Source->CurrentSet() || !Source->Trace || Source->IsStunned() || Source->IsFrozen()) continue;
 		const auto* Anim = It->GetMesh()->GetAnimInstance();
@@ -157,10 +159,21 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 		const float PlaybackFPS = FPS * Anim->Montage_GetEffectivePlayRate(Source->Montage);
 		for (int32 Index = 0; Index < Move.Hits.Num(); ++Index)
 		{
-			if (!Settings.IsInWindow(Move.Hits[Index].Start - CurrentFrame, PlaybackFPS)) continue;
-			if (!Source->Trace->WouldHit(*Source->CurrentSet(), Move, Index, CurrentFrame, *Character)) continue;
+			const auto& H = Move.Hits[Index];
+			if (!FGhostThreat::CanDodge(H) || !Settings.IsInWindow(H.Start - CurrentFrame, PlaybackFPS)) continue;
+			// Test the original capsule before dashing. The red sigil is fixed at cast time.
+			if (H.Shape == EGhostHitShape::Spell && H.Threat == EGhostThreatType::Red)
+			{
+				if (!Source->Telegraph.IsValid() || !Source->Telegraph->WouldBlast(*Character)) continue;
+			}
+			else if (!Source->Trace->WouldHit(*Source->CurrentSet(), Move, Index, CurrentFrame, *Character)) continue;
 			Source->Trace->MarkResolved(Index, Character);
 			bEvaded = true;
+			if (H.Threat == EGhostThreatType::Red)
+			{
+				Source->DefeatThreat();
+				break; // The enemy is now playing its reaction.
+			}
 		}
 	}
 	return bEvaded;
@@ -199,7 +212,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	const bool bReaction = Kind == EGhostAction::Reaction;
 	const bool bAir = Movement->IsFalling();
 	if (!bReaction && (IsStunned() || IsFrozen() || Move->bAir != bAir)) return false;
-	if (Kind == EGhostAction::AirStrike && !HasAirStrikeRemaining()) return false;
+	if (Kind == EGhostAction::AirStrike && !bCounter && !HasAirStrikeRemaining()) return false;
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
 	const bool bCarryTarget = Active && (((Active->Action == EGhostAction::AirStrike || Active->Action == EGhostAction::Shoot) && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
@@ -210,11 +223,14 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	const float Pushed = bLinkedInput && bConfirmed && !bClashed ? PushedDistance : 0.f;
 	const auto PreviousTarget = Target;
+	const bool bQuickRelease = Active && Active->Action == EGhostAction::Charge && Active->TapMove == ID &&
+		GuardAttack == AttackSerial && GuardPressedAt >= 0.;
 	FinishMove(true);
 	ActiveSet = Set;
 	if (Equipment)
 		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
 	++AttackSerial;
+	if (bQuickRelease) GuardAttack = AttackSerial;
 	PresentedWindows.Reset();
 	CastWindows.Reset();
 	Playing = *Move;
@@ -337,6 +353,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 		Approach->Cancel();
 		Approach->Track(0.f);
 	}
+	if (!bChain) GuardPressedAt = -1.;
 	if (!Active) return;
 	if (Telegraph.IsValid()) Telegraph->Destroy();
 	Telegraph.Reset();
@@ -476,7 +493,8 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
 {
 	if (UGhostExecutionComponent::Protected(Character)) return false;
-	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
+	if (!Health || Health->IsDead() || (Hit.Threat == EGhostThreatType::Normal && Active &&
+		(Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
 	ResetDirection();
 	ClearCounter();
@@ -493,7 +511,8 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		Freeze(Hit.HitStop);
 		return true;
 	}
-	if (Poise || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger)
+	if (Poise || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger ||
+		(Active && FGhostThreat::IsSpecialAttack(Character)))
 	{
 		ApplyPoise(Hit);
 		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
@@ -676,6 +695,7 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 	}
 	if (Frame >= M.EndFrame && M.Action != EGhostAction::DiveLoop)
 	{
+		if (M.Action == EGhostAction::Reaction && !M.FollowUp.IsNone() && StartMove(ActiveSet,M.FollowUp)) return;
 		if (M.Action == EGhostAction::DiveStart && StartMove(ActiveSet, M.FollowUp)) return;
 		FinishMove(false);
 	}
@@ -701,7 +721,8 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	}
 	if (Chain && Chain->Pulling()) Chain->Advance(*this,Delta);
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
-	if (CounterRemaining > 0.f && (CounterRemaining -= Delta) <= 0.f) ClearCounter();
+	if (CounterRemaining > 0.f && Delta > 0.f &&
+		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= 0.f) ClearCounter();
 	if (bChase && Active)
 	{
 		bChase = false;

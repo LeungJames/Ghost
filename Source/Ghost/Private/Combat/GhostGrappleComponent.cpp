@@ -2,6 +2,7 @@
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostApproachComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostHealthComponent.h"
@@ -30,7 +31,7 @@ bool UGhostGrappleComponent::TryLaunch()
 	if (bAir ? bAirSpent : Cooldown()>0.f) return false;
 	auto* Hero = C->Character.Get();
 	auto* Other = C->Targeting->SelectTarget(Hero->GetControlRotation().Vector(),false,C->Target.Get(),Range);
-	if (!Other || UGhostExecutionComponent::Protected(Other)) return false;
+	if (!Other || FGhostThreat::IsSpecialAttack(Other) || UGhostExecutionComponent::Protected(Other)) return false;
 	const double Now = GetWorld()->GetTimeSeconds();
 	for (auto It = ImmuneUntil.CreateIterator(); It; ++It)
 		if (!It.Key().IsValid() || It.Value() <= Now) It.RemoveCurrent();
@@ -83,7 +84,7 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	auto* Enemy = Other ? Other->FindComponentByClass<UGhostCombatComponent>() : nullptr;
 	auto* Hero = C.Character.Get();
 	auto Abort = [&] { Cancel(); C.SetHang(0.f); };
-	if (!Enemy || Enemy->Health->IsDead() || UGhostExecutionComponent::Protected(Other) ||
+	if (!Enemy || FGhostThreat::IsSpecialAttack(Other) || Enemy->Health->IsDead() || UGhostExecutionComponent::Protected(Other) ||
 		C.IsStunned() || Hero->GetDistanceTo(Other)>Range+50.f ||
 		(C.Targeting->GetLockedTarget() && C.Targeting->GetLockedTarget()!=Other)) return Abort();
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GhostChainLOS),false,Hero);

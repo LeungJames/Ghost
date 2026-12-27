@@ -39,6 +39,8 @@ private:
 	TArray<FSlot> Slots;
 	/** Predicted impact times survive the casting animation while bolts are flying. */
 	TArray<double> Arrivals;
+	double SpecialReadyAt = 0., QuietUntil = 0.;
+	bool bPreferCaster = false;
 	bool bSuspended = false;
 	void Assign(bool bRanged, const APawn& Player, double Now);
 	void Position(const APawn& Player, double Now);

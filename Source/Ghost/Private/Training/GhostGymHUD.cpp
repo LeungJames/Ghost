@@ -1,5 +1,6 @@
 #include "Training/GhostGymHUD.h"
 #include "AI/GhostHordeDirector.h"
+#include "Combat/GhostThreat.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
@@ -393,7 +394,6 @@ void AGhostEclipseHUD::DrawFormation(const AGhostGymGameMode& Gym, const APawn& 
 	const auto* Locked = Targeting ? Targeting->GetLockedTarget() : nullptr;
 	const FVector2D View(Canvas->SizeX/Unit,Canvas->SizeY/Unit);
 	const FLinearColor Ink(.003f,.006f,.012f,.93f), Ice(.52f,.94f,1.f);
-	const FLinearColor Danger(1.f,.41f,.04f);
 	FVector Eye;
 	FRotator Rotation;
 	PlayerOwner->GetPlayerViewPoint(Eye,Rotation);
@@ -407,6 +407,17 @@ void AGhostEclipseHUD::DrawFormation(const AGhostGymGameMode& Gym, const APawn& 
 		const FVector Clip = Project(Head);
 		float Progress = 0.f;
 		const bool bWinding = UGhostHordeDirector::Telegraph(*Member, Progress);
+		FLinearColor Danger(1.f,.41f,.04f);
+		if (bWinding && Member->Combat->CurrentSet())
+		{
+			if (const auto* Move = Member->Combat->CurrentSet()->Find(Member->Combat->CurrentMove()))
+			{
+				const int32 Index = FGhostThreat::Warning(*Move,Member->Combat->GetFrame(),Progress);
+				if (Index != INDEX_NONE)
+					Danger = Move->Hits[Index].Threat == EGhostThreatType::Blue ?
+						FLinearColor(.055f,.52f,1.f) : FLinearColor(1.f,.022f,.074f);
+			}
+		}
 		float X = Clip.X / Unit, Y = Clip.Y / Unit;
 		if (Clip.Z <= 0. || X < 6.f || X > View.X-6.f || Y < 0.f || Y > View.Y)
 		{

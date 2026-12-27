@@ -6,6 +6,7 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -80,6 +81,11 @@ void UGhostHordeDirector::ResetFormation()
 	bSuspended = false;
 	auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
 	const auto* Gym = CastChecked<AGhostGymGameMode>(GetOwner());
+	if (Gym->GetWave() == 1)
+	{
+		SpecialReadyAt = QuietUntil = 0.;
+		bPreferCaster = false;
+	}
 	for (auto& Enemy : Gym->GetEnemies())
 	{
 		auto* Fighter = Cast<AGhostHordeFighter>(Enemy.Get());
@@ -135,6 +141,8 @@ double UGhostHordeDirector::Arrival(const FGhostMoveDefinition& Move, const FGho
 FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, const APawn& Player) const
 {
 	if (bSuspended || !GhostHorde::CanAct(Fighter)) return NAME_None;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < QuietUntil) return NAME_None;
 	const auto* Slot = Slots.FindByPredicate([&](const FSlot& S){ return S.Actor.Get() == &Fighter; });
 	if (!Slot || !Slot->bHasTurn || !Slot->Committed.IsNone() || Slot->VisibleTicks < 2
 		|| !GhostHorde::FView(Player).Readable(Fighter)) return NAME_None;
@@ -156,11 +164,25 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 	const auto* Set = Fighter.Combat->CurrentSet();
 	const auto* Move = Set && !ID.IsNone() ? Set->Find(ID) : nullptr;
 	if (!Move) return NAME_None;
+	// A special uses the same turn, sight line and camera gates as its ordinary equivalent.
+	// Give the opposite role first refusal for two seconds, then allow a lone survivor.
+	if (Now >= SpecialReadyAt && (Fighter.IsRanged() == bPreferCaster || Now >= SpecialReadyAt + 2.) &&
+		(ID == TEXT("Enemy.Lunge") || (Fighter.IsRanged() && Distance >= 650.)))
+	{
+		const FName Variant = Fighter.IsRanged() ? TEXT("Enemy.Mage.Blast.Red") : TEXT("Enemy.Lunge.Blue");
+		if (const auto* Threat = Set->Find(Variant); Threat && !Threat->Hits.IsEmpty())
+		{
+			const double Start = Now + Arrival(*Threat,Threat->Hits[0],Distance);
+			// No old volley may arrive during the tell or overlap the response window.
+			if (!Arrivals.ContainsByPredicate([&](double At){ return At > Start - FGhostThreat::GroupSeparation; }))
+				return Variant;
+		}
+	}
 	// A volley is one commitment. Keep every one of its predicted arrivals
 	// clear of the other role, including projectiles already in the air.
 	for (const auto& Hit : Move->Hits)
 	{
-		const double At = GetWorld()->GetTimeSeconds() + Arrival(*Move, Hit, Distance);
+		const double At = Now + Arrival(*Move, Hit, Distance);
 		for (double Booked : Arrivals)
 			if (FMath::Abs(Booked - At) < .65) return NAME_None;
 	}
@@ -180,6 +202,13 @@ void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID)
 			++Slot.Turns;
 			for (const auto& Hit : Move->Hits)
 				Arrivals.Add(Now + Arrival(*Move, Hit, Fighter.GetHorizontalDistanceTo(Player)));
+			if (FGhostThreat::IsSpecial(*Move))
+			{
+				SpecialReadyAt = Now + FGhostThreat::GroupCooldown;
+				bPreferCaster = !Fighter.IsRanged();
+				QuietUntil = Now + (Move->Hits.Last().End + 1.f - Move->StartFrame) /
+					FMath::Max(1.f,Move->FPS()*Move->Rate) + FGhostThreat::GroupSeparation;
+			}
 			return;
 		}
 }
@@ -241,7 +270,8 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 		}
 		if (!Actor || Slot.Committed.IsNone()) continue;
 		Reserved.Add(Actor->GetActorLocation());
-		if (Actor->IsRanged() && Slot.Committed != TEXT("Enemy.Mage.Blast") && Slot.Committed != TEXT("Enemy.Mage.Push"))
+		if (Actor->IsRanged() && Slot.Committed != TEXT("Enemy.Mage.Blast") &&
+			Slot.Committed != TEXT("Enemy.Mage.Blast.Red") && Slot.Committed != TEXT("Enemy.Mage.Push"))
 		{
 			const FVector From = Actor->GetActorLocation();
 			FiringLanes.Add(FVector(From.X,From.Y,Center.Z));
@@ -318,7 +348,7 @@ void UGhostHordeDirector::TickComponent(float Delta, ELevelTick Type, FActorComp
 	const GhostHorde::FView View(*Player);
 	for (auto& Slot : Slots)
 		Slot.VisibleTicks = Slot.Actor.IsValid() && View.Readable(*Slot.Actor) ? FMath::Min(Slot.VisibleTicks+1,2) : 0;
-	Arrivals.RemoveAll([Now](double At){ return At + .65 < Now; });
+	Arrivals.RemoveAll([Now](double At){ return At + FGhostThreat::GroupSeparation < Now; });
 	Assign(false,*Player,Now);
 	Assign(true,*Player,Now);
 	Position(*Player,Now);

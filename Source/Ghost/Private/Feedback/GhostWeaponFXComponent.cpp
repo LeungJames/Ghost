@@ -6,6 +6,7 @@
 #include "Characters/GhostCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/App.h"
+#include "Misc/PackageName.h"
 #include "Materials/MaterialInterface.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/Data/GhostPerfectDodgeSettings.h"
@@ -37,6 +38,15 @@ void UGhostWeaponFXComponent::BeginPlay()
 	OwnerCharacter = CastChecked<ACharacter>(GetOwner());
 	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
 	if (OwnerCharacter->IsA<AGhostCharacter>()) GhostFeedback::PrepareSounds(ElementSounds);
+	else if (GetNetMode() != NM_DedicatedServer)
+	{
+		for (const TCHAR* Name : {TEXT("ThreatBlue"),TEXT("ThreatRed")})
+		{
+			const FString Path = FString::Printf(TEXT("/Game/Combat/Audio/S_%s.S_%s"),Name,Name);
+			if (FPackageName::DoesPackageExist(FString::Printf(TEXT("/Game/Combat/Audio/S_%s"),Name)))
+				ElementSounds.Add(FName(Name),LoadObject<USoundBase>(nullptr,*Path));
+		}
+	}
 	if (OwnerCharacter->GetNetMode() != NM_DedicatedServer && FApp::CanEverRender())
 		Visuals = MakeShared<GhostWeaponVisuals::FState>();
 }
@@ -75,6 +85,7 @@ void UGhostWeaponFXComponent::AirChanged(bool bAir)
 void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect)
 {
 	Swing = Move.Effects;
+	LastThreatWindow = INDEX_NONE;
 	bSwingSound = Perfect != nullptr;
 	const auto* Cue = Move.Hits.IsEmpty() || !Move.Hits[0].Presentation ? nullptr : &Move.Hits[0].Presentation->Cue;
 	EchoTint = Cue ? GhostWeaponVisuals::Hue(Cue->Weapon) : Combat->CurrentSet()->Style.Tint;
@@ -116,6 +127,14 @@ void UGhostWeaponFXComponent::EndSwing()
 void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float From, float To, bool Drawn)
 {
 	using namespace GhostWeaponVisuals;
+	float Progress = 0.f;
+	const int32 WarningIndex = FGhostThreat::Warning(Move,To,Progress);
+	if (WarningIndex != INDEX_NONE && WarningIndex != LastThreatWindow)
+	{
+		LastThreatWindow = WarningIndex;
+		const bool bRed = Move.Hits[WarningIndex].Threat == EGhostThreatType::Red;
+		Play(ElementSounds.FindRef(bRed ? TEXT("ThreatRed") : TEXT("ThreatBlue")), bRed ? .68f : .62f);
+	}
 	if (!bSwingSound && Swing.Sound && To >= Swing.SoundFrame)
 	{
 		Play(Swing.Sound, .85f, Swing.Pitch);
@@ -130,6 +149,20 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	const FVector Right = OwnerCharacter->GetActorRightVector();
 	const FVector Center = OwnerCharacter->GetActorLocation();
 	V.bPhaseTwo = Boss && Boss->IsSecondPhase();
+	V.Signal = {};
+	if (WarningIndex != INDEX_NONE)
+	{
+		const auto& Hit = Move.Hits[WarningIndex];
+		auto& Signal = V.Signal;
+		Signal.Type = Hit.Threat;
+		Signal.Progress = Progress;
+		Signal.Crest = Center + FVector::UpVector * (OwnerCharacter->GetSimpleCollisionHalfHeight()*.68);
+		if (Signal.Type == EGhostThreatType::Red)
+		{
+			Signal.Floor = FGhostThreat::Landing(*Combat,Hit);
+			Signal.Radius = Hit.Shape == EGhostHitShape::Spell ? Hit.BlastRadius : Hit.Radius;
+		}
+	}
 	auto HeatLimb = [&](FName Bone, float Strength)
 	{
 		auto& Heat = V.Heat;
@@ -174,7 +207,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		const float Begin = H.Start - 2.f;
 		if (I && Begin > Swing.SoundFrame + 4 && From < Begin && To >= Begin && H.Shape != EGhostHitShape::Fist)
 			Play(Swing.Sound, .78f, Swing.Pitch);
-		if (Boss && H.Shape != EGhostHitShape::Fist && To < H.Start)
+		if (Boss && H.Threat == EGhostThreatType::Normal && H.Shape != EGhostHitShape::Fist && To < H.Start)
 			V.Warning = FMath::Max(V.Warning, FMath::SmoothStep(0.f, 1.f, 1.f - (H.Start - To)/(FPS * .82f)));
 		if (H.Shape == EGhostHitShape::Impact && To >= H.Start && From <= H.End && I > V.LastShock)
 		{

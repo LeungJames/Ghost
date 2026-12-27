@@ -89,6 +89,7 @@ private:
 	friend class UGhostGravityMarkComponent;
 	friend class UGhostExecutionComponent;
 	friend class AGhostCombatProjectile;
+	friend struct FGhostThreat;
 	float GravityImmuneUntil = 0.f;
 	TSet<int32> CastWindows;
 	TWeakObjectPtr<class AGhostCombatProjectile> Telegraph;
@@ -131,6 +132,12 @@ private:
 	bool bOrbitDiveTarget = false;
 	bool bClashed = false, bCounterLeft = false, bCounterDive = false;
 	float CounterRemaining = 0.f;
+	// A physical button edge lives independently of queued combo commands.
+	double GuardPressedAt = -1.;
+	uint64 GuardInputFrame = 0;
+	uint32 GuardAttack = 0;
+	bool CanInstantGuard(float ContactTime, double Facing) const;
+	void DefeatThreat();
 	uint32 ResetSerial = 0;
 	uint32 AttackSerial = 0;
 	TSet<int32> PresentedWindows;

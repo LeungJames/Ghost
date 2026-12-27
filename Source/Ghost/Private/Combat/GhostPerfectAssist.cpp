@@ -1,4 +1,5 @@
 #include "Combat/GhostPartyComponent.h"
+#include "Combat/GhostThreat.h"
 
 #include "Animation/AnimSequence.h"
 #include "Characters/GhostCharacter.h"
@@ -33,7 +34,7 @@ float UGhostPartyComponent::PredictArrival() const
 		for (int32 I = 0; I < M.Hits.Num(); ++I)
 		{
 			const auto& H = M.Hits[I];
-			if (!H.bCanBeClashed || H.End + 1.f <= Source->Frame ||
+			if (!FGhostThreat::CanClash(H) || H.End + 1.f <= Source->Frame ||
 				(H.Shape != EGhostHitShape::Blade && H.Shape != EGhostHitShape::Fist) ||
 				Source->Trace->HasResolved(I,Hero)) continue;
 			const float Seconds = (H.Start - Source->Frame) / FMath::Max(1.f, M.FPS() * M.Rate);
@@ -63,6 +64,7 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	}
 	const FVector Offset = Enemy.Character->GetActorLocation() - Hero->GetActorLocation();
 	const FVector Toward = Offset.GetSafeNormal2D(UE_SMALL_NUMBER, Hero->GetActorForwardVector());
+	bool bBlue = false;
 	if (bProjectile)
 	{
 		// Only direct bolt collisions reach this path. A caster behind cover cannot be reflected at.
@@ -77,7 +79,8 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 		if (!M || M->ID != Contact.MoveID || !M->Hits.IsValidIndex(Contact.HitIndex) || !Enemy.Trace ||
 			Enemy.IsStunned() || Enemy.IsFrozen() || Enemy.Trace->HasResolved(Contact.HitIndex, Hero)) return false;
 		const auto& Hit = M->Hits[Contact.HitIndex];
-		if (!Hit.bCanBeClashed || (Hit.Shape != EGhostHitShape::Blade && Hit.Shape != EGhostHitShape::Fist)) return false;
+		if (!FGhostThreat::CanClash(Hit) || (Hit.Shape != EGhostHitShape::Blade && Hit.Shape != EGhostHitShape::Fist)) return false;
+		bBlue = Hit.Threat == EGhostThreatType::Blue;
 		const float FacingLimit = FMath::Cos(FMath::DegreesToRadians(Profile->HalfAngle));
 		if (Hero->GetActorForwardVector().Dot(Toward) < FacingLimit - UE_KINDA_SMALL_NUMBER) return false;
 	}
@@ -108,7 +111,9 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 		const double Gap = Offset.Size2D() - Hero->GetSimpleCollisionRadius() - Enemy.Character->GetSimpleCollisionRadius();
 		Combat->Dash(Toward, FMath::Clamp(float(Gap) - 14.f, 0.f, Row->Approach), .11f, nullptr);
 	}
-	if (Enemy.Poise)
+	if (bBlue)
+		Enemy.DefeatThreat();
+	else if (Enemy.Poise)
 	{
 		FGhostHitWindow Cost;
 		Cost.PoiseDamage = Profile->PoiseDamage;

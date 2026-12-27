@@ -1,4 +1,5 @@
 #include "Combat/GhostClashSubsystem.h"
+#include "Combat/GhostThreat.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 
@@ -87,13 +88,16 @@ int32 UGhostClashSubsystem::GuardWindow(const FCandidate& Event) const
 {
 	auto* Hero = Event.Victim.Get();
 	auto* Enemy = LiveMove(Event.Move);
-	if (!Hero || !Enemy || !Hero->Active || !Hero->Character->IsPlayerControlled() || Hero->bClashed ||
+	if (!Hero || !Enemy || !Hero->Character->IsPlayerControlled() || Hero->bClashed ||
 		Hero->IsStunned() || Enemy->IsStunned() || Enemy->IsFrozen()) return INDEX_NONE;
 	const auto& Incoming = Enemy->Active->Hits[Event.Contact.HitIndex];
-	if (!Incoming.bCanBeClashed || !GhostClash::IsMelee(Incoming)) return INDEX_NONE;
+	if (!FGhostThreat::CanClash(Incoming)) return INDEX_NONE;
 	const FVector Toward = (Enemy->Character->GetActorLocation() - Hero->Character->GetActorLocation()).GetSafeNormal2D();
+	const double Dot = Hero->Character->GetActorForwardVector().Dot(Toward);
+	if (Hero->CanInstantGuard(Event.Time,Dot)) return FGhostThreat::InstantGuard;
+	if (!Hero->Active) return INDEX_NONE;
 	const float Facing = FMath::Cos(FMath::DegreesToRadians(Hero->ActiveSet->PerfectClash.HalfAngle));
-	if (Hero->Character->GetActorForwardVector().Dot(Toward) < Facing - UE_KINDA_SMALL_NUMBER) return INDEX_NONE;
+	if (Dot < Facing - UE_KINDA_SMALL_NUMBER) return INDEX_NONE;
 
 	const int32 Index = Moves.IndexOfByPredicate([Hero](const FMove& Move) { return Move.Source.Get() == Hero; });
 	// The hero can be held on a previously confirmed strike while an armored
@@ -121,7 +125,8 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		if (Event.Guard == INDEX_NONE) continue;
 		for (auto& ReturnHit : Contacts)
 			if (ReturnHit.Move != INDEX_NONE && ReturnHit.Contact.Attacker == Event.Contact.Victim &&
-				ReturnHit.Contact.Victim == Event.Contact.Attacker && ReturnHit.Contact.HitIndex == Event.Guard)
+				ReturnHit.Contact.Victim == Event.Contact.Attacker && (ReturnHit.Contact.HitIndex == Event.Guard ||
+					Event.Guard == FGhostThreat::InstantGuard))
 				ReturnHit.Time = FMath::Max(ReturnHit.Time, Event.Time);
 	}
 	Contacts.Sort([](const FCandidate& A, const FCandidate& B)
@@ -197,18 +202,24 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	FVector Point, int32 Window)
 {
 	ResetDirection();
+	const bool bBlue = Enemy.Active->Hits[Contact.HitIndex].Threat == EGhostThreatType::Blue;
+	const auto Settings = CurrentSet()->PerfectClash;
+	GuardPressedAt = -1.;
 	bClashed = true;
-	Trace->MarkResolved(Window, Enemy.Character);
 	Enemy.Trace->MarkResolved(Contact.HitIndex, Character);
+	// A parried startup must not release a delayed spell, charge, shot or another contact.
+	// Ending its montage also invalidates all still-pending contacts in this sample.
+	if (Window == FGhostThreat::InstantGuard) FinishMove(false);
+	else Trace->MarkResolved(Window, Enemy.Character);
 	Pending = {};
 	bShootDown = bChase = bHeavyDown = false;
 	const FVector Right = Character->GetActorRightVector();
 	const double Side = (Point - Character->GetActorLocation()).Dot(Right);
 	bCounterLeft = FMath::Abs(Side) > 5. ? Side < 0. : Contact.SlashDirection.Dot(Right) > 0.;
-	const auto Settings = ActiveSet->PerfectClash;
 	CounterRemaining = Settings.CounterSeconds;
 	const bool bHadArmor = Enemy.Poise && !Enemy.Poise->IsBroken();
-	if (Enemy.Poise)
+	if (bBlue) Enemy.DefeatThreat();
+	else if (Enemy.Poise)
 	{
 		FGhostHitWindow Cost;
 		Cost.PoiseDamage = Settings.PoiseDamage;
