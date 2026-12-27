@@ -35,6 +35,8 @@ public:
 	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnPerfectDodge;
 	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnPauseWindow;
 	UPROPERTY(BlueprintAssignable) FGhostPerfectDodgeEvent OnCombatReset;
+	/** Broadcast on the defending player's component. Contact.Attacker is the incoming enemy. */
+	UPROPERTY(BlueprintAssignable) FGhostContactEvent OnPerfectClash;
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnHit;
 	UPROPERTY(BlueprintAssignable) FGhostImpactEvent OnReceivedHit;
 	UPROPERTY(BlueprintAssignable) FGhostContactEvent OnContact;
@@ -54,6 +56,10 @@ public:
 	UFUNCTION(BlueprintCallable) void ResetCombat();
 	UFUNCTION(BlueprintPure) bool IsBusy() const;
 	UFUNCTION(BlueprintPure) bool IsPerfectDodging() const { return bPerfectDodge; }
+	/** Inputs may be buffered during clash hit-stop. Only unfrozen time consumes the opening. */
+	UFUNCTION(BlueprintPure) bool CanCounter() const { return CounterRemaining > 0.f && !IsStunned(); }
+	UFUNCTION(BlueprintPure) bool CounterFromLeft() const { return bCounterLeft; }
+	void ClearCounter();
 	UFUNCTION(BlueprintPure) bool IsStunned() const;
 	UFUNCTION(BlueprintPure) bool IsFrozen() const { return FreezeRemaining > 0; }
 	UFUNCTION(BlueprintPure) FName CurrentMove() const { return Active ? Active->ID : NAME_None; }
@@ -66,6 +72,7 @@ protected:
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
+	friend class UGhostClashSubsystem;
 	UPROPERTY(Transient) TObjectPtr<ACharacter> Character;
 	UPROPERTY(Transient) TObjectPtr<UGhostEquipmentComponent> Equipment;
 	UPROPERTY(Transient) TObjectPtr<UGhostCommandInputComponent> CommandInput;
@@ -99,6 +106,9 @@ private:
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;
+	bool bClashed = false, bCounterLeft = false, bCounterDive = false;
+	float CounterRemaining = 0.f;
+	uint32 ResetSerial = 0;
 	int32 AirHits = 0;
 	int32 AirVolleys = 0;
 	bool bShootDown = false;
@@ -120,8 +130,11 @@ private:
 	void SelectTarget(bool bRanged);
 	void QueueCommand(EGhostCommand Command, bool bAutomatic);
 	bool Consume(float From);
-	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID);
+	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false);
 	void BeginStep(const FGhostMoveDefinition& Move);
 	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit);
+	void ApplyPoise(const FGhostHitWindow& Hit);
+	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point, int32 Window);
 	void TickMove(float Delta);
+	void FinishMoveTick(float From);
 };

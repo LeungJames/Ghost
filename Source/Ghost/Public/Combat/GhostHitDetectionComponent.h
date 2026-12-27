@@ -17,11 +17,14 @@ public:
 	void ResetAttack();
 	bool WouldHit(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move,
 		int32 HitIndex, float CurrentFrame, const ACharacter& Defender) const;
-	void MarkEvaded(int32 HitIndex, AActor* Victim);
+	// A confirmed hit, perfect dodge or clash consumes just this window against this actor.
+	void MarkResolved(int32 HitIndex, AActor* Victim);
+	bool HasResolved(int32 HitIndex, AActor* Victim) const;
 
-	// Sample even outside the active frames to preserve the arc entering the window.
+	// Collect only. Damage can cancel a move and invalidate its trace while sampling.
+	// The callback receives the fraction of the current tick and the unprojected contact point.
 	void Sample(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move, float From, float To, ACharacter* Aim,
-		TFunctionRef<bool(const FGhostHitContext&, const FGhostHitWindow&)> OnHit);
+		TFunctionRef<void(const FGhostHitContext&, float, FVector)> Collect);
 
 private:
 	TMap<int32, TSet<TWeakObjectPtr<AActor>>> Victims;

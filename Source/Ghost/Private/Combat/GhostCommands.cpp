@@ -84,9 +84,11 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	FBufferedCommand Request{Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction, T::Normal, bAutomatic};
 	const auto Gesture = bFresh && CommandInput
 		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
-	if (Command == C::Dodge)
+	if (Command == C::Heavy && CanCounter() && Set->FindSkill(T::Counter, Command, bAir))
+		Request.Technique = T::Counter;
+	else if (Command == C::Dodge)
 	{
-		if ((bAir && bAirDodged) || (Active && Active->DodgeFrom < 0)) return;
+		if ((bAir && bAirDodged) || (Active && !CanCounter() && Active->DodgeFrom < 0)) return;
 	}
 	else if (IsMotion(Gesture) && Set->FindSkill(Gesture, Command, bAir))
 	{
@@ -94,7 +96,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		Request.Technique = Gesture;
 		if (Targeting) Request.Direction = Targeting->MovementRotation().Vector();
 	}
-	else if (Active)
+	else if (Active && !(CanCounter() && (bShoot || Command == C::Light)))
 	{
 		if (Set != ActiveSet)
 		{
@@ -120,9 +122,22 @@ bool UGhostCombatComponent::Consume(float From)
 	const bool bShoot = Pending.Input == C::Shoot;
 	auto* Set = bShoot ? Equipment->Ranged() : SelectedSet();
 	if (!Set) return false;
-	if (Pending.Input == C::Dodge)
+	if (Pending.Technique == T::Counter)
 	{
-		if (Active && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
+		if (!CanCounter())
+		{
+			Pending = {};
+			return false;
+		}
+		const auto* Branch = Active && Set == ActiveSet
+			? Match(*Active, Pending.Input, T::Counter, From, Frame, bConfirmed) : nullptr;
+		if (Branch) Next = Branch->Next;
+		else if (const auto* Skill = Set->FindSkill(T::Counter, Pending.Input, bAir))
+			Next = CounterFromLeft() || Skill->Alternate.IsNone() ? Skill->Move : Skill->Alternate;
+	}
+	else if (Pending.Input == C::Dodge)
+	{
+		if (Active && !CanCounter() && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
 		if (bAir && bAirDodged) return false;
 		if ((bAir ? Set->AirDodges : Set->GroundDodges).IsEmpty()) Set = MoveSet;
 		const auto& Dodges = bAir ? Set->AirDodges : Set->GroundDodges;
@@ -142,6 +157,13 @@ bool UGhostCombatComponent::Consume(float From)
 			if (const auto* Skill = Set->FindSkill(Pending.Technique, Pending.Input, bAir)) Next = Skill->Move;
 		}
 	}
+	else if (CanCounter() && (bShoot || Pending.Input == C::Light))
+	{
+		// Keep the light chain without granting a hit confirm. Swaps and shots use their entry.
+		const auto* Branch = Active && Set == ActiveSet
+			? Match(*Active, Pending.Input, T::Normal, From, Active->EndFrame, bConfirmed) : nullptr;
+		Next = Branch ? Branch->Next : (bAir ? Set->AirLight : Set->GroundLight);
+	}
 	else if (!Active || Set != ActiveSet)
 	{
 		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
@@ -157,6 +179,7 @@ bool UGhostCombatComponent::Consume(float From)
 		Next = Set->GroundHeavy;
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
+	const bool bCounter = Pending.Technique == T::Counter;
 	Pending = {};
-	return StartMove(Set, Next);
+	return StartMove(Set, Next, bCounter);
 }

@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostClashSubsystem.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Ghost/Ghost.h"
 #include "Characters/GhostCharacter.h"
@@ -147,7 +148,7 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 		{
 			if (!Settings.IsInWindow(Move.Hits[Index].Start - CurrentFrame, PlaybackFPS)) continue;
 			if (!Source->Trace->WouldHit(*Source->CurrentSet(), Move, Index, CurrentFrame, *Character)) continue;
-			Source->Trace->MarkEvaded(Index, Character);
+			Source->Trace->MarkResolved(Index, Character);
 			bEvaded = true;
 		}
 	}
@@ -176,7 +177,7 @@ void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
 	Dash(Heading * FMath::Sign(Move.Distance), Travel, Move.TravelSeconds, Move.StrengthCurve);
 }
 
-bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
+bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter)
 {
 	if (!Set || !Movement || !Health) return false;
 	if (Health->IsDead() && Set->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
@@ -191,6 +192,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
 	const bool bCarryTarget = Active && (((Active->Action == EGhostAction::AirStrike || Active->Action == EGhostAction::Shoot) && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
+	const bool bContinueDive = Active && bCounterDive && (Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	FinishMove(true);
 	ActiveSet = Set;
@@ -198,6 +200,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
 	Playing = *Move;
 	Active = &Playing;
+	bClashed = false;
 	Frame = float(Move->StartFrame);
 	bConfirmed = bChase = false;
 	Trace->ResetAttack();
@@ -220,6 +223,16 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 	{
 		FinishMove(false);
 		return false;
+	}
+	ClearCounter();
+	bCounterDive = bContinueDive || (bCounter && Kind == EGhostAction::DiveStart);
+	if (bCounterDive && Kind == EGhostAction::DiveLand)
+	{
+		for (auto& Hit : Playing.Hits)
+		{
+			Hit.ShakeScale *= 1.5f;
+			Hit.HitStop += .025f;
+		}
 	}
 	if (Kind == EGhostAction::DiveLoop)
 	{
@@ -305,6 +318,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 void UGhostCombatComponent::InterruptMove()
 {
 	ResetDirection();
+	ClearCounter();
 	Thaw();
 	if (FX) FX->ResetPerfectDodge();
 	if (BoneImpact) BoneImpact->ResetImpact();
@@ -318,6 +332,7 @@ void UGhostCombatComponent::InterruptMove()
 
 void UGhostCombatComponent::ResetCombat()
 {
+	++ResetSerial;
 	InterruptMove();
 	if (Equipment) Equipment->ResetSelection();
 	if (Targeting) Targeting->ResetLock();
@@ -379,11 +394,20 @@ void UGhostCombatComponent::Thaw()
 	Movement->SetComponentTickEnabled(bMovementWasEnabled);
 }
 
+void UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit)
+{
+	if (!Poise || !Poise->Apply(Hit)) return;
+	InterruptMove();
+	Movement->StopMovementImmediately();
+	TryStartMove(Poise->BreakMove);
+}
+
 bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& Hit)
 {
 	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
 	ResetDirection();
+	ClearCounter();
 	Health->TakeHit(Hit.Damage);
 	if (Health->IsDead())
 	{
@@ -397,12 +421,7 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 	}
 	if (Poise || Hit.Shape == EGhostHitShape::Shot)
 	{
-		if (Poise && Poise->Apply(Hit))
-		{
-			InterruptMove();
-			Movement->StopMovementImmediately();
-			TryStartMove(Poise->BreakMove);
-		}
+		ApplyPoise(Hit);
 		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
 		return true;
 	}
@@ -453,7 +472,9 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	AActor* Other = Contact.Victim;
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
 	if (!Victim || Victim == this || Other->IsA<AGhostCharacter>() == Character->IsA<AGhostCharacter>()) return false;
+	const auto* SourceMontage = Montage.Get();
 	if (!Victim->ReceiveHit(Character, Hit)) return false;
+	if (!Active || Montage.Get() != SourceMontage) return true;
 	if (Hit.Impact)
 	{
 		const auto* Tuning = Hit.Impact->BoneImpactOverrides.Find(Contact.MoveID);
@@ -464,6 +485,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	if (FX && Hit.Impact) FX->Impact(Contact, Hit.Impact);
 	OnContact.Broadcast(Contact);
 	OnNativeContact.Broadcast(Contact);
+	if (!Active || Montage.Get() != SourceMontage) return true;
 	if (!bConfirmed)
 	{
 		if (Active->Action == EGhostAction::Launcher && bHeavyDown && MovePress == HeavyPress && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
@@ -524,9 +546,18 @@ void UGhostCombatComponent::TickMove(float Delta)
 			const float Yaw = FMath::FixedTurn(Character->GetActorRotation().Yaw, AttackDirection.Rotation().Yaw, 960.f*Delta);
 			Character->SetActorRotation(FRotator(0,Yaw,0));
 		}
-		Trace->Sample(*ActiveSet, M, From, Frame, Target.Get(), [this](const FGhostHitContext& Contact, const FGhostHitWindow& Hit)
-			{ return ApplyHit(Contact, Hit); });
+		if (auto* Resolver = GetWorld()->GetSubsystem<UGhostClashSubsystem>())
+		{
+			Resolver->Sample(*this, From);
+			return;
+		}
 	}
+	FinishMoveTick(From);
+}
+
+void UGhostCombatComponent::FinishMoveTick(float From)
+{
+	const auto& M = *Active;
 	if (IsFrozen() || Consume(From)) return;
 	// Continuous fire may chain at a real branch, but never reserves the manual input buffer.
 	if (bShootDown && M.Action == EGhostAction::Shoot && Pending.Input == EGhostCommand::None &&
@@ -565,6 +596,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		Thaw();
 		Delta = 0.f;
 	}
+	if (CounterRemaining > 0.f && (CounterRemaining -= Delta) <= 0.f) ClearCounter();
 	if (bChase && Active)
 	{
 		bChase = false;
@@ -606,6 +638,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	{
 		Pending.Remaining -= Delta;
 		if (Pending.Remaining < -UE_SMALL_NUMBER) Pending = {};
+		else if (!Active) Consume(Frame);
 	}
 	// A held trigger outlives the short tap buffer, including when pressed during a melee windup.
 	if (bShootDown && !IsStunned() && Pending.Input == EGhostCommand::None &&
