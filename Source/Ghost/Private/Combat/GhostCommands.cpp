@@ -35,6 +35,37 @@ namespace GhostCommands
 		}
 		return Best;
 	}
+
+	// Carry the beat of a confirmed light chain into the incoming weapon. Only
+	// the outgoing clip supplies timing; the new grip supplies its own skill.
+	static FName CrossPause(const FGhostMoveDefinition& Playing, const UGhostMoveSetDataAsset& Source,
+		const UGhostMoveSetDataAsset& Destination, bool bAir)
+	{
+		const EGhostAction Strike = bAir ? EGhostAction::AirStrike : EGhostAction::Strike;
+		if (Playing.Action != Strike || Playing.bAir != bAir || !Source.GroundFire.IsNone() ||
+			!Destination.GroundFire.IsNone()) return NAME_None;
+
+		auto* Out = Source.Find(bAir ? Source.AirLight : Source.GroundLight);
+		auto* In = Destination.Find(bAir ? Destination.AirLight : Destination.GroundLight);
+		// Walk the normal light links together. Bound the search for looping move sets.
+		for (int32 Beat = 0; Out && In && Beat < Source.Moves.Num(); ++Beat)
+		{
+			if (Out->Action != Strike || In->Action != Strike) break;
+			if (Out->ID == Playing.ID)
+			{
+				const auto* Branch = Match(*In, C::Light, T::Pause, In->StartFrame, In->EndFrame, true);
+				const auto* Skill = Branch ? Destination.Find(Branch->Next) : nullptr;
+				if (Skill && Skill->Action == Strike && Skill->bAir == bAir) return Skill->ID;
+				break;
+			}
+			const auto* OldLink = Match(*Out, C::Light, T::Normal, Out->StartFrame, Out->EndFrame, true);
+			const auto* NewLink = Match(*In, C::Light, T::Normal, In->StartFrame, In->EndFrame, true);
+			if (!OldLink || !NewLink) break;
+			Out = Source.Find(OldLink->Next);
+			In = Destination.Find(NewLink->Next);
+		}
+		return NAME_None;
+	}
 }
 
 int32 UGhostCombatComponent::FBufferedCommand::Order() const
@@ -153,6 +184,9 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		if (Set != ActiveSet)
 		{
 			if (Active->LinkFrom < 0) return;
+			if (bFresh && Command == C::Light && bConfirmed && !bClashed && Frame >= Active->LinkFrom &&
+				Match(*Active, Command, T::Pause, Frame, Frame, true))
+				Request.Technique = T::Pause;
 		}
 		// Classify on the actual button edge. Waiting for a link or a hit stop must not turn an early tap into a pause.
 		else if (bFresh && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
@@ -230,7 +264,12 @@ bool UGhostCombatComponent::Consume(float From)
 	{
 		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
 		if (bShoot && !Set->GroundFire.IsNone()) Next = bAir ? Set->AirFire : Set->GroundFire;
-		else if (bShoot || Pending.Input == C::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		else if (bShoot || Pending.Input == C::Light)
+		{
+			if (Active && ActiveSet && !bShoot && Pending.Technique == T::Pause && bConfirmed && !bClashed)
+				Next = CrossPause(*Active, *ActiveSet, *Set, bAir);
+			if (Next.IsNone()) Next = bAir ? Set->AirLight : Set->GroundLight;
+		}
 		else if (!bAir && !Set->WaveCharge.IsNone()) Next = Set->WaveCharge;
 		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
 	}
