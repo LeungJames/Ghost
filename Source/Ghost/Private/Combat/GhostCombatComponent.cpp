@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostCombatProjectile.h"
 #include "Feedback/GhostCombatTime.h"
@@ -83,7 +84,7 @@ bool UGhostCombatComponent::IsStunned() const
 
 bool UGhostCombatComponent::IsBusy() const
 {
-	return Active || IsStunned() || IsFrozen();
+	return Active || IsStunned() || IsFrozen() || UGhostExecutionComponent::Occupied(GetOwner());
 }
 
 UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
@@ -93,7 +94,7 @@ UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
 
 void UGhostCombatComponent::CycleWeapon()
 {
-	if (!Equipment || IsStunned()) return;
+	if (!Equipment || IsStunned() || UGhostExecutionComponent::Occupied(Character)) return;
 	Equipment->Cycle();
 	if (!Active) Equipment->Present(SelectedSet());
 }
@@ -183,7 +184,7 @@ void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
 
 bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter, bool bLinkedInput)
 {
-	if (!Set || !Movement || !Health) return false;
+	if (!Set || !Movement || !Health || UGhostExecutionComponent::Occupied(Character)) return false;
 	if (Health->IsDead() && Set->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
 	const FGhostMoveDefinition* Move = Set->Find(ID);
 	auto* Anim = Character->GetMesh()->GetAnimInstance();
@@ -422,6 +423,7 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 
 bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
 {
+	if (UGhostExecutionComponent::Protected(Character)) return false;
 	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
 	ResetDirection();
@@ -617,6 +619,7 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
+	if (UGhostExecutionComponent::Occupied(Character)) return;
 	if (bPerfectDodge && (Health->IsDead() || !Character->IsPlayerControlled())) InterruptMove();
 	if (IsFrozen())
 	{

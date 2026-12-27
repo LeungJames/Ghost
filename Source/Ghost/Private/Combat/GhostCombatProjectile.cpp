@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatProjectile.h"
+#include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -123,7 +124,7 @@ bool AGhostCombatProjectile::LineClear(FVector A, FVector B, AActor* Ignore) con
 bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Fraction)
 {
 	using namespace GhostSpell;
-	if (!Alive(Other) || bPlayer == Other->IsA<AGhostCharacter>() || Contacts.Contains(Other) || !Caster.IsValid()) return false;
+	if (!Alive(Other) || UGhostExecutionComponent::Protected(Other) || bPlayer == Other->IsA<AGhostCharacter>() || Contacts.Contains(Other) || !Caster.IsValid()) return false;
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
 	auto* Source = Caster.Get();
 	if (!Victim) return false;
@@ -243,7 +244,7 @@ void AGhostCombatProjectile::Tick(float Delta)
 		for (auto& Entry : Pulls)
 		{
 			ACharacter* V = Entry.Actor.Get();
-			if (!GhostSpell::Alive(V) || Entry.Remaining <= 0.f) continue;
+			if (!GhostSpell::Alive(V) || UGhostExecutionComponent::Occupied(V) || Entry.Remaining <= 0.f) continue;
 			auto* Combat = V->FindComponentByClass<UGhostCombatComponent>();
 			if (!Combat || Combat->IsFrozen() || Combat->Poise || !LineClear(Center,GhostSpell::Aim(*V),V)) continue;
 			FVector Offset = (Center - V->GetActorLocation()).GetSafeNormal2D();

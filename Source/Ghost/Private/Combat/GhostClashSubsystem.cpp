@@ -1,4 +1,5 @@
 #include "Combat/GhostClashSubsystem.h"
+#include "Combat/GhostExecutionComponent.h"
 
 #include "Animation/AnimMontage.h"
 #include "Characters/GhostCharacter.h"
@@ -110,7 +111,7 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		auto* Source = LiveMove(Event.Move);
 		auto* Victim = Event.Victim.Get();
 		const int32 HitIndex = Event.Contact.HitIndex;
-		if (!Source || !Victim || Victim->ResetSerial != Event.ResetSerial ||
+		if (!Source || !Victim || UGhostExecutionComponent::Protected(Victim->Character) || Victim->ResetSerial != Event.ResetSerial ||
 			Source->Trace->HasResolved(HitIndex, Victim->Character)) continue;
 		const FGhostHitWindow Hit = Source->Active->Hits[HitIndex];
 		// Project the first confirmed capsule contact once, not every blade sample.

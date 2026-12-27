@@ -2,9 +2,7 @@
 #include "AI/GhostHordeDirector.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostPartyComponent.h"
-#if __has_include("Combat/GhostExecutionComponent.h")
 #include "Combat/GhostExecutionComponent.h"
-#endif
 #include "Combat/GhostCombatComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
@@ -90,7 +88,6 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 		const float Fade = 1.f - FMath::SmoothStep(.64f,1.f,Age);
 		Label(TEXT("PERFECT ASSIST"),Center,76.f,21.f,Amber.CopyWithNewOpacity(Fade),.5f);
 	}
-#if __has_include("Combat/GhostExecutionComponent.h")
 	const auto* Execution = Player.FindComponentByClass<UGhostExecutionComponent>();
 	if (Execution && !Execution->IsExecuting())
 		if (auto* Victim = Execution->Candidate())
@@ -101,7 +98,6 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			DrawRect(Ink,(X-76)*Unit,(Y-12)*Unit,152*Unit,24*Unit);
 			Label(TEXT("C / LT   EXECUTE"),X,Y,16,Amber,.5f);
 		}
-#endif
 }
 
 void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)

@@ -1,4 +1,5 @@
 #include "GhostCombatCameraModifier.h"
+#include "Combat/GhostExecutionComponent.h"
 
 #include "Camera/CameraTypes.h"
 #include "Camera/PlayerCameraManager.h"
@@ -225,6 +226,7 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	View.Rotation += Applied.Tilt;
 	View.FOV = FMath::Clamp(View.FOV + Applied.Lens,1.f,179.f);
 	if (auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>()) Party->ModifyCamera(View);
+	if (auto* Execution = Hero->FindComponentByClass<UGhostExecutionComponent>()) Execution->ModifyCamera(View);
 	Composite(Now,Project(View,Aspect,Focus),Aspect);
 	return false;
 }

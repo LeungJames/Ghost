@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Characters/GhostCharacter.h"
+#include "Combat/GhostExecutionComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -40,6 +41,7 @@ AGhostCharacter::AGhostCharacter()
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
+	CreateDefaultSubobject<UGhostExecutionComponent>(TEXT("Execution"));
 	CreateDefaultSubobject<UGhostPartyComponent>(TEXT("Party"));
 	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
 	CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
@@ -248,6 +250,7 @@ void AGhostCharacter::StopMoveInput()
 
 void AGhostCharacter::DoMove(float Right, float Forward)
 {
+	if (UGhostExecutionComponent::Occupied(this)) return;
 	Combat->RecordDirection(FVector2D(Right, Forward));
 	if (GetController() != nullptr)
 	{
@@ -321,6 +324,7 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Shoot, ETriggerEvent::Completed, this, &AGhostCharacter::ShootReleased);
 		Input->BindAction(Shoot, ETriggerEvent::Canceled, this, &AGhostCharacter::ShootReleased);
 	}
+	Bind(TEXT("IA_Execute"), &AGhostCharacter::ExecuteTarget);
 	Bind(TEXT("IA_SwitchFighter"), &AGhostCharacter::SwitchFighter);
 	Bind(TEXT("IA_TargetNext"), &AGhostCharacter::NextTarget);
 	Bind(TEXT("IA_TargetPrevious"), &AGhostCharacter::PreviousTarget);
@@ -346,9 +350,13 @@ void AGhostCharacter::SampleMoveInput()
 
 void AGhostCharacter::ShootPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Shoot); }
 void AGhostCharacter::ShootReleased() { Combat->ReleaseShoot(); }
-void AGhostCharacter::NextTarget() { if (Targeting->GetLockedTarget()) Targeting->CycleTarget(1); }
-void AGhostCharacter::PreviousTarget() { if (Targeting->GetLockedTarget()) Targeting->CycleTarget(-1); }
-void AGhostCharacter::ToggleLock() { Targeting->ToggleLock(); }
+void AGhostCharacter::NextTarget() { if (!UGhostExecutionComponent::Occupied(this) && Targeting->GetLockedTarget()) Targeting->CycleTarget(1); }
+void AGhostCharacter::PreviousTarget() { if (!UGhostExecutionComponent::Occupied(this) && Targeting->GetLockedTarget()) Targeting->CycleTarget(-1); }
+void AGhostCharacter::ToggleLock() { if (!UGhostExecutionComponent::Occupied(this)) Targeting->ToggleLock(); }
+void AGhostCharacter::ExecuteTarget()
+{
+	if (auto* Execution = FindComponentByClass<UGhostExecutionComponent>()) Execution->TryExecute();
+}
 void AGhostCharacter::SwitchFighter()
 {
 	if (auto* Party = FindComponentByClass<UGhostPartyComponent>()) Party->TrySwitch();

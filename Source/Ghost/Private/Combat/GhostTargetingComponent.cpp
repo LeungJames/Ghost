@@ -1,4 +1,5 @@
 #include "Combat/GhostTargetingComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Characters/GhostEnemyCharacter.h"
@@ -179,6 +180,7 @@ void UGhostTargetingComponent::ResetLock()
 void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
+	if (UGhostExecutionComponent::Occupied(GetOwner())) return;
 	auto* Player = Cast<ACharacter>(GetOwner());
 	auto* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 	if (PC && !GhostTargeting::Alive(Locked.Get())) CycleTarget(0);

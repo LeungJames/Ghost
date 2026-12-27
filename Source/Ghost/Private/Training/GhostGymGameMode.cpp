@@ -1,4 +1,5 @@
 #include "Training/GhostGymGameMode.h"
+#include "Combat/GhostExecutionComponent.h"
 #include "AI/GhostHordeDirector.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -66,6 +67,17 @@ void AGhostGymGameMode::SetPlayerDefaults(APawn* PlayerPawn)
 {
 	Super::SetPlayerDefaults(PlayerPawn);
 	PlayerStartTransform = PlayerPawn->GetActorTransform();
+	if (auto* Execution = PlayerPawn->FindComponentByClass<UGhostExecutionComponent>())
+	{
+		Execution->OnExecutionChanged.RemoveAll(this);
+		Execution->OnExecutionChanged.AddWeakLambda(this, [this](bool bStarted, ACharacter*)
+		{
+			GetWorldTimerManager().ClearTimer(ProtectionTimer);
+			if (bStarted) SetExecuting(true);
+			else GetWorldTimerManager().SetTimer(ProtectionTimer,
+				FTimerDelegate::CreateWeakLambda(this,[this] { SetExecuting(false); }),.35f,false);
+		});
+	}
 	if (auto* Health = PlayerPawn->FindComponentByClass<UGhostHealthComponent>())
 	{
 		Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostGymGameMode::OnFighterHealthChanged);
@@ -145,7 +157,12 @@ void AGhostGymGameMode::SetExecuting(bool bValue)
 	if (bExecuting == bValue) return;
 	bExecuting = bValue;
 	if (Director) Director->Suspend(bValue || IsPassive() || bIntermission);
-	if (!bValue) return;
+	if (!bValue)
+	{
+		if (GetWorldTimerManager().IsTimerActive(ResetTimer))
+			GetWorldTimerManager().SetTimer(ResetTimer,this,&AGhostGymGameMode::FinishRound,bIntermission ? 2.f : 1.5f,false);
+		return;
+	}
 	AGhostCombatProjectile::Clear(*GetWorld());
 	for (const auto& Enemy : Enemies)
 	{
@@ -214,6 +231,7 @@ void AGhostGymGameMode::Reinforce()
 void AGhostGymGameMode::ResetGym()
 {
 	GetWorldTimerManager().ClearTimer(ResetTimer);
+	GetWorldTimerManager().ClearTimer(ProtectionTimer);
 	bExecuting = bIntermission = false;
 	Wave = 1;
 	if (Director) AGhostCombatProjectile::Clear(*GetWorld());

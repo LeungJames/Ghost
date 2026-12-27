@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCommandInputComponent.h"
@@ -66,7 +67,7 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 {
 	using namespace GhostCommands;
-	if (IsStunned() || !MoveSet || !Movement || Command == C::None) return;
+	if (UGhostExecutionComponent::Occupied(Character) || IsStunned() || !MoveSet || !Movement || Command == C::None) return;
 	const bool bShoot = Command == C::Shoot;
 	auto* Set = bShoot ? (Equipment ? Equipment->Ranged() : nullptr) : SelectedSet();
 	if (!Set) return;

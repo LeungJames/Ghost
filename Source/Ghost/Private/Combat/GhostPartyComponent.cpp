@@ -1,4 +1,5 @@
 #include "Combat/GhostPartyComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -108,7 +109,7 @@ void UGhostPartyComponent::SetFighter(bool bToMage)
 
 bool UGhostPartyComponent::TrySwitch()
 {
-	if (bChanging || !Profile || !Profile->Mage || !Combat || !Combat->MoveSet || !Combat->Equipment ||
+	if (bChanging || UGhostExecutionComponent::Occupied(Hero) || !Profile || !Profile->Mage || !Combat || !Combat->MoveSet || !Combat->Equipment ||
 		!Hero->IsPlayerControlled() || Combat->IsStunned() || IsSwitching() || Cooldown() > 0.f) return false;
 	if (const auto* M = Combat->Active)
 	{

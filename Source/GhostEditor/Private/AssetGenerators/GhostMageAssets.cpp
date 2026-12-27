@@ -140,7 +140,19 @@ static bool Install(UGhostMoveSetDataAsset& Set)
 	B.Branch(Two,C::Light,Rain,29,33,T::Pause);
 	if (auto* M=Move(Arc,TEXT("skill3"),E::Strike,21,49,39)) Cast(*M,33,S::Chain,18,5,395,Shock);
 	if (auto* M=Move(Ring,TEXT("skill4"),E::Strike,19,49,39))
-		Cast(*M,32,S::Nova,23,9,285,Shock).Knockback=420;
+			Cast(*M,32,S::Nova,23,9,285,Shock);
+	// Upgrade only the original airborne launch. Leave designer-authored travel untouched.
+	bool bTravelChanged=false;
+	for (auto& M : Set.Moves)
+		if (M.ID == Ring && M.Hits.Num()==1 && M.Hits[0].Reaction.PushDistance==0.f &&
+			(M.Hits[0].Knockback==420.f || M.Hits[0].Knockback==0.f))
+		{
+			auto& H=M.Hits[0];
+			H.Knockback=0.f;
+			H.Reaction.PushDistance=120.f;
+			H.Reaction.PushSeconds=.23f;
+			bTravelChanged=true;
+		}
 	if (auto* M=Move(Rain,TEXT("skill9"),E::Strike,28,72,65))
 		for (int F : {39,45,51,57}) Cast(*M,F,S::Blast,8,2,195,Basic).bLowStagger=true;
 	if (auto* M=Move(Lift,TEXT("skill8"),E::Launcher,28,59,47))
@@ -203,9 +215,9 @@ static bool Install(UGhostMoveSetDataAsset& Set)
 		for (int F : {30,33,36}) Cast(*M,F,S::Bolt,9,2,0,Basic).bLowStagger=true;
 	B.Branch(Volley,C::Shoot,Fire,44,49);
 	for (const auto& M : Set.Moves)
-		if (M.LinkFrom>=0 && M.Action!=E::Shoot && M.Action!=E::Reaction && M.Action!=E::Charge && M.Action!=E::Dodge)
+		if (!M.bUninterruptible && M.LinkFrom>=0 && M.Action!=E::Shoot && M.Action!=E::Reaction && M.Action!=E::Charge && M.Action!=E::Dodge)
 			B.Branch(M.ID,C::Shoot,M.bAir ? AirFire : Fire,M.LinkFrom,M.EndFrame);
-	return Set.Idle && B.Finish();
+	return Set.Idle && B.Finish() && (!bTravelChanged || GhostCombatAssets::Save(&Set));
 }
 }
 

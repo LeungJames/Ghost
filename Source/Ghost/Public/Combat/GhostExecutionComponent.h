@@ -1,0 +1,97 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Combat/GhostExecutionProfile.h"
+#include "GhostExecutionComponent.generated.h"
+
+class ACharacter;
+class UGhostCombatComponent;
+class UProceduralMeshComponent;
+class UNiagaraComponent;
+class UAnimMontage;
+class UAnimInstance;
+struct FMinimalViewInfo;
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(FGhostExecutionEvent, bool, ACharacter*);
+
+/** One player owns staging, poses, the camera, and the single lethal event. */
+UCLASS(ClassGroup=Combat, meta=(BlueprintSpawnableComponent))
+class GHOST_API UGhostExecutionComponent : public UActorComponent
+{
+	GENERATED_BODY()
+public:
+	UGhostExecutionComponent();
+	UPROPERTY(EditDefaultsOnly, Category=Execution) TObjectPtr<UGhostExecutionProfile> Profile;
+	FGhostExecutionEvent OnExecutionChanged;
+
+	UFUNCTION(BlueprintCallable) bool TryExecute();
+	UFUNCTION(BlueprintPure) bool IsExecuting() const { return bExecuting; }
+	UFUNCTION(BlueprintPure) ACharacter* Candidate() const;
+	UFUNCTION(BlueprintPure) FName CurrentScene() const { return bExecuting ? Scene.ID : NAME_None; }
+	float GetFrame() const { return Frame; }
+	static bool Eligible(ACharacter* Target);
+	static bool Protected(const AActor* Actor);
+	static bool Occupied(const AActor* Actor);
+	bool IsVictim(const AActor* Actor) const;
+	bool ModifyCamera(FMinimalViewInfo& View) const;
+	UFUNCTION(BlueprintCallable) void ResetExecution();
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
+
+private:
+	struct FStaging
+	{
+		TWeakObjectPtr<ACharacter> Target;
+		int32 Index = INDEX_NONE;
+		FVector Origin, Forward, Right, TargetOrigin;
+		float Distance = 0.f;
+		float Side = 1.f;
+		float Settle = 0.f;
+	};
+	struct FParticipant
+	{
+		TWeakObjectPtr<ACharacter> Body;
+		TWeakObjectPtr<UAnimInstance> Anim;
+		TWeakObjectPtr<UAnimMontage> Montage;
+		TWeakObjectPtr<UAnimSequence> Clip;
+		uint32 ResetSerial = 0;
+		bool bMovementTick = true;
+		bool bIgnored = false;
+	};
+	struct FDeathPose
+	{
+		TWeakObjectPtr<ACharacter> Body;
+		TWeakObjectPtr<UAnimMontage> Montage;
+	};
+	UPROPERTY(Transient) TObjectPtr<ACharacter> Hero;
+	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
+	UPROPERTY(Transient) FGhostExecutionScene Scene;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
+	TArray<TWeakObjectPtr<UNiagaraComponent>> Effects;
+	TArray<FDeathPose> DeathPoses;
+	FStaging Stage;
+	FParticipant Lead, Other;
+	FName LastPlayed;
+	bool bEntering = false, bExecuting = false, bKilled = false, bAnnounced = false;
+	float Frame = 0.f;
+	double ProtectedUntil = 0.;
+	FVector KillPoint = FVector::ZeroVector;
+
+	bool Select(FStaging& Result) const;
+	bool Place(ACharacter& Target, bool bMagic, FStaging& Result) const;
+	bool ClearStage(const FStaging& Proposed, const FGhostExecutionScene& Shot) const;
+	static FVector Location(const FStaging& Plan, const FGhostExecutionScene& Shot, float Time, bool bVictim);
+	void TakeControl(FParticipant& Fighter, ACharacter& Body, ACharacter& Partner);
+	void Release(FParticipant& Fighter, ACharacter* Partner, bool bHoldDeath);
+	bool Pose(FParticipant& Fighter, const FGhostExecutionTrack& Track, bool bVictim);
+	void Strike();
+	void Finish(bool bCompleted);
+	void ClearDeathPoses(bool bAll);
+	void EffectsAt(float Before);
+	void DrawEffects();
+	void ClearEffects();
+};

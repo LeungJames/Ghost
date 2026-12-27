@@ -39,7 +39,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<AGhostEnemyCharacter>> Enemies;
 	FTransform PlayerStartTransform = FTransform::Identity;
 	TArray<FTransform> StartingPositions;
-	FTimerHandle ResetTimer;
+	FTimerHandle ResetTimer, ProtectionTimer;
 	FRotator OpeningView = FRotator(-13,-48,0);
 	int32 Wave = 1;
 	bool bIntermission = false;
