@@ -144,7 +144,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 	}
 	else
 	{
-		const int32 Rows = Page==0 ? Events.Num() : Page==1 ? 3 : FMath::Min(Inputs.Num(),10);
+		const int32 Rows = Page==0 ? Events.Num() : Page==1 ? 8 : FMath::Min(Inputs.Num(),10);
 		if (!Rows) Text(TEXT("暂无记录，回到对决后再来查看"),175,237,16,Dim);
 		for (int32 I=0;I<Rows;++I)
 		{

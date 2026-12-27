@@ -59,7 +59,7 @@ int32 UGhostLabPanel::Count() const
 	switch (Page)
 	{
 	case 0: return FMath::Max(1,Recorder->Recent().Num());
-	case 1: return 3;
+	case 1: return 8;
 	case 2: return 15;
 	default: return FMath::Clamp(Recorder->Inputs().Num(),1,10);
 	}
@@ -86,7 +86,7 @@ void UGhostLabPanel::Adjust(int32 Direction)
 	case 11: O.bFrames = !O.bFrames; break;
 	case 12: O.bTraces = !O.bTraces; break;
 	case 13: O.bResources = !O.bResources; break;
-	case 14: Step(O.Drill,3); break;
+	case 14: Step(O.Drill,8); break;
 	}
 }
 
