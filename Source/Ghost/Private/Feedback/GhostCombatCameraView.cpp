@@ -23,6 +23,7 @@
 
 namespace GhostCombatView
 {
+	static TAutoConsoleVariable<int32> Close(TEXT("Ghost.Feedback.Close"),1,TEXT("Enable near shoulder framing"));
 	static float Pulse(float T, float Peak)
 	{
 		const float Phase = T < Peak ? T / Peak : (1.f-T)/(1.f-Peak);
@@ -317,6 +318,12 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		Lens = bAttack ? 94.f : 90.f;
 	}
 	if (bSprint) { Arm = FMath::Max(Arm,325.f); Lens = 99.f; }
+	const bool bNear = Close.GetValueOnGameThread()!=0;
+	if (!bNear)
+	{
+		Arm = 400.f + (Target ? Hero->GetDistanceTo(Target)*.075f + FMath::Max(0.f,Target->GetSimpleCollisionHalfHeight()-Hero->GetSimpleCollisionHalfHeight())*1.45f : 0.f);
+		Lens = 90.f;
+	}
 	const float BlendTime = FMath::Clamp(DeltaTime,0.f,.05f);
 	ShoulderDistance = FMath::FInterpTo(ShoulderDistance,Arm,BlendTime,9.f);
 	ShoulderFOV = FMath::FInterpTo(ShoulderFOV,Lens,BlendTime,bSprint ? 19.f : 10.f);
@@ -327,7 +334,7 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		+ FMath::Max(0.f,ShoulderDistance-Boom->TargetArmLength));
 	if (Available > 70.f)
 	{
-		const FVector Offset = View.Rotation.RotateVector(FVector(0,Target ? 8 : 32,8));
+		const FVector Offset = bNear ? View.Rotation.RotateVector(FVector(0,Target ? 8 : 32,8)) : FVector::ZeroVector;
 		const FVector Desired = Base+Back*Available+Offset;
 		FHitResult Obstruction;
 		const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShoulder),false,Hero.Get());

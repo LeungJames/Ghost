@@ -9,6 +9,7 @@
 #include "Misc/PackageName.h"
 #include "Materials/MaterialInterface.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/Data/GhostPerfectDodgeSettings.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -219,7 +220,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 				+ OwnerCharacter->GetActorQuat().RotateVector(Offset);
 			Shock.Axis = Forward;
 			Shock.Normal = FVector::UpVector;
-			Shock.Weapon = H.Presentation ? H.Presentation->Cue.Weapon :
+			Shock.Weapon = H.Ignition ? EWeapon::Ember : H.Presentation ? H.Presentation->Cue.Weapon :
 				(Boss ? EWeapon::Boss : Drawn ? EWeapon::Katana : EWeapon::Fist);
 			Shock.Size = Boss ? 1.36f : 1.f;
 			Shock.Radius = H.Radius;
@@ -248,7 +249,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	const bool bLimb = Hit && Hit->Shape == EGhostHitShape::Fist;
 	if (!bLimb && !bLoop && (!Drawn || (!Boss && Swing.Start < 0))) return;
 	const auto* Cue = Hit && Hit->Presentation ? &Hit->Presentation->Cue : nullptr;
-	const EWeapon Weapon = Set.DisplayName == TEXT("AXE") ? EWeapon::Axe : Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
+	const EWeapon Weapon = Hit && Hit->Ignition ? EWeapon::Ember : Set.DisplayName == TEXT("AXE") ? EWeapon::Axe : Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
 	if (Weapon == EWeapon::Enemy) return;
 	const bool bFoot = bLimb && (Hit->Bone == TEXT("foot_r") || Hit->Bone == TEXT("foot_l"));
 	const bool bHeavy = Boss || (Cue ? (Cue->bHeavy || Cue->bCounter || Cue->bCharged) : Hit && Hit->Damage >= 25.f);
@@ -399,7 +400,7 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	if (!Visuals) return;
 	if (Hit.bFirstInWindow)
 	{
-		if (C.MoveID == TEXT("Katana.Ground.Light04") || C.MoveID == TEXT("Katana.Ground.Heavy"))
+		if (!Hit.Ignition && (C.MoveID == TEXT("Katana.Ground.Light04") || C.MoveID == TEXT("Katana.Ground.Heavy")))
 			IceFan(C.ImpactPoint, C.AttackDirection, C.MoveID == TEXT("Katana.Ground.Heavy"));
 		if (C.MoveID == TEXT("Fist.Breaker")) Burn(C.ImpactPoint, C.AttackDirection, true);
 	}
@@ -546,6 +547,6 @@ void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActor
 	if (!Visuals) return;
 	UpdateElements();
 	SampleMotion(Delta);
-	if ((Combat->CurrentSet() && Combat->CurrentSet()->DisplayName == TEXT("AXE")) || Visuals->IsVisible() || bHasGeometry || Combat->CurrentMove() == TEXT("Mage.Rise")) DrawSurface();
+	if ((Combat->CurrentSet() && (Combat->CurrentSet()->DisplayName == TEXT("AXE") || !Combat->CurrentSet()->WaveCharge.IsNone())) || Visuals->IsVisible() || bHasGeometry || Combat->CurrentMove() == TEXT("Mage.Rise")) DrawSurface();
 	Visuals->Age(Delta, Combat->IsFrozen() ? Delta * .22f : Delta);
 }

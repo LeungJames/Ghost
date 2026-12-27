@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostThreat.h"
@@ -11,6 +12,7 @@
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 
 namespace GhostCommands
 {
@@ -219,12 +221,18 @@ bool UGhostCombatComponent::Consume(float From)
 		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
 		if (bShoot && !Set->GroundFire.IsNone()) Next = bAir ? Set->AirFire : Set->GroundFire;
 		else if (bShoot || Pending.Input == C::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		else if (!bAir && !Set->WaveCharge.IsNone()) Next = Set->WaveCharge;
 		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
 	}
 	else if (const auto* Branch = Match(*Active, Pending.Input, Pending.Technique, From, Frame, bConfirmed))
 		Next = Branch->Next;
 
 	if (Next.IsNone()) return false;
+	// Input delegates on a frame may be dispatched in either order.
+	if (BladeHeat && Active && Active->BeatFrame>=0)
+		if (const auto* PC = Cast<APlayerController>(Character->GetController()))
+			if (PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftShoulder))
+				BladeHeat->Ignite();
 	if (bShoot && Set->GroundFire.IsNone() && !bAir && Pending.Technique == T::Normal && Targeting &&
 		Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)
 		Next = Set->GroundHeavy;

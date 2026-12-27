@@ -13,6 +13,7 @@ inline FLinearColor Hue(EWeapon Weapon)
 {
 	switch (Weapon)
 	{
+	case EWeapon::Ember: return FLinearColor(1.f,.122f,.006f);
 	case EWeapon::Axe: return FLinearColor(1.f,.003f,.033f);
 	case EWeapon::Mage: return FLinearColor(.48f, .11f, 1.f);
 	case EWeapon::Fist: return FLinearColor(1.f, .16f, .008f);

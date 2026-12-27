@@ -67,7 +67,7 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		const auto* Move = Find(It.Value);
 		if (!Move || Move->Action != EGhostAction::Reaction) Error(It.Value, TEXT("Invalid reaction move"));
 	}
-	for (FName ID : {GroundFire, AirFire, GroundHeavy, AirLight, AirHeavy, GroundHit, AirHit})
+	for (FName ID : {GroundFire, AirFire, GroundHeavy, Launcher, WaveCharge, AirLight, AirHeavy, GroundHit, AirHit})
 		if (!ID.IsNone()) CheckLink(NAME_None, ID);
 	for (const auto* List : {&GroundDodges, &AirDodges})
 	{
@@ -90,6 +90,8 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			if (H.Shape == EGhostHitShape::OrbitBlade && (!OrbitProfile || !OrbitProfile->Mesh ||
 				OrbitProfile->Reach <= 0.f || OrbitProfile->HalfBlade <= 0.f || OrbitProfile->HoldSeconds <= 0.f))
 				Error(M.ID, TEXT("Missing or invalid orbit blade trajectory"));
+			if (H.Shape == EGhostHitShape::Wave && (M.WaveRange <= 0.f || H.ProjectileSpeed <= 0.f || H.Start != H.End))
+				Error(M.ID, TEXT("Invalid travelling wave"));
 			if (H.Shape == EGhostHitShape::Spell && (H.ProjectileSpeed <= 0.f || H.BlastRadius < 0.f || H.Start != H.End))
 				Error(M.ID, TEXT("Invalid spell parameters"));
 			if (H.Presentation)
@@ -117,11 +119,12 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			CheckLink(M.ID, B.Next);
 			if (!Valid(B.Start,B.End)) Error(M.ID,TEXT("Invalid branch window"));
 		}
-		for (int32 Frame : {M.LinkFrom, M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
+		for (int32 Frame : {M.CommitFrame, M.BeatFrame, M.LinkFrom, M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
 			if (Frame != -1 && !Valid(Frame,Frame)) Error(M.ID,TEXT("Action marker out of range"));
 		if (M.Action == EGhostAction::Charge)
 		{
 			CheckLink(M.ID, M.TapMove);
+			if (!M.PartialRelease.IsNone()) CheckLink(M.ID, M.PartialRelease);
 			CheckLink(M.ID, M.FollowUp);
 		}
 		if (M.Action == EGhostAction::Launcher || M.Action == EGhostAction::DiveStart || M.Action == EGhostAction::DiveLoop || !M.FollowUp.IsNone())

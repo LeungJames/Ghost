@@ -61,7 +61,7 @@ UENUM(BlueprintType)
 enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
 UENUM(BlueprintType)
-enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell, OrbitBlade };
+enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell, OrbitBlade, Wave };
 
 /** Incoming attack policy. A mixed attack can change policy between contacts. */
 UENUM(BlueprintType)
@@ -91,6 +91,7 @@ struct GHOST_API FGhostHitWindow
 {
 	GENERATED_BODY()
 
+	int32 Ignition = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Start = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 End = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostHitShape Shape = EGhostHitShape::Blade;
@@ -164,6 +165,12 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName FollowUp;
 	/** A charge released early takes this move instead of FollowUp. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName TapMove;
+	/** Absolute source frames. -1 opts out. */
+	UPROPERTY(EditAnywhere, Category=Ignition) int32 BeatFrame = -1;
+	UPROPERTY(EditAnywhere, Category=Ignition) int32 CommitFrame = -1;
+	UPROPERTY(EditAnywhere, Category=Ignition) bool bSpendAll = false;
+	UPROPERTY(EditAnywhere, Category=Ignition) FName PartialRelease;
+	UPROPERTY(EditAnywhere, Category=Ignition) float WaveRange = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0")) float ApproachGap = 31.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) float BufferSeconds = .2f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) int32 DodgeFrom = -1;
@@ -190,6 +197,7 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName Launcher;
+	UPROPERTY(EditAnywhere, Category=Entry) FName WaveCharge;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirFire;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0", Units="cm")) float PursuitLimit = 0.f;

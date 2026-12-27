@@ -18,6 +18,7 @@
 #include "InputActionValue.h"
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostCommandInputComponent.h"
@@ -42,6 +43,7 @@ AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
+	CreateDefaultSubobject<UGhostBladeHeatComponent>(TEXT("BladeHeat"));
 	CreateDefaultSubobject<UGhostGrappleComponent>(TEXT("Grapple"));
 	CreateDefaultSubobject<UGhostApproachComponent>(TEXT("Approach"));
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
@@ -351,6 +353,7 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	}
 	Bind(TEXT("IA_Execute"), &AGhostCharacter::ExecuteTarget);
 	Bind(TEXT("IA_SwitchFighter"), &AGhostCharacter::SwitchFighter);
+	Bind(TEXT("IA_Ignite"), &AGhostCharacter::IgnitePressed);
 	Bind(TEXT("IA_Grapple"), &AGhostCharacter::GrapplePressed);
 	Bind(TEXT("IA_WheelUp"), &AGhostCharacter::WheelUp);
 	Bind(TEXT("IA_WheelDown"), &AGhostCharacter::WheelDown);
@@ -404,6 +407,10 @@ void AGhostCharacter::WheelDown()
 	const auto* PC = Cast<APlayerController>(Controller);
 	if (PC && (PC->IsInputKeyDown(EKeys::LeftAlt) || PC->IsInputKeyDown(EKeys::RightAlt))) NextTarget();
 	else CycleWeapon();
+}
+void AGhostCharacter::IgnitePressed()
+{
+	FindComponentByClass<UGhostBladeHeatComponent>()->Ignite();
 }
 void AGhostCharacter::GrapplePressed()
 {

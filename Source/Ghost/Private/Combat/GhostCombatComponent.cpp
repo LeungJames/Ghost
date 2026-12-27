@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostExecutionComponent.h"
@@ -74,6 +75,7 @@ void UGhostCombatComponent::BeginPlay()
 	}
 	Targeting = Character->FindComponentByClass<UGhostTargetingComponent>();
 	CommandInput = Character->FindComponentByClass<UGhostCommandInputComponent>();
+	BladeHeat = Character->FindComponentByClass<UGhostBladeHeatComponent>();
 	Chain = Character->FindComponentByClass<UGhostGrappleComponent>();
 	Approach = Character->FindComponentByClass<UGhostApproachComponent>();
 	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
@@ -238,6 +240,11 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	Move = Active = &Playing;
 	bClashed = false;
 	Frame = float(Move->StartFrame);
+	if (BladeHeat)
+	{
+		BladeHeat->Open(*Move,Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
+		BladeHeat->Advance(*this);
+	}
 	bConfirmed = bChase = false;
 	Trace->ResetAttack();
 	const bool bAim = !bReaction && Character->IsA<AGhostCharacter>() &&
@@ -245,14 +252,19 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (bAim)
 	{
 		const bool bShot = Kind == EGhostAction::Shoot || (!Move->Hits.IsEmpty() && Move->Hits[0].Shape == EGhostHitShape::Spell);
-		if (IsValid(ForcedTarget)) Target = ForcedTarget;
+		if (Move->WaveRange>0.f)
+		{
+			Target = Targeting ? Targeting->GetLockedTarget() : nullptr;
+			AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
+		}
+		else if (IsValid(ForcedTarget)) Target = ForcedTarget;
 		else SelectTarget(bShot);
 		if (Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
 		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
 		if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
 	}
-	if (Approach && Target.IsValid() && Set->ChaseGap > 0 && !bReaction && (Pushed <= 0 || bPursuing) &&
+	if (Approach && Approach->Enabled() && Target.IsValid() && Set->ChaseGap > 0 && Move->WaveRange<=0.f && !bReaction && (Pushed <= 0 || bPursuing) &&
 		(Kind == EGhostAction::Rise || (bAim && !Move->Hits.IsEmpty() && !Move->Warp.bEnabled &&
 		Move->RetreatDistance <= 0 && Move->TravelDelay <= 0 && Move->Distance >= 0 && Move->Distance <= 130 &&
 		(Kind == EGhostAction::Strike || Kind == EGhostAction::Launcher || Kind == EGhostAction::AirStrike))))
@@ -261,7 +273,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		Approach->Track(Limit);
 		Playing.Distance = 0.f;
 	}
-	if (Kind == EGhostAction::Dodge && SelectedSet() && SelectedSet()->GroundLight == TEXT("Fist.JabL"))
+	if (Kind == EGhostAction::Dodge && Approach && Approach->Enabled() && SelectedSet() && SelectedSet()->GroundLight == TEXT("Fist.JabL"))
 		Playing.Distance = FMath::Clamp(Playing.Distance,180.f,240.f);
 	Montage = bAim && Warp ? Warp->TryPlay(*Move, Target.Get(), AttackDirection) : nullptr;
 	const bool bWarped = Montage != nullptr;
@@ -354,6 +366,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 		Approach->Cancel();
 		Approach->Track(0.f);
 	}
+	if (!bChain && BladeHeat) BladeHeat->Close();
 	if (!bChain) GuardPressedAt = -1.;
 	if (!Active) return;
 	if (Telegraph.IsValid()) Telegraph->Destroy();
@@ -402,6 +415,7 @@ void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
 	if (Chain) Chain->Reset();
+	if (BladeHeat) BladeHeat->Reset();
 	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	LastWindow = INDEX_NONE;
 	LastPush = 0.f;
@@ -502,6 +516,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	ClearCounter();
 	LastPush = 0.f;
 	Health->TakeHit(Hit.Damage);
+	if (Health->IsDead() && BladeHeat) BladeHeat->Reset();
 	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	if (Health->IsDead())
 	{
@@ -538,11 +553,17 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	FGhostResolvedHit Resolved;
 	Resolved.Contact = Contact;
 	Resolved.Profile = Hit.Presentation;
+	Resolved.Ignition = Hit.Ignition;
 	Resolved.AttackSerial = CastSerial ? CastSerial : AttackSerial;
 	const bool bDetached = bSecondary || (CastSerial && (!Active || CastSerial != AttackSerial));
 	auto& Cue = Resolved.Cue;
 	if (Hit.Presentation) Cue = Hit.Presentation->Cue;
 	else Cue.Stop = Hit.HitStop;
+	if (Hit.Ignition>0)
+	{
+		Cue.Weapon = EGhostWeaponFeel::Ember;
+		Cue.Tint = FLinearColor(1.f,.115f,.005f);
+	}
 	if (Hit.SwingSide != 0.f) Cue.Side = Hit.SwingSide;
 	Cue.Strength *= Hit.PresentationScale;
 	if (bCounterDive && !bDetached)
@@ -552,6 +573,11 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	}
 	FGhostHitWindow Damage = Hit;
 	Damage.HitStop = Cue.Stop;
+	if (Hit.Ignition && Damage.PoiseDamage<0.f && Victim->Poise)
+	{
+		const float Base = Damage.Damage/(1.f+.15f*Hit.Ignition);
+		Damage.PoiseDamage = Base*Victim->Poise->StandardDamageScale*(Playing.bSpendAll ? 1.f+.1f*Hit.Ignition : 1.f);
+	}
 	auto* Wounds = Hit.Wound == EGhostWoundAction::None ? nullptr : Other->FindComponentByClass<UGhostWoundComponent>();
 	if (Wounds && Hit.Wound == EGhostWoundAction::Detonate)
 	{
@@ -661,6 +687,7 @@ void UGhostCombatComponent::TickMove(float Delta)
 	const auto& M = *Active;
 	const float From = Frame;
 	Frame = Anim->Montage_GetPosition(Montage) * M.FPS();
+	if (BladeHeat) BladeHeat->Advance(*this);
 	UpdatePursuit();
 	if (Approach) Approach->Align(*this, Delta);
 	const float StepFrame = M.StartFrame + M.TravelDelay * M.FPS() * M.Rate;
@@ -671,7 +698,14 @@ void UGhostCombatComponent::TickMove(float Delta)
 	for (int32 I = 0; I < M.Hits.Num(); ++I)
 	{
 		const auto& Hit = M.Hits[I];
-		if (Hit.Shape != EGhostHitShape::Spell || Frame < Hit.Start || CastWindows.Contains(I)) continue;
+		if (Frame < Hit.Start || CastWindows.Contains(I)) continue;
+		if (Hit.Shape == EGhostHitShape::Wave && BladeHeat)
+		{
+			CastWindows.Add(I);
+			BladeHeat->Fire(*this,Hit);
+			continue;
+		}
+		if (Hit.Shape != EGhostHitShape::Spell) continue;
 		CastWindows.Add(I);
 		AGhostCombatProjectile::Release(*this, I);
 		if (!Active || IsFrozen()) return;
@@ -708,6 +742,20 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 	{
 		Pending = { EGhostCommand::Shoot, M.BufferSeconds, HeavyPress, FVector::ZeroVector, EGhostTechnique::Normal, true };
 		if (Consume(From)) return;
+	}
+	if (M.Action == EGhostAction::Charge && !M.PartialRelease.IsNone())
+	{
+		if (!bHeavyDown || MovePress != HeavyPress)
+		{
+			const float Elapsed = (Frame-M.StartFrame)/(M.FPS()*M.Rate);
+			const FName Next = Elapsed+.0001f >= .85f ? M.FollowUp : Elapsed+.0001f >= .35f ? M.PartialRelease : M.TapMove;
+			if (!StartMove(ActiveSet,Next)) InterruptMove();
+		}
+		else if (Frame>=M.EndFrame)
+		{
+			if (auto* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Pause(Montage);
+		}
+		return;
 	}
 	if (M.Action == EGhostAction::Charge && (!bHeavyDown || MovePress != HeavyPress || Frame >= M.EndFrame))
 	{

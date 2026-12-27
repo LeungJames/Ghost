@@ -5,7 +5,7 @@
 #include "GhostCombatPresentationProfile.generated.h"
 
 UENUM(BlueprintType)
-enum class EGhostWeaponFeel : uint8 { Katana, Fist, Gun, Boss, Enemy, Mage, Orbit, Axe };
+enum class EGhostWeaponFeel : uint8 { Katana, Fist, Gun, Boss, Enemy, Mage, Orbit, Axe, Ember };
 
 /** Authored once for similar attacks. Durations are seconds of undilated time. */
 USTRUCT(BlueprintType)

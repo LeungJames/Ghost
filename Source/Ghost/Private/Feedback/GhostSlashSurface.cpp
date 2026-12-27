@@ -1,5 +1,8 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostBladeHeatComponent.h"
+#include "Characters/GhostCharacter.h"
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/Character.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -76,6 +79,33 @@ void UGhostWeaponFXComponent::DrawSurface()
 	GhostWeaponVisuals::FView DrawFX{State.Ink, State.Light, State.Glass, -Eye.GetForwardVector(),
 		Eye.GetRightVector(), Eye.GetUpVector(), GhostFeedback::ParticleScale()};
 	const auto* Set = Combat->CurrentSet();
+	const auto* Hero = Cast<AGhostCharacter>(OwnerCharacter);
+	if (Hero && Hero->GetSword() && Hero->GetSword()->IsVisible() && !Set->WaveCharge.IsNone() && GhostFeedback::Attached())
+	{
+		const auto* Heat = OwnerCharacter->FindComponentByClass<UGhostBladeHeatComponent>();
+		const auto* M = Set->Find(Combat->CurrentMove());
+		const bool bCharge = M && M->ID==Set->WaveCharge;
+		if (Heat && (Heat->ActiveLevel() || Heat->Cells() || bCharge || Heat->Pulse()>0))
+		{
+			const auto Blade = Hero->GetSword()->GetComponentTransform();
+			const FVector From = Blade.TransformPosition(Set->BladeBase);
+			const FVector To = Blade.TransformPosition(Set->BladeTip);
+			const float Power = bCharge ? FMath::Clamp(Combat->GetFrame()/M->EndFrame,0.f,1.f) : 0.f;
+			const bool bBurn = Heat->ActiveLevel() || Heat->Cells();
+			const FLinearColor Hue = bBurn ? FLinearColor(1.f,.096f,.002f) : FLinearColor(.12f,.51f,1.f);
+			const float Fill = Heat->ActiveLevel() || bCharge ? 1.f : Heat->Cells()/3.f;
+			for (int I=0; I<=14; ++I)
+			{
+				const float U = I/14.f;
+				if (U>Fill && !Heat->Pulse()) break;
+				const FVector P = FMath::Lerp(From,To,U);
+				const float H = 5.f+Heat->Pulse()*13.f+Power*15.f;
+				State.Light.Halo(P,DrawFX.Right*H,DrawFX.Up*H,Hue,.23f+.36f*Power);
+				if (bBurn && GhostFeedback::Trails())
+					DrawFX.Flame(P, FVector::UpVector*(11+13*Power)+DrawFX.Right*(4*FMath::Cos(I+State.Clock*10)),4.f, I+State.Clock*16.f,.63f);
+			}
+		}
+	}
 	if (Set->DisplayName == TEXT("AXE") && GhostFeedback::Attached())
 	{
 		const auto* M = Set->Find(Combat->CurrentMove());

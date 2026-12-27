@@ -14,6 +14,11 @@
 
 static TAutoConsoleVariable<int32> GhostAutoApproach(TEXT("Ghost.Combat.Approach"), 1, TEXT("Enable extended melee pursuit"));
 
+bool UGhostApproachComponent::Enabled()
+{
+	return GhostAutoApproach.GetValueOnGameThread()!=0;
+}
+
 bool UGhostApproachComponent::SafeStep(ACharacter& Pawn, FVector Delta, bool bCheckGround)
 {
 	if (bCheckGround)

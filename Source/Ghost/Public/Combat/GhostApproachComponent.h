@@ -17,6 +17,7 @@ public:
 	bool Begin(UGhostCombatComponent& Combat, UGhostMoveSetDataAsset& Set, FName Move);
 	void Advance(UGhostCombatComponent& Combat, float Delta);
 	void Cancel();
+	static bool Enabled();
 	bool Running() const { return !Entry.IsNone(); }
 	static bool SafeStep(ACharacter& Pawn, FVector Delta, bool bCheckGround);
 	void Align(UGhostCombatComponent& Combat, float Delta);

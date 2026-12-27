@@ -6,6 +6,7 @@
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostGrappleComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
@@ -106,6 +107,22 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 	}
 	if (!bMage)
 	{
+		if (const auto* Heat = Player.FindComponentByClass<UGhostBladeHeatComponent>())
+		{
+			const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
+			const auto* M = Combat ? Combat->CurrentSet()->Find(Combat->CurrentMove()) : nullptr;
+			const bool bBeat = M && M->BeatFrame>=0 && FMath::Abs(Combat->GetFrame()-M->BeatFrame)<.12f*M->FPS()*M->Rate;
+			const FLinearColor Fire(1.f,.129f,.025f);
+			Label(TEXT("Q / LB"),Left+177,Top+40,13,bBeat ? FLinearColor::White : Amber);
+			for (int I=0; I<3; ++I)
+			{
+				const float X = (Left+232+I*31)*Unit;
+				const float Y = (Top+37)*Unit;
+				DrawRect(Ink,X-Unit,Y-Unit,30*Unit,9*Unit);
+				DrawRect(I<Heat->Cells() ? Fire : FLinearColor(.09f,.044f,.04f),X,Y,28*Unit,7*Unit);
+				if (Heat->Pulse() || bBeat) DrawRect(Amber.CopyWithNewOpacity(bBeat ? 1.f : Heat->Pulse()),X,Y,28*Unit,2*Unit);
+			}
+		}
 		const auto* Chain = Player.FindComponentByClass<UGhostGrappleComponent>();
 		const bool bAir = Player.GetMovementComponent()->IsFalling();
 		if (Chain)

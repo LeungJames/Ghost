@@ -182,7 +182,7 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 	for (int32 Index = 0; Index < Move.Hits.Num(); ++Index)
 	{
 		const auto& Hit = Move.Hits[Index];
-		if (Hit.Shape == EGhostHitShape::Spell || From >= Hit.End + 1.f || To < Hit.Start) continue;
+		if (Hit.Shape == EGhostHitShape::Wave || Hit.Shape == EGhostHitShape::Spell || From >= Hit.End + 1.f || To < Hit.Start) continue;
 		if (Hit.Shape == EGhostHitShape::OrbitBlade)
 		{
 			if (auto* Orbit = Owner->FindComponentByClass<UGhostOrbitBladeComponent>())
