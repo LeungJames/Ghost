@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Characters/GhostEnemyCharacter.h"
+#include "AI/GhostRivalBrain.h"
 #include "GhostRivalCharacter.generated.h"
 
 class UAnimMontage;
@@ -43,5 +44,5 @@ private:
 	float RiposteFrame = 0.f;
 	bool bPursueHit = false;
 	float Recovery = 0.f;
-	TMap<FName,double> LastUsed;
+	FGhostRivalBrain Brain;
 };

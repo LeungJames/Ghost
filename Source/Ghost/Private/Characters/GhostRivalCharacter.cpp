@@ -61,15 +61,7 @@ FName AGhostRivalCharacter::SelectAttack(const APawn& Target, bool bPursuing) co
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
 	if (!Profile || IsDrawing() || Guard->IsBroken() || IsPassive() || Combat->IsStunned() ||
 		Combat->IsFrozen() || GetCharacterMovement()->IsFalling()) return NAME_None;
-	const double Now = GetWorld()->GetTimeSeconds();
-	const float Range = GetHorizontalDistanceTo(&Target);
-	for (const auto& Choice : Profile->Attacks)
-	{
-		if (Range < Choice.NearRange || Range > Choice.FarRange || (Choice.bLate && !IsSecondPhase())) continue;
-		const double* Time = LastUsed.Find(Choice.ID);
-		if (!Time || Now-*Time >= Choice.Cooldown) return Choice.ID;
-	}
-	return NAME_None;
+	return Brain.Choose(*this,*Profile,Target,GetWorld()->GetTimeSeconds());
 }
 
 void AGhostRivalCharacter::AttackStarted(FName MoveID)
@@ -77,7 +69,7 @@ void AGhostRivalCharacter::AttackStarted(FName MoveID)
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
 	const auto* Choice = Profile ? Profile->Choice(MoveID) : nullptr;
 	Recovery = Choice ? Choice->Recovery : .5f;
-	LastUsed.Add(MoveID,GetWorld()->GetTimeSeconds());
+	if (!IsPassive()) Brain.Commit(*this,MoveID,GetWorld()->GetTimeSeconds());
 }
 
 void AGhostRivalCharacter::BeginAction(FName Move)
@@ -133,6 +125,8 @@ void AGhostRivalCharacter::Footwork()
 void AGhostRivalCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get()))
+		Brain.Observe(*this,*Profile,GetWorld()->GetTimeSeconds());
 	if (IsDrawing() || Health->IsDead() || Combat->IsFrozen() || Combat->IsStunned() ||
 		Guard->IsBroken() || UGhostExecutionComponent::Occupied(this) || !GetCharacterMovement()->IsMovingOnGround()) return;
 	if (Combat->IsBusy()) Footwork();
@@ -164,7 +158,8 @@ void AGhostRivalCharacter::UpdateGait()
 
 void AGhostRivalCharacter::ResetAI()
 {
-	LastUsed.Reset();
+	Brain.Reset();
+	WindupTurnRate = 160.f;
 	Riposte = NAME_None;
 	bPursueHit = false;
 	Recovery = 0.f;
