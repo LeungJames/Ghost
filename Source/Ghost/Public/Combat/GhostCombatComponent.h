@@ -39,6 +39,7 @@ public:
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
+	UFUNCTION(BlueprintCallable) void ReleaseShoot() { bShootDown = false; }
 	UFUNCTION(BlueprintCallable) void CycleWeapon();
 	UGhostMoveSetDataAsset* SelectedSet() const;
 	UGhostMoveSetDataAsset* CurrentSet() const { return ActiveSet ? ActiveSet.Get() : SelectedSet(); }
@@ -62,6 +63,7 @@ protected:
 private:
 	UPROPERTY(Transient) TObjectPtr<ACharacter> Character;
 	UPROPERTY(Transient) TObjectPtr<UGhostEquipmentComponent> Equipment;
+	UPROPERTY(Transient) TObjectPtr<class UGhostTargetingComponent> Targeting;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> ActiveSet;
 	UPROPERTY(Transient) TObjectPtr<UCharacterMovementComponent> Movement;
 	UPROPERTY(Transient) TObjectPtr<UGhostHitDetectionComponent> Trace;
@@ -88,6 +90,8 @@ private:
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;
 	int32 AirHits = 0;
+	int32 AirVolleys = 0;
+	bool bShootDown = false;
 	float Frame = 0, StunRemaining = 0, FreezeRemaining = 0, HangRemaining = 0;
 	float NormalGravity = 1;
 	uint16 MotionID = 0;
@@ -103,7 +107,7 @@ private:
 	void Freeze(float Duration);
 	void Thaw();
 	void Dash(FVector Direction, float Distance, float Duration, UCurveFloat* Curve);
-	void SelectTarget();
+	void SelectTarget(bool bRanged);
 	bool Consume(float From);
 	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID);
 	void BeginStep(const FGhostMoveDefinition& Move);

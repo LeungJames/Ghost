@@ -53,6 +53,10 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyReleased();
 	void DodgePressed();
 	void CycleWeapon();
+	void ShootPressed();
+	void ShootReleased();
+	void ToggleLock();
+	UPROPERTY(VisibleAnywhere, Category="Combat") TObjectPtr<class UGhostTargetingComponent> Targeting;
 	void ToggleEnemy();
 	void ResetGym();
 

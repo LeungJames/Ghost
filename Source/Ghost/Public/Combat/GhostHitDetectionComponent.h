@@ -20,10 +20,11 @@ public:
 	void MarkEvaded(int32 HitIndex, AActor* Victim);
 
 	// Sample even outside the active frames to preserve the arc entering the window.
-	void Sample(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move, float From, float To,
+	void Sample(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move, float From, float To, ACharacter* Aim,
 		TFunctionRef<bool(const FGhostHitContext&, const FGhostHitWindow&)> OnHit);
 
 private:
 	TMap<int32, TSet<TWeakObjectPtr<AActor>>> Victims;
 	TMap<FName, FTransform> Previous;
+	TSet<int32> Fired;
 };

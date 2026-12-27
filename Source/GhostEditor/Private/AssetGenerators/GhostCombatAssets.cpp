@@ -64,6 +64,9 @@ bool CreateInputs()
 		&& Map(TEXT("IA_ToggleEnemy"), EKeys::T, EKeys::Gamepad_DPad_Left)
 		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_DPad_Right)
 		&& Map(TEXT("IA_CycleWeapon"), EKeys::Q, EKeys::Gamepad_LeftShoulder)
+		&& Map(TEXT("IA_Shoot"), EKeys::F, EKeys::Gamepad_RightTrigger)
+		&& Map(TEXT("IA_Shoot"), EKeys::ThumbMouseButton, EKeys::Gamepad_RightTrigger)
+		&& Map(TEXT("IA_Lock"), EKeys::MiddleMouseButton, EKeys::Gamepad_RightThumbstick)
 		&& (!bChanged || Save(Context));
 }
 

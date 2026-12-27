@@ -1,0 +1,164 @@
+#include "Combat/GhostTargetingComponent.h"
+
+#include "Characters/GhostCharacter.h"
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostHealthComponent.h"
+#include "Engine/OverlapResult.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+
+namespace GhostTargeting
+{
+	static bool Alive(const ACharacter* Fighter)
+	{
+		const auto* Health = IsValid(Fighter) ? Fighter->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+		return Health && !Health->IsDead();
+	}
+
+	static bool Visible(const ACharacter& From, const ACharacter& To)
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostTargetLOS), false, &From);
+		Params.AddIgnoredActor(&To);
+		return !From.GetWorld()->LineTraceTestByChannel(UGhostTargetingComponent::AimPoint(From),
+			UGhostTargetingComponent::AimPoint(To), ECC_Visibility, Params);
+	}
+}
+
+UGhostTargetingComponent::UGhostTargetingComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+}
+
+FVector UGhostTargetingComponent::AimPoint(const ACharacter& Fighter)
+{
+	return Fighter.GetActorLocation() + FVector::UpVector * (Fighter.GetSimpleCollisionHalfHeight() * .26f);
+}
+
+ACharacter* UGhostTargetingComponent::GetLockedTarget() const
+{
+	auto* Enemy = Locked.Get();
+	return GhostTargeting::Alive(Enemy) && GetOwner()->GetDistanceTo(Enemy) <= ShotRange ? Enemy : nullptr;
+}
+
+ACharacter* UGhostTargetingComponent::SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous) const
+{
+	const auto* Player = Cast<ACharacter>(GetOwner());
+	if (!GhostTargeting::Alive(Player)) return nullptr;
+	if (ACharacter* Focus = GetLockedTarget())
+	{
+		// Do not silently redirect an attack to a different pawn during the occlusion grace period.
+		return (bRanged || Player->GetDistanceTo(Focus) <= MeleeRange) && GhostTargeting::Visible(*Player, *Focus)
+			? Focus : nullptr;
+	}
+	if (!bRanged && Player->GetCharacterMovement()->IsFalling() && GhostTargeting::Alive(Previous)
+		&& Player->GetDistanceTo(Previous) <= MeleeRange && GhostTargeting::Visible(*Player, *Previous))
+		return Previous;
+
+	// Backward input is a retreat shot, so face the view even when moving away.
+	if (bRanged) Direction = Player->GetControlRotation().Vector();
+	const FVector Forward = Direction.GetSafeNormal2D(UE_SMALL_NUMBER, Player->GetActorForwardVector());
+	const float Range = bRanged ? LockRange : MeleeRange;
+	const FVector Origin = Player->GetActorLocation();
+	TArray<FOverlapResult> Overlaps;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostSelectTarget), false, Player);
+	GetWorld()->OverlapMultiByObjectType(Overlaps, Origin, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(Range), Params);
+	ACharacter* Best = nullptr;
+	double BestScore = -1.;
+	for (const auto& Result : Overlaps)
+	{
+		auto* Other = Cast<ACharacter>(Result.GetActor());
+		if (!GhostTargeting::Alive(Other) || Other->IsA<AGhostCharacter>() || !Other->FindComponentByClass<UGhostCombatComponent>())
+			continue;
+		const FVector Offset = Other->GetActorLocation() - Origin;
+		const double Dot = Forward.Dot(Offset.GetSafeNormal2D());
+		const double Score = Dot - Offset.Size() / (2. * Range) + (Other == Previous ? .35 : 0.);
+		if (Dot < .5 || Offset.SizeSquared() > FMath::Square(Range) || Score <= BestScore) continue;
+		if (!GhostTargeting::Visible(*Player, *Other)) continue;
+		Best = Other;
+		BestScore = Score;
+	}
+	return Best;
+}
+
+void UGhostTargetingComponent::ToggleLock()
+{
+	if (IsComponentTickEnabled())
+	{
+		ResetLock();
+		return;
+	}
+	auto* Player = Cast<ACharacter>(GetOwner());
+	if (!Player || !Player->IsLocallyControlled()) return;
+	Locked = SelectTarget(FVector::ZeroVector, true, nullptr);
+	if (!Locked.IsValid()) return;
+	Boom = Player->FindComponentByClass<USpringArmComponent>();
+	if (Boom.IsValid())
+	{
+		RestLength = Boom->TargetArmLength;
+		RestOffset = Boom->TargetOffset;
+		Boom->AddTickPrerequisiteComponent(this);
+	}
+	SetComponentTickEnabled(true);
+}
+
+void UGhostTargetingComponent::ResetLock()
+{
+	if (Boom.IsValid())
+	{
+		Boom->RemoveTickPrerequisiteComponent(this);
+		Boom->TargetArmLength = RestLength;
+		Boom->TargetOffset = RestOffset;
+	}
+	Boom.Reset();
+	Locked.Reset();
+	OccludedFor = 0.f;
+	SetComponentTickEnabled(false);
+}
+
+void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
+{
+	Super::TickComponent(Delta, Type, Tick);
+	auto* Player = Cast<ACharacter>(GetOwner());
+	auto* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+	auto* Enemy = GetLockedTarget();
+	if (!PC || !PC->IsLocalController() || !GhostTargeting::Alive(Player) || !Enemy)
+	{
+		ResetLock();
+		return;
+	}
+	if (GhostTargeting::Visible(*Player, *Enemy)) OccludedFor = 0.f;
+	else if ((OccludedFor += Delta) >= OcclusionGrace)
+	{
+		ResetLock();
+		return;
+	}
+
+	const FVector Offset = AimPoint(*Enemy) - AimPoint(*Player);
+	const float Distance = float(Offset.Size2D());
+	const float Height = FMath::Max(0.f, Enemy->GetSimpleCollisionHalfHeight() - Player->GetSimpleCollisionHalfHeight());
+	const double Yaw = Distance > 1.f ? Offset.Rotation().Yaw : PC->GetControlRotation().Yaw;
+	const float Pitch = FMath::Clamp(-13.f + FMath::RadiansToDegrees(FMath::Atan2(float(Offset.Z), Distance + 400.f)), -35.f, 5.f);
+	PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), FRotator(Pitch,Yaw,0), Delta, 12.f));
+	if (const auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>(); Combat && !Combat->IsBusy())
+	{
+		const double Facing = FMath::FixedTurn(Player->GetActorRotation().Yaw, Yaw, 720. * Delta);
+		Player->SetActorRotation(FRotator(0,Facing,0));
+	}
+	if (Boom.IsValid())
+	{
+		const float Extra = FMath::Clamp(Height * 1.45f + Distance * .075f, 0.f, 320.f);
+		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, RestLength + Extra, Delta, 6.f);
+		const FVector Raised = RestOffset + FVector::UpVector * FMath::Min(95.f, 28.f + Height * .4f);
+		Boom->TargetOffset = FMath::VInterpTo(Boom->TargetOffset, Raised, Delta, 6.f);
+	}
+}
+
+void UGhostTargetingComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	ResetLock();
+	Super::EndPlay(Reason);
+}

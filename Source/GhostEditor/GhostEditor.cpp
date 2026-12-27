@@ -3,6 +3,7 @@
 #include "Misc/CoreDelegates.h"
 
 bool BuildGhostArsenal();
+bool BuildGhostGuns();
 bool BuildGhostGuards();
 bool BuildGhostCameraAssets();
 bool BuildGhostEnemyAssets();
@@ -21,7 +22,7 @@ public:
 			TEXT("Add missing equipment, animations and player loadout assets."),
 			FConsoleCommandDelegate::CreateLambda([]()
 			{
-				const bool Ok = BuildGhostGuards() && BuildGhostArsenal();
+				const bool Ok = BuildGhostGuards() && BuildGhostGuns() && BuildGhostArsenal();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildArsenal %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		EclipseCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildEclipseGym"),

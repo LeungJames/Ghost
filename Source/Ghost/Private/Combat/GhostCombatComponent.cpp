@@ -6,6 +6,7 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Combat/GhostWarpComponent.h"
@@ -55,6 +56,7 @@ void UGhostCombatComponent::BeginPlay()
 		SetComponentTickEnabled(false);
 		return;
 	}
+	Targeting = Character->FindComponentByClass<UGhostTargetingComponent>();
 	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
 	if (Equipment) Equipment->Initialize(MoveSet);
 }
@@ -90,6 +92,9 @@ void UGhostCombatComponent::CycleWeapon()
 void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 {
 	if (IsStunned() || !MoveSet || !Movement || Command == EGhostCommand::None) return;
+	const bool bShoot = Command == EGhostCommand::Shoot;
+	if (bShoot && (!Equipment || !Equipment->Ranged())) return;
+	if (bShoot) bShootDown = true;
 	if (Command == EGhostCommand::Heavy)
 	{
 		bHeavyDown = true;
@@ -101,7 +106,7 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 	{
 		if ((bAir && bAirDodged) || (Active && Active->DodgeFrom < 0)) return;
 	}
-	else if (Active && !(Active->LinkFrom >= 0 && SelectedSet() != ActiveSet) && !Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
+	else if (Active && !(Active->LinkFrom >= 0 && (bShoot ? Equipment->Ranged() : SelectedSet()) != ActiveSet) && !Active->Branches.ContainsByPredicate([&](const FGhostBranch& B)
 		{ return B.Command == Command && Frame <= B.End; })) return;
 
 	const FVector Direction = Character->IsA<AGhostCharacter>()
@@ -120,7 +125,9 @@ bool UGhostCombatComponent::Consume(float From)
 	if (Pending.Input == EGhostCommand::None || IsFrozen() || IsStunned()) return false;
 	const bool bAir = Movement->IsFalling();
 	FName Next;
-	auto* Set = SelectedSet();
+	const bool bShoot = Pending.Input == EGhostCommand::Shoot;
+	auto* Set = bShoot ? Equipment->Ranged() : SelectedSet();
+	if (!Set) return false;
 	if (Pending.Input == EGhostCommand::Dodge)
 	{
 		if (Active && (Active->DodgeFrom < 0 || Frame < Active->DodgeFrom)) return false;
@@ -135,7 +142,13 @@ bool UGhostCombatComponent::Consume(float From)
 	else if (!Active || Set != ActiveSet)
 	{
 		if (Active && (Active->LinkFrom < 0 || Frame < Active->LinkFrom)) return false;
-		if (Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+		if (bShoot)
+		{
+			const FVector Forward = Character->GetControlRotation().Vector().GetSafeNormal2D();
+			const bool bRetreat = Pending.Direction.Dot(Forward) < -.5;
+			Next = bAir ? Set->AirLight : (bRetreat ? Set->GroundHeavy : Set->GroundLight);
+		}
+		else if (Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
 		else Next = bAir ? Set->AirHeavy : Set->GroundHeavy;
 	}
 	else
@@ -150,43 +163,18 @@ bool UGhostCombatComponent::Consume(float From)
 		}
 	}
 	if (Next.IsNone()) return false;
+	if (bShoot && Active && !bAir && Pending.Direction.Dot(Character->GetControlRotation().Vector().GetSafeNormal2D()) < -.5)
+		Next = Set->GroundHeavy;
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
 	Pending = {};
 	return StartMove(Set, Next);
 }
 
-void UGhostCombatComponent::SelectTarget()
+void UGhostCombatComponent::SelectTarget(bool bRanged)
 {
-	if (Movement->IsFalling() && Target.IsValid() && Character->GetDistanceTo(Target.Get()) <= 450.f)
-	{
-		const auto* OtherHealth = Target->FindComponentByClass<UGhostHealthComponent>();
-		if (OtherHealth && !OtherHealth->IsDead()) return;
-	}
-	const auto PreviousTarget = Target;
-	Target.Reset();
 	const FVector Forward = AttackDirection.IsNearlyZero() ? Character->GetActorForwardVector() : AttackDirection;
-	const FVector Start = Character->GetActorLocation();
-	TArray<FOverlapResult> Actors;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostSoftLock), false, Character);
-	GetWorld()->OverlapMultiByObjectType(Actors, Start, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
-		FCollisionShape::MakeSphere(450), Params);
-	double Best = -1;
-	for (const auto& Overlap : Actors)
-	{
-		auto* Other = Cast<ACharacter>(Overlap.GetActor());
-		const auto* HP = Other ? Other->FindComponentByClass<UGhostHealthComponent>() : nullptr;
-		if (!HP || HP->IsDead()) continue;
-		const FVector Offset = Other->GetActorLocation() - Start;
-		const double Dot = Forward.Dot(Offset.GetSafeNormal2D());
-		const double Score = Dot - Offset.Size()/900. + (Other == PreviousTarget.Get() ? .35 : 0.);
-		if (Dot < .5 || Offset.Size() > 450 || Score <= Best) continue;
-		FCollisionQueryParams LOS = Params;
-		LOS.AddIgnoredActor(Other);
-		if (GetWorld()->LineTraceTestByChannel(Start, Other->GetActorLocation(), ECC_Visibility, LOS)) continue;
-		Target = Other;
-		Best = Score;
-	}
+	Target = Targeting ? Targeting->SelectTarget(Forward, bRanged, Target.Get()) : nullptr;
 }
 
 void UGhostCombatComponent::Dash(FVector Direction, float Distance, float Duration, UCurveFloat* Curve)
@@ -268,7 +256,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 	if (!bReaction && (IsStunned() || IsFrozen() || Move->bAir != bAir)) return false;
 	if (Kind == EGhostAction::AirStrike && AirHits >= 3) return false;
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
-	const bool bCarryTarget = Active && ((Active->Action == EGhostAction::AirStrike && bConfirmed) ||
+	const bool bCarryTarget = Active && (((Active->Action == EGhostAction::AirStrike || Active->Action == EGhostAction::Shoot) && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	FinishMove(true);
@@ -283,7 +271,9 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 	const bool bAim = !bReaction && !Move->Hits.IsEmpty() && Character->IsA<AGhostCharacter>();
 	if (bAim)
 	{
-		SelectTarget();
+		const bool bShot = Kind == EGhostAction::Shoot;
+		SelectTarget(bShot);
+		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
 		if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
 	}
@@ -327,7 +317,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 		{
 			BeginDive(Move->VerticalSpeed, bCarryTarget);
 		}
-		if (bAim && !bWarped)
+		if (bAim && !bWarped && Kind != EGhostAction::Shoot)
 		{
 			float Travel = Move->Distance;
 			if (Target.IsValid())
@@ -390,6 +380,7 @@ void UGhostCombatComponent::InterruptMove()
 	if (BoneImpact) BoneImpact->ResetImpact();
 	FinishMove(false);
 	Pending = {};
+	bShootDown = false;
 	SetHang(0);
 	Target.Reset();
 	if (auto* Feedback = GetOwner()->FindComponentByClass<UGhostCombatFeedbackComponent>()) Feedback->ResetFeedback();
@@ -399,11 +390,12 @@ void UGhostCombatComponent::ResetCombat()
 {
 	InterruptMove();
 	if (Equipment) Equipment->ResetSelection();
+	if (Targeting) Targeting->ResetLock();
 	if (FX) FX->Reset();
 	if (Warp) Warp->Stop();
 	StunRemaining = Frame = 0;
 	bAirDodged = bHeavyDown = bWasAir = bChase = false;
-	AirHits = 0;
+	AirHits = AirVolleys = 0;
 	AttackDirection = FVector::ZeroVector;
 }
 
@@ -459,6 +451,12 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 {
 	if (!Health || Health->IsDead() || (Active && (Frame - Active->StartFrame) < Active->InvulnerableSeconds * Active->FPS() * Active->Rate))
 		return false;
+	if (Hit.Shape == EGhostHitShape::Shot && Hit.Damage < Health->Health)
+	{
+		Health->TakeHit(Hit.Damage);
+		OnReceivedHit.Broadcast(Attacker, Hit.Damage);
+		return true;
+	}
 	InterruptMove();
 	Health->TakeHit(Hit.Damage);
 	StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
@@ -529,6 +527,14 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			bChase = true;
 			Target = Victim->Character;
 		}
+		else if (Active->Action == EGhostAction::Shoot && Active->bAir && AirVolleys < 2 &&
+			Victim->Movement->IsFalling() && !Victim->Health->IsDead())
+		{
+			++AirVolleys;
+			SetHang(.38f, 15.f);
+			Victim->SetHang(.38f, 15.f);
+			Target = Victim->Character;
+		}
 		else if (Active->Action == EGhostAction::AirStrike && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
 			const float Correction = FMath::Clamp(float(Other->GetActorLocation().Z - Character->GetActorLocation().Z), -40.f, 40.f);
@@ -571,10 +577,18 @@ void UGhostCombatComponent::TickMove(float Delta)
 			const float Yaw = FMath::FixedTurn(Character->GetActorRotation().Yaw, AttackDirection.Rotation().Yaw, 960.f*Delta);
 			Character->SetActorRotation(FRotator(0,Yaw,0));
 		}
-		Trace->Sample(*ActiveSet, M, From, Frame, [this](const FGhostHitContext& Contact, const FGhostHitWindow& Hit)
+		Trace->Sample(*ActiveSet, M, From, Frame, Target.Get(), [this](const FGhostHitContext& Contact, const FGhostHitWindow& Hit)
 			{ return ApplyHit(Contact, Hit); });
 	}
 	if (IsFrozen() || Consume(From)) return;
+	// Continuous fire may chain at a real branch, but never reserves the manual input buffer.
+	if (bShootDown && M.Action == EGhostAction::Shoot && Pending.Input == EGhostCommand::None &&
+		M.Branches.ContainsByPredicate([&](const auto& Branch)
+			{ return Branch.Command == EGhostCommand::Shoot && Frame >= Branch.Start && From <= Branch.End; }))
+	{
+		Pending = { EGhostCommand::Shoot, M.BufferSeconds, HeavyPress, FVector::ZeroVector };
+		if (Consume(From)) return;
+	}
 	if (M.Action == EGhostAction::Charge && (!bHeavyDown || MovePress != HeavyPress || Frame >= M.EndFrame))
 	{
 		const FName Release = Frame >= M.EndFrame && bHeavyDown && MovePress == HeavyPress ? M.FollowUp : M.TapMove;
@@ -619,7 +633,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	if (bWasAir && !bAir)
 	{
 		bAirDodged = false;
-		AirHits = 0;
+		AirHits = AirVolleys = 0;
 		Target.Reset();
 		SetHang(0);
 		if (Active && (Active->Action == EGhostAction::DiveStart || Active->Action == EGhostAction::DiveLoop))

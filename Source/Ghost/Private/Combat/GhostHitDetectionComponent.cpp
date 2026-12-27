@@ -1,5 +1,6 @@
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
+#include "Combat/GhostRangedAttack.h"
 #include "Animation/AnimSequence.h"
 #include "BonePose.h"
 #include "Components/CapsuleComponent.h"
@@ -60,6 +61,7 @@ void UGhostHitDetectionComponent::ResetAttack()
 {
 	ResetTrace();
 	Victims.Reset();
+	Fired.Reset();
 }
 
 void UGhostHitDetectionComponent::MarkEvaded(int32 HitIndex, AActor* Victim)
@@ -81,6 +83,7 @@ bool UGhostHitDetectionComponent::WouldHit(const UGhostMoveSetDataAsset& Set, co
 	}
 
 	const auto& Hit = Move.Hits[HitIndex];
+	if (Hit.Shape == EGhostHitShape::Shot) return false;
 	const float FPS = Move.FPS();
 	if (FPS <= 0.f || Hit.Radius <= 0.f || Hit.Start < Move.StartFrame || Hit.Start > Hit.End
 		|| Hit.End > Move.EndFrame || Hit.End >= Move.Animation->GetNumberOfSampledKeys()) return false;
@@ -143,13 +146,13 @@ bool UGhostHitDetectionComponent::WouldHit(const UGhostMoveSetDataAsset& Set, co
 }
 
 void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move,
-	float From, float To, TFunctionRef<bool(const FGhostHitContext&, const FGhostHitWindow&)> OnHit)
+	float From, float To, ACharacter* Aim, TFunctionRef<bool(const FGhostHitContext&, const FGhostHitWindow&)> OnHit)
 {
 	const ACharacter* Owner = CastChecked<ACharacter>(GetOwner());
 	// Record every limb before its first active frame, even across gaps in a multi-hit string.
 	TMap<FName, FTransform, TInlineSetAllocator<4>> Current;
 	for (const auto& Hit : Move.Hits)
-		if (Hit.Shape != EGhostHitShape::Impact && !Current.Contains(Hit.Bone))
+		if (Hit.Shape != EGhostHitShape::Impact && Hit.Shape != EGhostHitShape::Shot && !Current.Contains(Hit.Bone))
 			Current.Add(Hit.Bone, UGhostBoneImpactComponent::UnshakenHand(Owner->GetMesh(), Hit.Bone));
 	const auto* PC = GetWorld()->GetFirstPlayerController();
 	auto* HUD = PC ? PC->GetHUD() : nullptr;
@@ -159,6 +162,18 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 	{
 		const auto& Hit = Move.Hits[Index];
 		if (From > Hit.End || To < Hit.Start) continue;
+		if (Hit.Shape == EGhostHitShape::Shot)
+		{
+			// Remember missed and blocked shots too, including both barrels on the same frame.
+			if (!Fired.Contains(Index))
+			{
+				Fired.Add(Index);
+				FGhostHitContext Contact;
+				if (FGhostRangedAttack::Fire(CastChecked<ACharacter>(GetOwner()), Aim, Hit, Move.ID, Index, Contact))
+					OnHit(Contact, Hit);
+			}
+			continue;
+		}
 		auto& HitActors = Victims.FindOrAdd(Index);
 		auto Sweep = [&](FVector Start, FVector End)
 		{

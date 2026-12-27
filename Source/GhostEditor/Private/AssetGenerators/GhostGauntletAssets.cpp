@@ -237,8 +237,12 @@ bool BuildGhostArsenal()
 	const bool bExists = FPackageName::DoesPackageExist(FistPath);
 	auto* Fist = bExists ? Load<UGhostMoveSetDataAsset>(FistPath) : Create<UGhostMoveSetDataAsset>(FistPath);
 	if (!Fist || !(bExists ? Validate(Fist) : Populate(Fist, *Katana))) return false;
-	if (FPackageName::DoesPackageExist(Path)) return Load<UGhostLoadoutDataAsset>(Path) != nullptr;
-	auto* Loadout = Create<UGhostLoadoutDataAsset>(Path);
-	Loadout->AdditionalMelee.Add(Fist);
+	const bool bExisting = FPackageName::DoesPackageExist(Path);
+	auto* Loadout = bExisting ? Load<UGhostLoadoutDataAsset>(Path) : Create<UGhostLoadoutDataAsset>(Path);
+	if (!Loadout) return false;
+	if (!bExisting) Loadout->AdditionalMelee.Add(Fist);
+	if (Loadout->Ranged) return true;
+	Loadout->Ranged = Load<UGhostMoveSetDataAsset>(TEXT("/Game/Combat/Data/DA_DualGunMoveSet"));
+	if (!Loadout->Ranged) return false;
 	return GhostCombatAssets::Save(Loadout);
 }

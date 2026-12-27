@@ -63,7 +63,9 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin"))
 			Error(M.ID, TEXT("Animation must be retargeted to SK_Mannequin"));
 		for (const auto& H : M.Hits)
-			if (!Valid(H.Start,H.End) || H.Radius <= 0 || H.HitStop < 0 || H.Damage < 0) Error(M.ID,TEXT("Invalid hit window"));
+			if (H.Shape == EGhostHitShape::Shot && (H.Start != H.End || H.Bone.IsNone() || M.Action != EGhostAction::Shoot))
+				Error(M.ID, TEXT("Expected a single-frame shot on a shooting move"));
+			else if (!Valid(H.Start,H.End) || H.Radius <= 0 || H.HitStop < 0 || H.Damage < 0) Error(M.ID,TEXT("Invalid hit window"));
 		for (const auto& B : M.Branches)
 		{
 			CheckLink(M.ID, B.Next);

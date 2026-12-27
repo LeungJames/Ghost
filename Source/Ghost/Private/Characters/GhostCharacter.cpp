@@ -17,6 +17,7 @@
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostTargetingComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Combat/GhostHealthComponent.h"
@@ -30,6 +31,7 @@
 AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
@@ -125,7 +127,7 @@ void AGhostCharacter::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	if (Combat->IsBusy())
+	if (Combat->IsBusy() || Targeting->GetLockedTarget())
 	{
 		TurnAngle = TurnDelay = TurnDuration = 0;
 		return;
@@ -289,12 +291,21 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Heavy, ETriggerEvent::Completed, this, &AGhostCharacter::HeavyReleased);
 		Input->BindAction(Heavy, ETriggerEvent::Canceled, this, &AGhostCharacter::HeavyReleased);
 	}
+	if (const UInputAction* Shoot = Bind(TEXT("IA_Shoot"), &AGhostCharacter::ShootPressed))
+	{
+		Input->BindAction(Shoot, ETriggerEvent::Completed, this, &AGhostCharacter::ShootReleased);
+		Input->BindAction(Shoot, ETriggerEvent::Canceled, this, &AGhostCharacter::ShootReleased);
+	}
+	Bind(TEXT("IA_Lock"), &AGhostCharacter::ToggleLock);
 	Bind(TEXT("IA_CycleWeapon"), &AGhostCharacter::CycleWeapon);
 	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
 	Bind(TEXT("IA_ToggleEnemy"), &AGhostCharacter::ToggleEnemy);
 	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
 
+void AGhostCharacter::ShootPressed() { Combat->SubmitCommand(EGhostCommand::Shoot); }
+void AGhostCharacter::ShootReleased() { Combat->ReleaseShoot(); }
+void AGhostCharacter::ToggleLock() { Targeting->ToggleLock(); }
 void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }
 void AGhostCharacter::LightPressed() { Combat->SubmitCommand(EGhostCommand::Light); }
 void AGhostCharacter::HeavyPressed() { Combat->SubmitCommand(EGhostCommand::Heavy); }

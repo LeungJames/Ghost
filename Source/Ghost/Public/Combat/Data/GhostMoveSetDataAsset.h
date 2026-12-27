@@ -15,13 +15,13 @@ class UCameraShakeAsset;
 class UCurveFloat;
 
 UENUM(BlueprintType)
-enum class EGhostCommand : uint8 { None, Light, Heavy, Dodge };
+enum class EGhostCommand : uint8 { None, Light, Heavy, Dodge, Shoot };
 
 UENUM(BlueprintType)
-enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge };
+enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
 UENUM(BlueprintType)
-enum class EGhostHitShape : uint8 { Blade, Fist, Impact };
+enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot };
 
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostWeaponPart
@@ -48,6 +48,8 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float Damage = 15;
 	/** Negative uses the defender's standard damage-to-poise ratio. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float PoiseDamage = -1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<USoundBase> ShotSound;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<UMaterialInterface> TracerMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Knockback = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float LaunchSpeed = 0;
