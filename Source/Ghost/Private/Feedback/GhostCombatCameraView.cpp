@@ -6,6 +6,7 @@
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostTargetingComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Engine/Scene.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -223,6 +224,7 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	}
 	View.Rotation += Applied.Tilt;
 	View.FOV = FMath::Clamp(View.FOV + Applied.Lens,1.f,179.f);
+	if (auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>()) Party->ModifyCamera(View);
 	Composite(Now,Project(View,Aspect,Focus),Aspect);
 	return false;
 }

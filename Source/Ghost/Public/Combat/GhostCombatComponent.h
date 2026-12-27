@@ -78,6 +78,7 @@ protected:
 
 private:
 	friend class UGhostClashSubsystem;
+	friend class UGhostPartyComponent;
 	friend class AGhostCombatProjectile;
 	float GravityImmuneUntil = 0.f;
 	TSet<int32> CastWindows;

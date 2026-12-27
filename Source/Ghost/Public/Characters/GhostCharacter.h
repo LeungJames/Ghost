@@ -54,6 +54,7 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyReleased();
 	void DodgePressed();
 	void CycleWeapon();
+	void SwitchFighter();
 	void ShootPressed();
 	void ShootReleased();
 	void ToggleLock();

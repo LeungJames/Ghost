@@ -23,6 +23,8 @@ bool BuildGhostArcaneFX();
 
 bool BuildGhostMage();
 
+bool BuildGhostParty();
+
 class FGhostEditorModule final : public IModuleInterface
 {
 public:
@@ -39,6 +41,12 @@ public:
 			{
 				const bool Ok = BuildGhostMage();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildMage %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BuildPartyCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildParty"),
+			TEXT("Create the dual fighter loadout and its controls."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostParty();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildParty %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
 			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
@@ -115,6 +123,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BuildPartyCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildMageCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneFXCommand;
 	TUniquePtr<FAutoConsoleCommand> PresentationCommand;

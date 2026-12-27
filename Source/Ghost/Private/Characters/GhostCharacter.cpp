@@ -19,6 +19,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
@@ -39,6 +40,7 @@ AGhostCharacter::AGhostCharacter()
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
+	CreateDefaultSubobject<UGhostPartyComponent>(TEXT("Party"));
 	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
 	CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
 	CreateDefaultSubobject<UGhostBoneImpactComponent>(TEXT("BoneImpact"));
@@ -308,6 +310,7 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Shoot, ETriggerEvent::Completed, this, &AGhostCharacter::ShootReleased);
 		Input->BindAction(Shoot, ETriggerEvent::Canceled, this, &AGhostCharacter::ShootReleased);
 	}
+	Bind(TEXT("IA_SwitchFighter"), &AGhostCharacter::SwitchFighter);
 	Bind(TEXT("IA_Lock"), &AGhostCharacter::ToggleLock);
 	Bind(TEXT("IA_CycleWeapon"), &AGhostCharacter::CycleWeapon);
 	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
@@ -331,6 +334,10 @@ void AGhostCharacter::SampleMoveInput()
 void AGhostCharacter::ShootPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Shoot); }
 void AGhostCharacter::ShootReleased() { Combat->ReleaseShoot(); }
 void AGhostCharacter::ToggleLock() { Targeting->ToggleLock(); }
+void AGhostCharacter::SwitchFighter()
+{
+	if (auto* Party = FindComponentByClass<UGhostPartyComponent>()) Party->TrySwitch();
+}
 void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }
 void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Light); }
 void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Heavy); }
