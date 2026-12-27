@@ -104,7 +104,7 @@ void UGhostPartyComponent::SetFighter(bool bToMage)
 	const auto& Skin = bMage ? MageSkin : OriginalSkin;
 	for (int32 I = 0; I < Skin.Num(); ++I) Mesh->SetMaterial(I, Skin[I]);
 	Combat->MoveSet = bMage ? Profile->Mage : Swordsman;
-	Combat->Equipment->SetFighter(bMage ? Profile->Mage.Get() : nullptr);
+	Combat->Equipment->SetFighter(bMage ? Profile->Mage.Get() : nullptr, Profile->MageLoadout);
 }
 
 bool UGhostPartyComponent::TrySwitch()

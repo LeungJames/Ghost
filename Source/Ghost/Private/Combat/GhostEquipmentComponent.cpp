@@ -5,44 +5,53 @@
 #include "Components/StaticMeshComponent.h"
 #include "Misc/PackageName.h"
 
-void UGhostEquipmentComponent::Initialize(UGhostMoveSetDataAsset* Primary)
+void UGhostEquipmentComponent::Initialize(UGhostMoveSetDataAsset* InPrimary)
 {
 	static const FString DefaultPath(TEXT("/Game/Combat/Data/DA_PlayerLoadout"));
 	if (!Loadout && FPackageName::DoesPackageExist(DefaultPath))
 		Loadout = LoadObject<UGhostLoadoutDataAsset>(nullptr, *(DefaultPath + TEXT(".DA_PlayerLoadout")));
-	Slots.Reset();
-	Slots.Add(Primary);
-	if (Loadout)
-		for (const auto& Set : Loadout->AdditionalMelee)
-			if (Set) Slots.AddUnique(Set);
-	ResetSelection();
+	Primary = InPrimary;
+	Choices.Reset();
+	SetFighter(nullptr, nullptr);
 }
 
 UGhostMoveSetDataAsset* UGhostEquipmentComponent::Selected() const
 {
-	if (Mage) return Mage;
 	return Slots.IsValidIndex(SelectedIndex) ? Slots[SelectedIndex].Get() : nullptr;
 }
 
 UGhostMoveSetDataAsset* UGhostEquipmentComponent::Ranged() const
 {
-	if (Mage) return Mage;
-	return Loadout ? Loadout->Ranged.Get() : nullptr;
+	// A caster can fire directly from either grip without presenting another weapon.
+	auto* Set = Selected();
+	if (Set && !Set->GroundFire.IsNone()) return Set;
+	return CurrentLoadout ? CurrentLoadout->Ranged.Get() : nullptr;
 }
 
-void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* InMage)
+void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* Alternate, UGhostLoadoutDataAsset* InLoadout)
 {
-	Mage = InMage;
+	auto* Base = Alternate ? Alternate : Primary.Get();
+	CurrentLoadout = Alternate ? InLoadout : Loadout.Get();
+	Slots.Reset();
+	Slots.Add(Base);
+	if (CurrentLoadout)
+		for (const auto& Set : CurrentLoadout->AdditionalMelee)
+			if (Set) Slots.AddUnique(Set);
+	SelectedIndex = Choices.FindRef(Base);
+	if (!Slots.IsValidIndex(SelectedIndex)) SelectedIndex = 0;
 	Present(Selected());
 }
 
 void UGhostEquipmentComponent::Cycle()
 {
-	if (!Mage && !Slots.IsEmpty()) SelectedIndex = (SelectedIndex + 1) % Slots.Num();
+	if (Slots.Num() < 2) return;
+	SelectedIndex = (SelectedIndex + 1) % Slots.Num();
+	Choices.Add(Slots[0], SelectedIndex);
 }
 
 void UGhostEquipmentComponent::ResetSelection()
 {
+	Choices.Reset();
 	SelectedIndex = 0;
 	Present(Selected());
 }
@@ -51,7 +60,7 @@ void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)
 {
 	if (!Set || Set == Displayed) return;
 	auto* Hero = CastChecked<AGhostCharacter>(GetOwner());
-	Hero->SetKatanaVisible(Set == Slots[0]);
+	Hero->SetKatanaVisible(Set == Primary);
 	Displayed = Set;
 	for (int32 Index = 0; Index < Set->Parts.Num(); ++Index)
 	{

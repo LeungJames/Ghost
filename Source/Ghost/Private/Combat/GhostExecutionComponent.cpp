@@ -135,11 +135,11 @@ bool UGhostExecutionComponent::TryExecute()
 	TakeControl(Lead,*Hero,*Target);
 	TakeControl(Other,*Target,*Hero);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Cancel(Hero);
-	if (!Scene.IsMage() && Combat->MoveSet)
+	if (Combat->MoveSet)
 	{
-		// Present the blade without changing the equipment slot or the selected character.
+		// Executions use the fighter's primary weapon without changing the saved slot.
 		if (Combat->Equipment) Combat->Equipment->Present(Combat->MoveSet);
-		if (auto* Player = Cast<AGhostCharacter>(Hero)) Player->SetBladeDrawn(true,Combat->MoveSet->Grip);
+		if (auto* Player = Cast<AGhostCharacter>(Hero); Player && !Scene.IsMage()) Player->SetBladeDrawn(true,Combat->MoveSet->Grip);
 	}
 	if (!Pose(Lead,Scene.Hero,false) || !Pose(Other,Scene.Victim,true))
 	{
@@ -262,9 +262,9 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 		Lower(Lead,Stage.Origin);
 		Lower(Other,Stage.TargetOrigin);
 	}
-	if (!Scene.IsMage() && IsValid(Combat) && Combat->MoveSet)
+	if (IsValid(Combat) && Combat->MoveSet)
 	{
-		if (auto* Player = Cast<AGhostCharacter>(Hero)) Player->SetBladeDrawn(false,Combat->MoveSet->Grip);
+		if (auto* Player = Cast<AGhostCharacter>(Hero); Player && !Scene.IsMage()) Player->SetBladeDrawn(false,Combat->MoveSet->Grip);
 		if (Combat->Equipment) Combat->Equipment->Present(Combat->SelectedSet());
 	}
 	Release(Lead,Target,false);

@@ -5,6 +5,7 @@
 #include "GhostPartyProfile.generated.h"
 
 class UGhostMoveSetDataAsset;
+class UGhostLoadoutDataAsset;
 class UMaterialInterface;
 class UNiagaraSystem;
 class USoundBase;
@@ -34,6 +35,7 @@ class GHOST_API UGhostPartyProfile : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, Category=Fighter) TObjectPtr<UGhostMoveSetDataAsset> Mage;
+	UPROPERTY(EditAnywhere, Category=Fighter) TObjectPtr<UGhostLoadoutDataAsset> MageLoadout;
 	UPROPERTY(EditAnywhere, Category=Fighter) FLinearColor Armor = FLinearColor(.82f, .85f, .98f);
 	UPROPERTY(EditAnywhere, Category=Fighter) FLinearColor Torso = FLinearColor(.115f, .018f, .25f);
 	UPROPERTY(EditAnywhere, Category=Switch, meta=(ClampMin=".45", Units="s")) float SwitchCooldown = 5.f;

@@ -24,9 +24,9 @@ class GHOST_API UGhostEquipmentComponent : public UActorComponent
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditDefaultsOnly, Category=Equipment) TObjectPtr<UGhostLoadoutDataAsset> Loadout;
-	void Initialize(UGhostMoveSetDataAsset* Primary);
+	void Initialize(UGhostMoveSetDataAsset* InPrimary);
 	void Cycle();
-	void SetFighter(UGhostMoveSetDataAsset* InMage);
+	void SetFighter(UGhostMoveSetDataAsset* Alternate, UGhostLoadoutDataAsset* InLoadout);
 	void ResetSelection();
 	void Present(UGhostMoveSetDataAsset* Set);
 	UFUNCTION(BlueprintPure) UGhostMoveSetDataAsset* Selected() const;
@@ -36,6 +36,8 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UGhostMoveSetDataAsset>> Slots;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Displayed;
-	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Mage;
+	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Primary;
+	UPROPERTY(Transient) TObjectPtr<UGhostLoadoutDataAsset> CurrentLoadout;
+	UPROPERTY(Transient) TMap<TObjectPtr<UGhostMoveSetDataAsset>, int32> Choices;
 	int32 SelectedIndex = 0;
 };
