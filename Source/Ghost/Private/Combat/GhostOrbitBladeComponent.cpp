@@ -4,6 +4,7 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostGravityMarkComponent.h"
+#include "Combat/GhostBriarComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "EngineUtils.h"
 #include "Feedback/GhostMoonFXComponent.h"
@@ -377,6 +378,12 @@ void UGhostOrbitBladeComponent::Confirm(const FGhostHitContext& Contact, const F
 	const bool bBurst = bReady && UGhostGravityMarkComponent::Burst(*OwnerCombat,Contact,Cut);
 	if (OwnerCombat->ResetSerial != Encounter) return;
 	if (bBurst) BurstSerial = Pass.Serial;
+	if (Cut.bGravityBurst && Pass.bRecall && !bLeaving)
+	{
+		if (auto* Briar = GetOwner()->FindComponentByClass<UGhostBriarComponent>())
+			Briar->Recall(*OwnerCombat, Contact);
+		if (OwnerCombat->ResetSerial != Encounter) return;
+	}
 	const bool bHeavy = Cut.Presentation && (Cut.Presentation->Cue.bHeavy || Cut.Presentation->Cue.bCounter);
 	if (FX) FX->Impact(bBurst ? Center : Contact.ImpactPoint,bBurst,Contact.SlashDirection,bHeavy);
 }

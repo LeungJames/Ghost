@@ -1,6 +1,7 @@
 #include "Combat/GhostEquipmentComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Combat/GhostBriarComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
@@ -99,6 +100,7 @@ void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)
 	else StopMorph();
 	Hero->SetKatanaVisible(Set == Primary);
 	Displayed = Set;
+	if (auto* Briar = Hero->FindComponentByClass<UGhostBriarComponent>()) Briar->Equip(Set->bBriar);
 	if (auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->Equip(Set->OrbitProfile);
 	for (int32 Index = 0; Index < Set->Parts.Num(); ++Index)
 	{
@@ -120,5 +122,6 @@ void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)
 	}
 	for (int32 Index = Set->Parts.Num(); Index < Parts.Num(); ++Index)
 		Parts[Index]->SetVisibility(false);
-	if (bReveal) Reveal();
+	if (bReveal && !Set->bBriar) Reveal();
+	else if (Set->bBriar) StopMorph();
 }

@@ -91,6 +91,7 @@ void UGhostHitFlashComponent::Flash(const FGhostResolvedHit& Hit, float Opacity)
 	{
 	case EGhostWeaponFeel::Katana: W.Kind = 0; W.Tint = {.24f,.73f,1}; break;
 	case EGhostWeaponFeel::Fist: W.Kind = 1; W.Tint = {1,.125f,.008f}; break;
+	case EGhostWeaponFeel::Briar: W.Kind = 2; W.Tint = {.055f,1.f,.29f}; break;
 	case EGhostWeaponFeel::Mage: W.Kind = 2; W.Tint = {.49f,.085f,1}; break;
 	case EGhostWeaponFeel::Orbit: W.Kind = 3; W.Tint = {.65f,.29f,1}; break;
 	default: break;

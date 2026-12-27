@@ -89,6 +89,7 @@ private:
 	friend class UGhostPartyComponent;
 	friend class UGhostOrbitBladeComponent;
 	friend class UGhostGravityMarkComponent;
+	friend class UGhostBriarComponent;
 	friend class UGhostExecutionComponent;
 	friend class AGhostCombatProjectile;
 	friend struct FGhostThreat;

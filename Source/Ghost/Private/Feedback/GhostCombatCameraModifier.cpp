@@ -170,7 +170,9 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	if (bInk && (Hit.bFirstInWindow || Hit.bBrokePoise))
 	{
 		InkAt = Now;
-		Accent = Cue.Weapon == EGhostWeaponFeel::Orbit ? FLinearColor(.61f,.17f,1.f) : bFist || bReceived || Cue.Tint.R > Cue.Tint.B
+		if (Cue.Weapon == EGhostWeaponFeel::Briar) Accent = Cue.Tint;
+		else if (Cue.Weapon == EGhostWeaponFeel::Orbit) Accent = FLinearColor(.61f,.17f,1.f);
+		else Accent = bFist || bReceived || Cue.Tint.R > Cue.Tint.B
 			? FLinearColor(1.f,.055f,.032f) : FLinearColor(.08f,.72f,1.f);
 	}
 	if (bInk || (bPower && !bGun))

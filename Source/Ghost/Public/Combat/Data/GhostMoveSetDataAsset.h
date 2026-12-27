@@ -71,7 +71,7 @@ UENUM(BlueprintType)
 enum class EGhostOrbitPath : uint8 { Send, Cross, Wheel, Split, Guard, Recall, Lift, Crush, Surge };
 
 UENUM(BlueprintType)
-enum class EGhostSpell : uint8 { Bolt, Blast, Nova, Gravity, Chain };
+enum class EGhostSpell : uint8 { Bolt, Blast, Nova, Gravity, Chain, Seed, Thorn, Harvest };
 
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostWeaponPart
@@ -225,6 +225,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) TArray<FName> AirDodges;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FTransform Grip;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FName DisplayName;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) bool bBriar = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) TArray<FGhostWeaponPart> Parts;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) TObjectPtr<class UGhostBladeTrajectoryProfile> OrbitProfile;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TObjectPtr<UAnimSequence> Idle;

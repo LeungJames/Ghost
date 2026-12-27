@@ -24,6 +24,8 @@
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Combat/GhostBriarComponent.h"
+#include "Feedback/GhostBriarFXComponent.h"
 #include "Feedback/GhostMoonFXComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostTargetingComponent.h"
@@ -51,6 +53,8 @@ AGhostCharacter::AGhostCharacter()
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
 	CreateDefaultSubobject<UGhostMoonFXComponent>(TEXT("MoonFX"));
 	CreateDefaultSubobject<UGhostOrbitBladeComponent>(TEXT("OrbitBlades"));
+	CreateDefaultSubobject<UGhostBriarComponent>(TEXT("Briar"));
+	CreateDefaultSubobject<UGhostBriarFXComponent>(TEXT("BriarFX"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 	CreateDefaultSubobject<UGhostExecutionComponent>(TEXT("Execution"));
@@ -298,13 +302,21 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 		CombatDirection = YawRotation.RotateVector(FVector(Forward, Right, 0)).GetSafeNormal2D();
 		if (Combat->IsBusy())
 		{
-			// A planted cut can recover into locomotion without losing its late branches.
+			// Recover into footwork while the late input window is still open.
 			const auto* Set = Combat->CurrentSet();
-			const auto* Move = Set && Set->OrbitProfile ? Set->Find(Combat->CurrentMove()) : nullptr;
+			const auto* Move = Set && (Set->OrbitProfile || Set->bBriar) ? Set->Find(Combat->CurrentMove()) : nullptr;
 			if (!Move || Move->Action != EGhostAction::Strike || Move->bUninterruptible ||
 				Move->LinkFrom < 0 || Combat->GetFrame() < Move->LinkFrom || Combat->IsFrozen() || Combat->IsStunned()) return;
-			const auto* Orbit = FindComponentByClass<UGhostOrbitBladeComponent>();
-			if (!Orbit || !Orbit->HasAnchor()) return;
+			if (Set->bBriar)
+			{
+				if (Move->Hits.IsEmpty() || Move->Hits[0].Spell != EGhostSpell::Seed ||
+					!FindComponentByClass<UGhostBriarComponent>()->Count()) return;
+			}
+			else
+			{
+				const auto* Orbit = FindComponentByClass<UGhostOrbitBladeComponent>();
+				if (!Orbit || !Orbit->HasAnchor()) return;
+			}
 		}
 		// Select the gait before movement and animation tick on the first input frame.
 		const float Amount = FMath::Min(1.f, float(FVector2D(Right, Forward).Size()));

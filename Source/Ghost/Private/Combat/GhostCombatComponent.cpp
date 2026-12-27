@@ -4,6 +4,7 @@
 #include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Combat/GhostBriarComponent.h"
 #include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostThreat.h"
@@ -350,7 +351,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	}
 	if (FX) FX->Start(*Move, bWarped ? Warp->GetTravelDistance() : Move->Distance,
 		bPerfectDodge ? &Set->PerfectDodge : nullptr);
-	Telegraph = AGhostCombatProjectile::Windup(*this);
+	Telegraph = Set->bBriar ? nullptr : AGhostCombatProjectile::Windup(*this);
 	OnMoveStarted.Broadcast(ID);
 	if (bPerfectDodge) OnPerfectDodge.Broadcast();
 	return true;
@@ -417,6 +418,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	if (auto* Briar = GetOwner()->FindComponentByClass<UGhostBriarComponent>()) Briar->Reset();
 	if (Chain) Chain->Reset();
 	if (BladeHeat) BladeHeat->Reset();
 	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
@@ -724,7 +726,11 @@ void UGhostCombatComponent::TickMove(float Delta)
 		}
 		if (Hit.Shape != EGhostHitShape::Spell) continue;
 		CastWindows.Add(I);
-		AGhostCombatProjectile::Release(*this, I);
+		if (ActiveSet->bBriar)
+		{
+			if (auto* Briar = GetOwner()->FindComponentByClass<UGhostBriarComponent>()) Briar->Release(*this,I);
+		}
+		else AGhostCombatProjectile::Release(*this, I);
 		if (!Active || IsFrozen()) return;
 	}
 	if (Pending.Input == EGhostCommand::None && !bShootDown && M.Branches.ContainsByPredicate([&](const auto& Branch)

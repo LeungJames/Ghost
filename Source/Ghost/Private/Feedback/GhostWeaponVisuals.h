@@ -15,6 +15,7 @@ inline FLinearColor Hue(EWeapon Weapon)
 	{
 	case EWeapon::Ember: return FLinearColor(1.f,.122f,.006f);
 	case EWeapon::Axe: return FLinearColor(1.f,.003f,.033f);
+	case EWeapon::Briar: return FLinearColor(.055f,1.f,.29f);
 	case EWeapon::Mage: return FLinearColor(.48f, .11f, 1.f);
 	case EWeapon::Fist: return FLinearColor(1.f, .16f, .008f);
 	case EWeapon::Boss: return FLinearColor(.95f, .041f, .006f);

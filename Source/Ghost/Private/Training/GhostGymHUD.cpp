@@ -6,6 +6,7 @@
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Combat/GhostBriarComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
@@ -88,7 +89,9 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 	};
 	const bool bMage = Party->IsMage();
 	const float Wait = Party->Cooldown();
-	const FLinearColor Active = bMage ? Violet : Ice;
+	const auto* Briar = Player.FindComponentByClass<UGhostBriarComponent>();
+	const FLinearColor Jade(.12f,1.f,.4f);
+	const FLinearColor Active = Briar && Briar->Equipped() ? Jade : bMage ? Violet : Ice;
 	const FLinearColor Standby = bMage ? Ice : Violet;
 	DrawRect(Ink,Left*Unit,Top*Unit,326.f*Unit,23.f*Unit);
 	DrawRect(Active,Left*Unit,Top*Unit,3.f*Unit,23.f*Unit);
@@ -108,6 +111,14 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			Label(TEXT("RMB / Y    Recall"), Left+10,Top+37,14,Violet);
 			Label(FString::Printf(TEXT("%.1fs"),LeftSeconds), Left+186,Top+37,14,LeftSeconds<.5f ? Amber : Violet,1);
 		}
+	}
+	if (Briar && Briar->Count())
+	{
+		DrawRect(Ink,Left*Unit,(Top+51.f)*Unit,236.f*Unit,22.f*Unit);
+		Label(Briar->Count() == 2 ? TEXT("VINE  II") : TEXT("SEED  I"),Left+10,Top+62,14,Jade);
+		const TCHAR* Hint = Briar->Equipped() ? Briar->Count()==1 ? TEXT("MOVE + X") : TEXT("RMB / Y") : TEXT("RECALL");
+		Label(Hint,Left+106,Top+62,13,FLinearColor::White);
+		Label(FString::Printf(TEXT("%.1fs"),Briar->Remaining()),Left+227,Top+62,14,Jade,1);
 	}
 	if (!bMage)
 	{
@@ -171,7 +182,7 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			const float S = Slot ? .66f : 1.f;
 			const FName Id = Set->DisplayName;
 			const bool bFist = Set->GroundLight == TEXT("Fist.JabL");
-			const FLinearColor Hue = bMage ? Violet : Id == TEXT("AXE") ? FLinearColor(1,.07f,.11f) : bFist ? Amber : Ice;
+			const FLinearColor Hue = Set->bBriar ? Jade : bMage ? Violet : Id == TEXT("AXE") ? FLinearColor(1,.07f,.11f) : bFist ? Amber : Ice;
 			const FLinearColor Edge = Hue.CopyWithNewOpacity(A*(Slot ? .65f : 1.f));
 			auto Line = [&](float DX, float DY, float EX, float EY, float Weight)
 			{
@@ -191,6 +202,16 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			{
 				for (int I=0; I<4; ++I) Line(-10+7*I,-9+FMath::Abs(I-1)*2,-10+7*I,2,5);
 				Line(-11,5,10,5,4); Line(-8,11,7,11,4);
+			}
+			else if (Set->bBriar)
+			{
+				for (int I=0; I<12; ++I)
+				{
+					const float P = I*UE_PI/6.f;
+					Line(13*FMath::Cos(P),13*FMath::Sin(P),13*FMath::Cos(P+UE_PI/6),13*FMath::Sin(P+UE_PI/6),2.f);
+					if (I%3==0) Line(10*FMath::Cos(P),10*FMath::Sin(P),18*FMath::Cos(P+.18),18*FMath::Sin(P+.18),2.f);
+				}
+				Line(-3,5,3,-5,4);
 			}
 			else if (Set->OrbitProfile)
 			{
