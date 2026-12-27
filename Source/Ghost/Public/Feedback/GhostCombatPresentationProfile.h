@@ -5,7 +5,7 @@
 #include "GhostCombatPresentationProfile.generated.h"
 
 UENUM(BlueprintType)
-enum class EGhostWeaponFeel : uint8 { Katana, Fist, Gun, Boss, Enemy, Mage, Orbit };
+enum class EGhostWeaponFeel : uint8 { Katana, Fist, Gun, Boss, Enemy, Mage, Orbit, Axe };
 
 /** Authored once for similar attacks. Durations are seconds of undilated time. */
 USTRUCT(BlueprintType)
@@ -52,6 +52,8 @@ struct GHOST_API FGhostResolvedHit
 	const UGhostCombatPresentationProfile* Profile = nullptr;
 	FGhostPresentationCue Cue;
 	uint32 AttackSerial = 0;
+	int32 WoundStacks = 0;
+	int32 Ignition = 0;
 	bool bArmored = false;
 	bool bBrokePoise = false;
 	bool bKilled = false;

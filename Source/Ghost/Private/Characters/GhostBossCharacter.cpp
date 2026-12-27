@@ -83,7 +83,7 @@ FName AGhostBossCharacter::SelectAttack(const APawn& Target, bool bPursuing) con
 		const auto* Move = Set->Find(Choice.MoveID);
 		if (Move && FGhostThreat::IsSpecial(*Move))
 		{
-			if (Now >= SpecialReadyAt && (!Last || *Last < Oldest))
+			if (AttackCount > 0 && Now >= SpecialReadyAt && (!Last || *Last < Oldest))
 			{
 				Special = Choice.MoveID;
 				Oldest = Last ? *Last : -1.;

@@ -83,6 +83,9 @@ struct GHOST_API FGhostWeaponPart
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FTransform Offset;
 };
 
+UENUM(BlueprintType)
+enum class EGhostWoundAction : uint8 { None, Apply, Detonate };
+
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostHitWindow
 {
@@ -91,6 +94,7 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Start = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 End = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostHitShape Shape = EGhostHitShape::Blade;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) EGhostWoundAction Wound = EGhostWoundAction::None;
 	UPROPERTY(EditAnywhere, Category=Orbit) EGhostOrbitPath Orbit = EGhostOrbitPath::Send;
 	UPROPERTY(EditAnywhere, Category=Orbit) bool bGravityBurst = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Bone = TEXT("hand_r");
