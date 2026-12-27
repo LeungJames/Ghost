@@ -1,4 +1,5 @@
 #include "Training/GhostGymHUD.h"
+#include "Training/GhostEncoreComponent.h"
 #include "AI/GhostHordeDirector.h"
 #include "Combat/GhostThreat.h"
 #include "Combat/GhostWoundComponent.h"
@@ -66,6 +67,8 @@ void AGhostGymHUD::DrawLock(const APawn& Player, float Unit)
 
 void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float Top)
 {
+	if (const auto* Encore = Player.FindComponentByClass<UGhostEncoreComponent>())
+		Encore->Draw(*Canvas,Unit);
 	const auto* Party = Player.FindComponentByClass<UGhostPartyComponent>();
 	if (!Party) return;
 	const float Center = Canvas->SizeX * .5f / Unit;

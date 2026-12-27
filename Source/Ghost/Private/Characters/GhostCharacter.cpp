@@ -36,6 +36,7 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Feedback/GhostHitFlashComponent.h"
 #include "Training/GhostGymGameMode.h"
+#include "Training/GhostEncoreComponent.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
 
@@ -43,6 +44,7 @@ AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
+	CreateDefaultSubobject<UGhostEncoreComponent>(TEXT("Encore"));
 	CreateDefaultSubobject<UGhostBladeHeatComponent>(TEXT("BladeHeat"));
 	CreateDefaultSubobject<UGhostGrappleComponent>(TEXT("Grapple"));
 	CreateDefaultSubobject<UGhostApproachComponent>(TEXT("Approach"));
@@ -151,6 +153,8 @@ void AGhostCharacter::Tick(float DeltaSeconds)
 	}
 	if (const auto* PC = Cast<APlayerController>(GetController()))
 	{
+		if (PC->WasInputKeyJustPressed(EKeys::F6))
+			if (auto* Encore = FindComponentByClass<UGhostEncoreComponent>()) Encore->Toggle();
 		const float Axis = PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX);
 		if (FMath::Abs(Axis) < .25f) bTargetStickHeld = false;
 		if (!bTargetStickHeld && FMath::Abs(Axis) >= .7f)
