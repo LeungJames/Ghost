@@ -436,6 +436,8 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	const auto& C = Hit.Contact;
 	if (C.MoveID != TEXT("Orbit.Burst")) PlayImpact(Hit, Profile);
 	if (!Visuals) return;
+	if (Hit.Cue.Weapon == EWeapon::Axe && (Hit.WoundStacks || Hit.Cue.bCharged || Hit.Cue.bSlam || Hit.Cue.bCounter))
+		Reap(*GetWorld(), *Visuals, Hit);
 	if (Hit.bFirstInWindow)
 	{
 		if (!Hit.Ignition && (C.MoveID == TEXT("Katana.Ground.Light04") || C.MoveID == TEXT("Katana.Ground.Heavy")))

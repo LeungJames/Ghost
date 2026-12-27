@@ -1,9 +1,11 @@
 #include "Feedback/GhostBriarFXComponent.h"
 #include "GhostSurfaceBatch.h"
+#include "GhostBriarGarden.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Combat/GhostBriarComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "GameFramework/Character.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
@@ -129,7 +131,7 @@ struct FSeed
 	float Age = 0.f;
 };
 
-enum class ESpell : uint8 { Bolt, Bind, Bloom, Nova };
+enum class ESpell : uint8 { Bolt, Bind, Bloom, Nova, Recall };
 struct FSpell
 {
 	ESpell Kind;
@@ -152,8 +154,19 @@ struct FState : FLayers
 	float Kick = 0.f;
 	float Spin = 0.f;
 	float Density = 1.f;
+	float Brightness = 0.f;
+	FVector Heart = FVector::ZeroVector;
 	bool bRing = false;
 	bool bDetail = true;
+
+	void Illuminate(FVector Point, float Power)
+	{
+		if (Power > Brightness)
+		{
+			Heart = Point;
+			Brightness = Power;
+		}
+	}
 
 	// Unfurl from the suspended seed to the gilded tips. The topology is
 	// immutable, so only vertex colors change during the short equip animation.
@@ -277,6 +290,17 @@ struct FState : FLayers
 			Petal(Base+D*7.,D*21.+Z*(13.+Pulse*6.),Across*6.,.85f,I%2 != 0);
 		}
 		const FVector Core = Base+Z*(24.+Pulse*6.);
+		if (bDetail && GhostFeedback::Ground())
+		{
+			FGarden Garden{Ink,Glow,Eye,Right,Up,Density,bDetail};
+			for (int32 I=0; I<3; ++I)
+			{
+				const float Azimuth = Seed.Age*(1.8f+I*.33f)+I*2.4f;
+				const FVector D = Radial(Azimuth);
+				const FVector At = Core+D*(45.f+I*18.f)+Z*(23.f+19.f*FMath::Cos(2.5f*Azimuth));
+				Garden.Flutter(At,Z.Cross(D)+Z*.55,7.f+I,Time*23.f+I,.85f);
+			}
+		}
 		Petal(Core-Z*14.,Z*31.,Right*6.4,.94f,true);
 		Glow.Star(Core,Up*34.,Right*7.,Mint,.82f);
 		if (Flash > 0.f && GhostFeedback::Ground())
@@ -367,57 +391,9 @@ struct FState : FLayers
 		}
 	}
 
-	void Blossom(const FSpell& Spell)
-	{
-		const float Age = Spell.Age;
-		const float T = Age/Spell.Life;
-		const float Reach = 1.f-FMath::Square(1.f-T);
-		const float Open = FMath::SmoothStep(0.f,.22f,Age);
-		const float Fade = 1.f-FMath::SmoothStep(.15f,Spell.Life,Age);
-		const float Flash = 1.f-FMath::SmoothStep(0.f,.125f,Age);
-		const float R = Spell.Size;
-		const FVector Base = Spell.Center+Z*4.;
-		Glow.Ring(Base,X,Y,R,R*.11f,Jade,Leaf,Fade*.42f);
-		if (GhostFeedback::Ground())
-			Glow.Ring(Base,X,Y,R*Open,R*.16f,Leaf,Honey,Fade*.56f);
-		// The net turns inside out. Its spines rise as a bud and bend away
-		// from the victim before scattering, clearing the center on release.
-		const int32 Count = bDetail ? 8 : 5;
-		for (int32 I = 0; I < Count; ++I)
-		{
-			const FVector D = Radial(I*UE_TWO_PI/Count+.45f*Open);
-			const FVector Across = Z.Cross(D);
-			const float Height = (I%2 ? .8f : 1.f)*R*(.18f+.79f*(1.f-Open));
-			const FVector Tip = D*(R*(.22f+.72f*Open))+Z*Height;
-			auto Path = [&](float U)
-			{
-				return Base+Tip*U+(Across*.22+Z*(.3f-.16f*Open)-D*.15)*FMath::Sin(U*UE_PI)*R;
-			};
-			Vine(Path,Eye,bDetail ? 14 : 8,R*.031f,Fade*.91f,bDetail ? 6 : 0);
-			Petal(Path(.58f),Path(1.f)-Path(.58f),Across*(R*.057f),Fade*.77f,true);
-		}
-		const FVector Heart = Base+Z*(R*.33f);
-		if (Flash > 0.f)
-		{
-			Glow.Halo(Heart,Right*R,Up*R,Leaf,Flash*.58f);
-			Glow.Star(Heart,Right*R*1.33,Up*14.,Honey,Flash*.91f);
-			Glow.Star(Heart,Up*R,Right*16.,Mint,Flash*.8f);
-		}
-		const int32 Bits = FMath::RoundToInt(18.f*Density);
-		for (int32 I = 0; I < Bits; ++I)
-		{
-			const FVector D = Radial(I*2.4f+T*.6f);
-			const FVector Flight = D*(.53f+.10f*(I%5))+Z*(.88f+.14f*(I%7));
-			const FVector At = Base+(Flight*Reach-Z*(T*T*.92f))*R;
-			if (I%3 == 0)
-				Petal(At,Flight*13.,Right*FMath::Cos(I+T*11.f)*5.+Up*2.,Fade);
-			else
-				Glow.Star(At,Flight*12.,Eye.Cross(Flight)*2.7,I%2 ? Gold : Mint,Fade*.88f);
-		}
-	}
-
 	void Draw(float Delta)
 	{
+		Brightness = 0.f;
 		Density = GhostFeedback::ParticleScale();
 		bDetail = GhostFeedback::Full() && Density >= .6f;
 		for (auto& Seed : Seeds)
@@ -426,6 +402,7 @@ struct FState : FLayers
 			Seed.Age += Delta;
 		}
 		if (Seeds.Num() == 2) Link();
+		const FGarden Garden{Ink,Glow,Eye,Right,Up,Density,bDetail};
 		for (auto& Spell : Spells)
 		{
 			Spell.Age += Delta;
@@ -434,7 +411,20 @@ struct FState : FLayers
 			{
 			case ESpell::Bolt: if (GhostFeedback::Trails()) Lash(Spell); break;
 			case ESpell::Bind: if (GhostFeedback::Attached()) Snare(Spell); break;
-			case ESpell::Bloom: if (GhostFeedback::Contact()) Blossom(Spell); break;
+			case ESpell::Bloom:
+				if (GhostFeedback::Contact())
+				{
+					Garden.Flower(Spell.Center+Z*3.,Spell.Size,Spell.Age);
+					Illuminate(Spell.Center+Z*75.,Spell.Size*.34f*(1.f-FMath::SmoothStep(.085f,.67f,Spell.Age)));
+				}
+				break;
+			case ESpell::Recall:
+				if (GhostFeedback::Contact())
+				{
+					Garden.Emergence(Spell.Center,Spell.Source,Spell.Age);
+					Illuminate(Spell.Center+Z*143.,51.f*(1.f-FMath::SmoothStep(.31f,1.04f,Spell.Age)));
+				}
+				break;
 			case ESpell::Nova: if (GhostFeedback::Trails()) Nova(Spell); break;
 			}
 		}
@@ -538,7 +528,21 @@ void UGhostBriarFXComponent::Bind(FVector Center)
 void UGhostBriarFXComponent::Bloom(FVector Center, float Radius)
 {
 	if (!Visuals || Radius <= 0.f) return;
-	Visuals->Add({GhostBriarVisuals::ESpell::Bloom,Center,.67f,Radius});
+	Visuals->Add({GhostBriarVisuals::ESpell::Bloom,Center,1.39f,Radius});
+	SetComponentTickEnabled(true);
+}
+
+void UGhostBriarFXComponent::RecallBloom(FVector Center)
+{
+	if (!Visuals) return;
+	// Capture one orientation for the whole release. Turning afterwards cannot
+	// drag the wings along with the hand, target, or current camera.
+	const FVector ToCaster = (GetOwner()->GetActorLocation()-Center).GetSafeNormal2D(
+		UE_SMALL_NUMBER,-GetOwner()->GetActorForwardVector());
+	const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this,0);
+	const FVector ToView = Camera ? (Camera->GetCameraLocation()-Center).GetSafeNormal2D() : ToCaster;
+	const FVector Facing = (ToView+ToCaster*.22).GetSafeNormal2D(UE_SMALL_NUMBER,ToCaster);
+	Visuals->Add({GhostBriarVisuals::ESpell::Recall,Center,1.68f,0.f,Facing});
 	SetComponentTickEnabled(true);
 }
 
@@ -573,12 +577,30 @@ void UGhostBriarFXComponent::TickComponent(float Delta, ELevelTick Type, FActorC
 		}
 	}
 	V.Upload(Surface);
+	if (V.Brightness>.03f && GhostFeedback::Lights())
+	{
+		if (!HeartLight)
+		{
+			HeartLight = NewObject<UPointLightComponent>(GetOwner(),NAME_None,RF_Transient);
+			HeartLight->SetMobility(EComponentMobility::Movable);
+			HeartLight->SetCastShadows(false);
+			HeartLight->SetIntensityUnits(ELightUnits::Candelas);
+			HeartLight->SetAttenuationRadius(566.f);
+			HeartLight->SetLightColor(FLinearColor(.13f,1.f,.55f));
+			HeartLight->RegisterComponent();
+		}
+		HeartLight->SetWorldLocation(V.Heart);
+		HeartLight->SetIntensity(V.Brightness*(GhostFeedback::Full() ? 1.f : .42f));
+		HeartLight->SetVisibility(true);
+	}
+	else if (HeartLight) HeartLight->SetVisibility(false);
 	if (!V.bRing && V.Seeds.IsEmpty() && V.Spells.IsEmpty()) SetComponentTickEnabled(false);
 }
 
 void UGhostBriarFXComponent::Reset()
 {
 	SetComponentTickEnabled(false);
+	if (HeartLight) HeartLight->SetVisibility(false);
 	if (Ring) Ring->SetVisibility(false);
 	if (Surface) Surface->ClearAllMeshSections();
 	if (Visuals) *Visuals = GhostBriarVisuals::FState();
@@ -588,6 +610,8 @@ void UGhostBriarFXComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	Reset();
 	Visuals.Reset();
+	if (IsValid(HeartLight)) HeartLight->DestroyComponent();
+	HeartLight = nullptr;
 	for (auto* Mesh : {Ring.Get(),Surface.Get()})
 		if (IsValid(Mesh)) Mesh->DestroyComponent();
 	Ring = nullptr;

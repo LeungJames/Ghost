@@ -7,6 +7,7 @@
 
 class UGhostCombatComponent;
 class UProceduralMeshComponent;
+class UPointLightComponent;
 
 USTRUCT()
 struct FGhostWave
@@ -41,9 +42,21 @@ public:
 protected:
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
 private:
-	void Draw();
+	// Once a wave stops, only this presentation snapshot survives. No payload
+	// or victim list is retained during the last beat of the wing stroke.
+	struct FAfterglow
+	{
+		FVector At, Direction;
+		float Travel, Width;
+		int32 Heat;
+		bool bFull;
+		double Start;
+	};
+	bool Draw(const UGhostCombatComponent& Combat);
+	TArray<FAfterglow> Afterglows;
 	UPROPERTY(Transient) TArray<FGhostWave> Waves;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
+	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> Radiance;
 	int32 Energy = 0, Level = 0;
 	bool bAttempted = false, bSpent = false;
 	double IgnitedAt = -2.;

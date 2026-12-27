@@ -16,7 +16,9 @@
 #include "Combat/GhostPoiseComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
-#include "../Feedback/GhostSurfaceBatch.h"
+#include "../Feedback/GhostGrappleVisuals.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/Scene.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
 
@@ -92,6 +94,7 @@ bool UGhostGrappleComponent::TryLaunch()
 	if ((!bPullSelf && Hero->GetDistanceTo(Other)<Stop-15.f) || Aim.IsNearlyZero()) return false;
 	if (bPullSelf) Stop = FMath::Min(Stop,Distance);
 	C->FinishMove(false);
+	if (Visuals) ClearVisuals();
 	C->Pending = {};
 	C->ClearCounter();
 	C->ResetDirection();
@@ -122,7 +125,7 @@ void UGhostGrappleComponent::EndTether()
 	if (!Pulling()) return;
 	GhostChain::Release(Cast<ACharacter>(GetOwner()), HeroPose);
 	GhostChain::Release(Target.Get(), DragPose);
-	if (Surface) Surface->ClearAllMeshSections();
+	if (HookLight) HookLight->SetVisibility(false);
 	Duration = 0.f;
 	Target.Reset();
 }
@@ -130,6 +133,7 @@ void UGhostGrappleComponent::EndTether()
 void UGhostGrappleComponent::Cancel()
 {
 	EndTether();
+	if (Visuals) ClearVisuals();
 	AirTarget.Reset();
 	// An execution or knockdown can take the slot before another combat tick.
 	if (StowWeight > 0.f) CastChecked<AGhostCharacter>(GetOwner())->StowSheath(0.f);
@@ -146,6 +150,8 @@ void UGhostGrappleComponent::Reset()
 
 void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 {
+	// The last slipstream samples drift in world space while the first air strike starts.
+	if (!Pulling() && Visuals && !Visuals->Fade(Surface)) ClearVisuals();
 	if (!Pulling() && StowWeight <= 0.f) return;
 	StowWeight = FMath::FInterpConstantTo(StowWeight, Pulling() ? 1.f : 0.f, Delta, 14.f);
 	CastChecked<AGhostCharacter>(GetOwner())->StowSheath(StowWeight);
@@ -171,7 +177,7 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	if (Elapsed <= GhostChain::CatchTime)
 	{
 		GhostChain::Pose(*Hero, HeroPose, CastAndReel, 74.f + 8.f * Elapsed / GhostChain::CatchTime);
-		if (FApp::CanEverRender() && Elapsed > GhostChain::Windup) Draw(*Hero,*Other);
+		if (FApp::CanEverRender()) Draw(*Hero,*Other);
 		return;
 	}
 	const bool bAir = C.Movement->IsFalling();
@@ -230,6 +236,7 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	}
 	// On success the scabbard can blend back into the next attack.
 	EndTether();
+	if (Visuals && !Visuals->Fade(Surface)) ClearVisuals();
 	if (bPullSelf)
 	{
 		AirTarget = Other;
@@ -243,63 +250,55 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	GhostFeedback::Sound(Hero,TEXT("MorphIce"),Mover.GetActorLocation(),.45f,1.16f);
 }
 
+void UGhostGrappleComponent::ClearVisuals()
+{
+	if (HookLight) HookLight->SetVisibility(false);
+	if (Surface) Surface->ClearAllMeshSections();
+	Visuals.Reset();
+}
+
 void UGhostGrappleComponent::Draw(ACharacter& Hero,ACharacter& Other)
 {
+	if (Hero.GetNetMode() == NM_DedicatedServer) return;
 	if (!Surface)
 	{
+		const auto& Style = Hero.FindComponentByClass<UGhostCombatComponent>()->MoveSet->Style;
 		Surface = NewObject<UProceduralMeshComponent>(&Hero,NAME_None,RF_Transient);
 		Surface->SetCastShadow(false);
 		Surface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Surface->SetCanEverAffectNavigation(false);
-		Surface->RegisterComponent();
-		const auto& Style = Hero.FindComponentByClass<UGhostCombatComponent>()->MoveSet->Style;
 		Surface->SetMaterial(0,Style.Slash);
-		Surface->SetMaterial(1,Style.Glow);
+		auto* Glass = GhostFeedback::Glass();
+		Surface->SetMaterial(1,Glass ? Glass : Style.Slash.Get());
+		Surface->SetMaterial(2,Style.Glow);
+		Surface->RegisterComponent();
 	}
-	GhostSlash::FBatch Ink, Glow;
-	const FVector Start = Hero.GetMesh()->GetSocketLocation(TEXT("hand_l"));
+	if (!Visuals) Visuals = MakeShared<FGhostGrappleVisuals>();
+	const FVector Hand = Hero.GetMesh()->GetSocketLocation(TEXT("hand_l"));
+	const float Charge = FMath::Min(1.f,Elapsed/GhostChain::Windup);
 	const float Reach = FMath::Clamp((Elapsed-GhostChain::Windup)/(GhostChain::CatchTime-GhostChain::Windup),0.f,1.f);
-	const FVector End = FMath::Lerp(Start,GhostChain::HookPoint(Other,bPullSelf),Reach);
-	const FVector Dir = (End-Start).GetSafeNormal();
-	const FVector Up = Dir.Cross(Hero.GetActorRightVector()).GetSafeNormal();
-	const FVector Normal = Up.Cross(Dir);
-	const int32 N = FMath::Clamp(FMath::CeilToInt((End-Start).Size()/13.),1,132);
-	const FLinearColor Pale(.68f,.91f,1.f), Iron(.025f,.034f,.057f), Frost(.08f,.55f,1.f);
-	const float Snap = FMath::Clamp((Elapsed - GhostChain::CatchTime)/.13f, 0.f, 1.f);
-	const float Tension = FMath::SmoothStep(.75f,1.f,Reach);
-	// A tightening line and a single returning pulse make contact readable.
-	Glow.Halo(Start,Normal*16.,Up*16.,Frost,.58f);
-	Glow.Ring(Start+Dir*5.,Normal,Up,7.f+Reach*2.f,1.2f,Frost,Pale,.72f);
-	if (bCaught)
+	const float Held = FMath::Max(0.f,Elapsed-GhostChain::CatchTime);
+	const FVector Point = FMath::Lerp(Hand,GhostChain::HookPoint(Other,bPullSelf),Reach);
+	const FVector Mover = (bPullSelf ? Hero : Other).GetActorLocation();
+	Visuals->Draw(Surface,{Hand,Point,Hero.GetActorRightVector(),Mover,
+		Charge,Reach,Held,Held/(Duration-GhostChain::CatchTime),bPullSelf,bCaught});
+	if (!GhostFeedback::Lights() || !GhostFeedback::Full())
 	{
-		Glow.Ring(End-Dir*12.,Normal,Up,9.f+Snap*32.f,3.f,Frost,Pale,1.f-Snap);
-		Glow.Star(End-Dir*12.,Up*55.,Normal*6.,Pale,1.f-Snap);
-		Glow.Star(End-Dir*12.,Normal*44.,Up*4.,Pale,1.f-Snap);
+		if (HookLight) HookLight->SetVisibility(false);
+		return;
 	}
-	for (int32 I=0; I<N; ++I)
+	if (!HookLight)
 	{
-		const float T = (I+.5f)/N;
-		const FVector At = FMath::Lerp(Start,End,T)-Up*(FMath::Sin(T*UE_PI)*(1.5f+10.f*(1.f-Tension)));
-		const float Pulse = Tension * (1.f-Snap) * FMath::Max(0.f,1.f-7.f*FMath::Abs(T+Snap-1.f));
-		if (Pulse > 0.f) Glow.Star(At,Dir*18.,Up*6.,Frost,Pulse);
-		const FVector Y = (I%2 ? Normal : Up);
-		for (int32 J=0; J<=12; ++J)
-		{
-			const float Angle = UE_TWO_PI*J/12.f;
-			const FVector Edge = Dir*(FMath::Cos(Angle)*9.)+Y*(FMath::Sin(Angle)*4.5);
-			Ink.Point(At+Edge*.48,Iron,.96f);
-			Ink.Point(At+Edge,Iron,1.f);
-			Ink.Point(At+Edge*1.12,Pale,.94f);
-			if (J) Ink.Bridge(3);
-		}
+		HookLight = NewObject<UPointLightComponent>(&Hero,NAME_None,RF_Transient);
+		HookLight->SetMobility(EComponentMobility::Movable);
+		HookLight->SetCastShadows(false);
+		HookLight->SetIntensityUnits(ELightUnits::Candelas);
+		HookLight->SetLightColor(FLinearColor(.035f,.57f,1.f));
+		HookLight->SetAttenuationRadius(220.f);
+		HookLight->RegisterComponent();
 	}
-	for (float S : {-1.f,1.f})
-	{
-		const FVector Hook = End+Normal*(S*12)-Dir*9.;
-		Glow.Star(Hook,Dir*24+Normal*(S*14),Up*7,Pale,1.f);
-		Glow.Star(Hook+Dir*13,Dir*9-Normal*(S*10),Up*6,Pale,1.f);
-	}
-	Glow.Halo(End,Normal*21.,Up*21.,Pale,.67f);
-	Ink.Apply(Surface,0);
-	Glow.Apply(Surface,1);
+	const float Flash = bCaught && GhostFeedback::Contact() ? 1.f-FMath::SmoothStep(.025f,.12f,Held) : 0.f;
+	HookLight->SetWorldLocation(Point + (Hand-Point).GetClampedToMaxSize(37.) + FVector::UpVector*26.);
+	HookLight->SetIntensity(Charge*(3.f+Flash*15.f));
+	HookLight->SetVisibility(true);
 }

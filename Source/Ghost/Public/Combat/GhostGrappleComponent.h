@@ -8,6 +8,7 @@ class ACharacter;
 class UAnimMontage;
 class UAnimSequence;
 class UGhostCombatComponent;
+struct FGhostGrappleVisuals;
 
 UCLASS()
 class GHOST_API UGhostGrappleComponent : public UActorComponent
@@ -37,7 +38,10 @@ private:
 	FVector Departure = FVector::ZeroVector;
 	void EndTether();
 	void Draw(ACharacter& Hero, ACharacter& Other);
+	void ClearVisuals();
+	TSharedPtr<FGhostGrappleVisuals> Visuals;
 	UPROPERTY(Transient) TObjectPtr<class UProceduralMeshComponent> Surface;
+	UPROPERTY(Transient) TObjectPtr<class UPointLightComponent> HookLight;
 	TWeakObjectPtr<ACharacter> Target;
 	TMap<TWeakObjectPtr<ACharacter>,double> ImmuneUntil;
 	float StowWeight = 0.f;

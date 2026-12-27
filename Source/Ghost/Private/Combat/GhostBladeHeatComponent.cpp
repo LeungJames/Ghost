@@ -4,11 +4,11 @@
 #include "Combat/GhostTargetingComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
-#include "../Feedback/GhostSurfaceBatch.h"
+#include "Components/PointLightComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
 #include "Misc/App.h"
 
 UGhostBladeHeatComponent::UGhostBladeHeatComponent()
@@ -38,7 +38,11 @@ void UGhostBladeHeatComponent::Ignite()
 	const auto& M = *C->Active;
 	const int32 Gain = Award((C->Frame-M.BeatFrame)/(M.FPS()*M.Rate));
 	Energy = FMath::Min(3,Energy+Gain);
-	if (Gain) IgnitedAt = GetWorld()->GetAudioTimeSeconds();
+	if (Gain)
+	{
+		IgnitedAt = GetWorld()->GetAudioTimeSeconds();
+		if (FApp::CanEverRender()) SetComponentTickEnabled(true);
+	}
 	GhostFeedback::Sound(GetOwner(),Gain ? TEXT("MorphFire") : TEXT("MorphIce"),
 		GetOwner()->GetActorLocation(),Gain ? .5f : .15f,.74f+.17f*Gain);
 }
@@ -48,6 +52,7 @@ void UGhostBladeHeatComponent::Open(const FGhostMoveDefinition& Move, bool bCarr
 	bAttempted = Move.BeatFrame < 0;
 	bSpent = bCarry;
 	if (!bCarry) Level = 0;
+	if (Move.ID == TEXT("Katana.Charge") && FApp::CanEverRender()) SetComponentTickEnabled(true);
 }
 
 void UGhostBladeHeatComponent::Close()
@@ -63,7 +68,9 @@ void UGhostBladeHeatComponent::Reset()
 	PressFrame = MAX_uint64;
 	IgnitedAt = -2.;
 	Waves.Reset();
+	Afterglows.Reset();
 	if (Surface) Surface->ClearAllMeshSections();
+	if (Radiance) Radiance->SetVisibility(false);
 	SetComponentTickEnabled(false);
 }
 
@@ -109,7 +116,8 @@ void UGhostBladeHeatComponent::TickComponent(float Delta, ELevelTick Type,FActor
 	if (!C || C->Health->IsDead()) return Reset();
 	// Walls clip the travelling crescent. Pawns are separately swept and deduplicated, including at the hilt.
 	FCollisionQueryParams Walls(SCENE_QUERY_STAT(GhostWaveWall),false,GetOwner());
-	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It) Walls.AddIgnoredActor(*It);
+	if (!Waves.IsEmpty())
+		for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It) Walls.AddIgnoredActor(*It);
 	for (int32 I=Waves.Num()-1; I>=0; --I)
 	{
 		auto& Wave = Waves[I];
@@ -149,55 +157,16 @@ void UGhostBladeHeatComponent::TickComponent(float Delta, ELevelTick Type,FActor
 		Wave.Pos = End;
 		Wave.Travel += Step;
 		Wave.Remaining -= Step;
-		if (bWall || Wave.Remaining<=0.f) Waves.RemoveAtSwap(I);
-	}
-	if (FApp::CanEverRender()) Draw();
-	if (!Waves.Num()) SetComponentTickEnabled(false);
-}
-
-void UGhostBladeHeatComponent::Draw()
-{
-	if (!Surface && Waves.IsEmpty()) return;
-	if (!Surface)
-	{
-		auto* Set = LoadObject<UGhostMoveSetDataAsset>(nullptr,TEXT("/Game/Combat/Data/DA_KatanaMoveSet.DA_KatanaMoveSet"));
-		if (!Set) return;
-		Surface = NewObject<UProceduralMeshComponent>(GetOwner(),NAME_None,RF_Transient);
-		Surface->SetCastShadow(false);
-		Surface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Surface->SetCanEverAffectNavigation(false);
-		Surface->SetMaterial(0,Set->Style.Slash);
-		Surface->SetMaterial(1,Set->Style.Glow);
-		Surface->RegisterComponent();
-	}
-	if (!Waves.Num()) { Surface->ClearAllMeshSections(); return; }
-	GhostSlash::FBatch Ink, Light;
-	for (const auto& Wave : Waves)
-	{
-		const bool bFire = Wave.Payload.Ignition>0;
-		const FVector X = Wave.Direction;
-		const FVector Y = FVector::UpVector.Cross(X);
-		const FVector Span = (Y+FVector::UpVector*.34).GetSafeNormal();
-		const FLinearColor Tint = bFire ? FLinearColor(1.f,.087f,.002f) : FLinearColor(.012f,.56f,1.f);
-		for (int I=0; I<=48; ++I)
+		if (bWall || Wave.Remaining<=0.f)
 		{
-			const float U = I/24.f-1.f, Weight = 1.f-U*U;
-			const FVector P = Wave.Pos+Span*(U*Wave.Width)-X*(U*U*Wave.Width*.55);
-			const float Flicker = FMath::Sin(Wave.Travel*.12f+I*2.6f);
-			const float Depth = Weight*(76+26*Flicker);
-			Ink.Point(P-X*Depth,Tint,0);
-			Ink.Point(P-X*Depth*.55,bFire ? FLinearColor(.024f,0,0) : Tint*.32f,Weight*.82f);
-			Ink.Point(P-X*6,Tint,Weight);
-			Ink.Point(P,FLinearColor::White,Weight);
-			Light.Point(P-X*Depth*.82,Tint,0);
-			Light.Point(P-X*8,Tint,Weight*.82f);
-			Light.Point(P,FLinearColor::White,Weight);
-			Light.Point(P+X*9,Tint,0);
-			if (I) { Ink.Bridge(4); Light.Bridge(4); }
-			if (I%2 && GhostFeedback::ParticleScale()>0)
-				Light.Star(P-X*Depth,X*(Depth*.51),Span*4,Tint,Weight*.74f);
+			if (FApp::CanEverRender())
+			{
+				Afterglows.Add({End,Wave.Direction,Wave.Travel,Wave.Width,Wave.Payload.Ignition,
+					Wave.ID==TEXT("Katana.FullWave"),GetWorld()->GetAudioTimeSeconds()});
+			}
+			Waves.RemoveAtSwap(I);
 		}
 	}
-	Ink.Apply(Surface,0);
-	Light.Apply(Surface,1);
+	const bool bAnimating = FApp::CanEverRender() && Draw(*C);
+	if (Waves.IsEmpty() && !bAnimating) SetComponentTickEnabled(false);
 }

@@ -106,6 +106,22 @@ struct FElementField
 	TArray<FSpire> Spires;
 };
 
+struct FAxeTooth
+{
+	FVector Root, Rise, Edge;
+	float Width, Delay;
+};
+
+// One crown per confirmed cleave. Individual contacts still have their own sparks.
+struct FAxeCrown
+{
+	FVector Center, Up, Forward;
+	uint32 Serial;
+	int32 Stacks, Seed;
+	float Age = 0.f, Life = 1.16f;
+	TArray<FAxeTooth, TInlineAllocator<9>> Teeth;
+};
+
 struct FHeat
 {
 	FName Bone;
@@ -131,6 +147,7 @@ struct FState
 	TArray<FRound> Rounds;
 	TArray<FSkid> Skids;
 	TArray<FElementField> Fields;
+	TArray<FAxeCrown> Crowns;
 	FHeat Heat;
 	FBatch Ink, Light, Glass;
 	float Clock = 0, Pull = 0;
@@ -153,7 +170,7 @@ struct FState
 	bool IsVisible() const
 	{
 		return Signal.Type != EGhostThreatType::Normal || Warning > 0 || Charge > 0 || Pull > 0 || Heat.Strength > 0 || !Fields.IsEmpty() || !Cuts.IsEmpty() || !Path.IsEmpty() ||
-			!Bursts.IsEmpty() || !Rounds.IsEmpty() || !Skids.IsEmpty();
+			!Bursts.IsEmpty() || !Rounds.IsEmpty() || !Skids.IsEmpty() || !Crowns.IsEmpty();
 	}
 	void Age(float Dt, float SwingDt)
 	{
@@ -164,10 +181,13 @@ struct FState
 		Advance(Path, SwingDt);
 		Advance(Cuts, SwingDt);
 		Advance(Bursts, Dt);
+		Advance(Crowns, Dt);
 		Advance(Rounds, Dt);
 		Advance(Skids, Dt);
 	}
 };
+
+void Reap(UWorld& World, FState& State, const FGhostResolvedHit& Hit);
 
 // World-space batches are reused across attacks and weapon switches.
 struct FView
@@ -180,6 +200,8 @@ struct FView
 
 	int32 Count(float N) const { return FMath::RoundToInt(N * Scale); }
 	void Ribbon(const TArray<FEdge>& Path) const;
+	void AxeHead(const FTransform& Grip, float Clock, float Charge) const;
+	void Crown(const FAxeCrown& Event, const FVector* Axe) const;
 	void Slash(const FCut& Cut) const;
 	void Windup(const FState& State) const;
 	void Threat(const FThreatSignal& Signal) const;

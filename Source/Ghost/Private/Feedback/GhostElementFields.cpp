@@ -181,6 +181,19 @@ void UGhostWeaponFXComponent::UpdateElements()
 		if (bIce) Point += F.Forward*FMath::Min(240.f,F.Age*1130.f);
 		Tint = bIce ? FLinearColor(.13f,.64f,1) : bFire ? FLinearColor(1,.16f,.008f) : FLinearColor(.44f,.09f,1);
 	}
+	if (GhostFeedback::Ground())
+	{
+		for (const auto& Crown : V.Crowns)
+		{
+			const float Intensity = (28.f + Crown.Stacks*19.f) *
+				(1.f-FMath::SmoothStep(.09f,.58f,Crown.Age)) * (.79f+.21f*FMath::Sin(39*Crown.Age));
+			if (Intensity <= Power) continue;
+			Power = Intensity;
+			Point = Crown.Center + Crown.Up*(38.f+69.f*FMath::SmoothStep(0.f,.18f,Crown.Age));
+			Tint = FLinearColor(1.f,.012f,.066f);
+			Reach = 485.f;
+		}
+	}
 	// Share one unshadowed emitter. Bounded by fighter count, independent of fragment density.
 	if (Power <= .04f || !GhostFeedback::Lights())
 	{

@@ -222,6 +222,7 @@ void UGhostBriarComponent::Harvest(UGhostCombatComponent& Combat,const FGhostHit
 	if (FX)
 	{
 		if (!bRecall) FX->Cast(Seeds.Last()+FVector::UpVector*55.f,true);
+		else FX->RecallBloom((Seeds[0]+Seeds.Last())*.5);
 		for (const auto& Seed : Seeds) FX->Bloom(Seed,Radius);
 		if (bLine)
 		{

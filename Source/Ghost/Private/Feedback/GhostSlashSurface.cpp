@@ -106,38 +106,24 @@ void UGhostWeaponFXComponent::DrawSurface()
 			}
 		}
 	}
-	if (Set->DisplayName == TEXT("AXE") && GhostFeedback::Attached())
+	FVector AxeEye = FVector::ZeroVector;
+	const bool bAxe = Set->DisplayName == TEXT("AXE") && GhostFeedback::Attached();
+	if (bAxe)
 	{
 		const auto* M = Set->Find(Combat->CurrentMove());
 		const bool bCharge = M && M->Action == EGhostAction::Charge;
 		const float Heat = bCharge ? FMath::Clamp((Combat->GetFrame()-M->StartFrame)/FMath::Max(1,M->EndFrame-M->StartFrame),0.f,1.f) :
-			(M && !M->Hits.IsEmpty() && Combat->GetFrame()<M->Hits[0].Start ? .44f : .0f);
+			(M && !M->Hits.IsEmpty() && Combat->GetFrame()<M->Hits[0].Start ?
+				(M->ID == TEXT("Axe.Breaker") ? 1.f : .39f) : 0.f);
 		const FTransform Grip = Set->Grip * OwnerCharacter->GetMesh()->GetSocketTransform(TEXT("hand_r"));
-		const FVector Edge = Grip.TransformPosition(Set->BladeTip);
-		const FVector Root = Grip.TransformPosition(Set->BladeBase);
-		const FLinearColor Red(1.f,.005f,.033f);
-		const float Beat = .12f + .053f*FMath::Sin(State.Clock*4.f)+Heat*.55f;
-		for (int32 I=0; I<6; ++I)
-		{
-			const FVector P = FMath::Lerp(Root,Edge,(I+.5)/6.);
-			State.Light.Halo(P,DrawFX.Right*15,DrawFX.Up*13,Red,Beat);
-			const FVector Drift = DrawFX.Right*FMath::Sin(State.Clock*7+I*3.) + DrawFX.Up*FMath::Cos(State.Clock*5+I*2.);
-			State.Ink.Halo(P + Drift*6,DrawFX.Right*18,DrawFX.Up*18,FLinearColor::Black,.29f);
-		}
-		if (Heat > 0.f)
-		{
-			FRandomStream RNG(407);
-			for (int I=0; I<DrawFX.Count(32*Heat); ++I)
-			{
-				const float T = FMath::Frac(State.Clock*2.7f+I*.382f);
-				const FVector D = RNG.VRand();
-				const FVector Pos = (Root+Edge)*.5 + D*((1-T)*133.);
-				DrawFX.Fragment(Pos,D*(5+Heat*7),1.5f,Red,T,true);
-			}
-		}
+		AxeEye = Grip.TransformPosition(FVector(12,0,91));
+		DrawFX.AxeHead(Grip,State.Clock,Heat);
 	}
 	if (GhostFeedback::Ground())
+	{
 		for (const auto& Event : State.Fields) DrawFX.Field(Event);
+		for (const auto& Event : State.Crowns) DrawFX.Crown(Event, bAxe ? &AxeEye : nullptr);
+	}
 	if (GhostFeedback::Trails())
 	{
 		DrawFX.Ribbon(State.Path);
@@ -223,6 +209,7 @@ void FView::Slash(const FCut& Cut) const
 {
 	const bool bCold = Cut.Weapon == EWeapon::Katana;
 	const bool bBoss = Cut.Weapon == EWeapon::Boss;
+	const bool bAxe = Cut.Weapon == EWeapon::Axe;
 	const float Age = Cut.Age/Cut.Life;
 	const float Alpha = 1.f - FMath::SmoothStep(.26f, 1.f, Age);
 	const float Head = FMath::Min(1.f, .29f + Age*2.35f);
@@ -230,7 +217,7 @@ void FView::Slash(const FCut& Cut) const
 	const FLinearColor Tint = Hue(Cut.Weapon);
 	const FLinearColor Shadow = bCold ? FLinearColor(.004f,.058f,.31f) : FLinearColor(.003f,0,0);
 	const FLinearColor Body = bCold ? FLinearColor(.07f,.49f,.86f) : FLinearColor(.144f,0,.002f);
-	const FLinearColor Rim = Cut.Weapon == EWeapon::Axe ? FLinearColor(.83f,.56f,.63f) : bCold ? FLinearColor(.71f,.96f,1.f) : FLinearColor(1.f,.09f,.008f);
+	const FLinearColor Rim = bAxe ? FLinearColor(.91f,.54f,.67f) : bCold ? FLinearColor(.71f,.96f,1.f) : FLinearColor(1.f,.09f,.008f);
 	auto Direction = [&Cut](float U)
 	{
 		const float Angle = (U-.5f)*Cut.Spread;
@@ -254,8 +241,8 @@ void FView::Slash(const FCut& Cut) const
 		const float Noise = FMath::Sin(87*U + Cut.Seed) * FMath::Cos(127*U + Age*5);
 		const float Fray = 1.1f + Noise*(bCold ? .12f : .48f);
 		Ink.Point(P - Out*(Width*Fray), Shadow, 0);
-		Ink.Point(P - Out*(Width*.61f), Shadow, A * (bCold ? .36f : .87f));
-		Ink.Point(P - Out*(Width*.32f), Body, A * .74f);
+		Ink.Point(P - Out*(Width*(bAxe ? .76f+.21f*Noise : .61f)), Shadow, A * (bCold ? .36f : .87f));
+		Ink.Point(P - Out*(Width*(bAxe ? .24f+.10f*Noise : .32f)), bAxe ? Shadow : Body, A * (bAxe ? .98f : .74f));
 		Ink.Point(P - Out*(Width*.14f), Tint, A * .7f);
 		Ink.Point(P, Rim, A * .96f);
 		Ink.Point(P + Out*(Width*.06f), Shadow, bCold ? A*.15f : A);
@@ -273,6 +260,34 @@ void FView::Slash(const FCut& Cut) const
 
 	// A fixed random stream per stroke keeps disconnected filaments and chips coherent across frames.
 	FRandomStream Rng(Cut.Seed);
+	if (bAxe)
+	{
+		// Teeth trail the cutting edge. Each curl peels back from the same point on the swing.
+		const FVector Normal = Cut.Forward.Cross(Cut.Side);
+		for (int32 I=0; I<Count(19*Cut.Density); ++I)
+		{
+			const float Start = Rng.FRandRange(.09f,.99f);
+			const float Reach = Cut.Width*Rng.FRandRange(.33f,1.26f);
+			const float Lift = Rng.FRandRange(-.42f,.42f);
+			const float Reveal = FMath::SmoothStep(Start-.07f,Start,Head)*(1.f-FMath::SmoothStep(Start-.15f,Start,Tail));
+			if (Reveal <= 0.f) continue;
+			const float Wide = FMath::Sin(Start*UE_PI)*Reach;
+			for (int32 J=0; J<=7; ++J)
+			{
+				const float T = J/7.f;
+				const FVector Out = Direction(Start-T*(.048f+.091f*Age));
+				const FVector P = Cut.Origin+Out*(Radius(Start)-Wide*(.17f+T*T)) + Normal*(Lift*Wide*T);
+				const FVector W = Out*(Wide*(1.f-T)*.13f);
+				const float A = Alpha*Reveal*(1.f-T*T);
+				Ink.Point(P-W,Shadow,.78f*A);
+				Ink.Point(P,Shadow,A);
+				Ink.Point(P+W,Tint,A*.73f);
+				Light.Point(P+W*1.08,Tint,A*.48f);
+				Light.Point(P+W*.62,Tint,0);
+				if (J) { Ink.Bridge(3); Light.Bridge(2); }
+			}
+		}
+	}
 	for (int32 I = 0; I < Count(7*Cut.Density); ++I)
 	{
 		const float Length = Rng.FRandRange(.09f,.42f);
