@@ -84,6 +84,17 @@ bool UGhostAnimInstance::IsEnding() const
 		ActiveMontage->GetPlayLength() - Montage_GetPosition(ActiveMontage) <= BlendTime * Montage_GetPlayRate(ActiveMontage);
 }
 
+void UGhostAnimInstance::PlayEquippedLoop(UAnimSequence* Clip)
+{
+	if (Clip == EquippedLoop && ActiveMontage && Montage_IsActive(ActiveMontage)) return;
+	ActiveMontage = PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), BlendTime, BlendTime);
+	if (!ActiveMontage) return;
+	const FName Section = ActiveMontage->GetSectionName(0);
+	Montage_SetNextSection(Section, Section, ActiveMontage);
+	EquippedLoop = Clip;
+	ActiveClip = Clip->GetFName();
+}
+
 void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
@@ -94,12 +105,14 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
-	if (const auto* Combat = Character->FindComponentByClass<UGhostCombatComponent>(); Combat && Combat->IsBusy())
+	const auto* Combat = Character->FindComponentByClass<UGhostCombatComponent>();
+	if (Combat && Combat->IsBusy())
 	{
 		// Combat owns DefaultSlot. Forget the previous gait so it can be reacquired on recovery.
 		ActiveMontage = nullptr;
 		LocomotionState = EState::Idle;
 		LastTurnAngle = 0.f;
+		EquippedLoop = nullptr;
 		ActiveClip = Combat->CurrentMove();
 		return;
 	}
@@ -118,6 +131,26 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		const FVector Local = Character->GetActorQuat().UnrotateVector(GroundSpeed > 5.f ? Velocity : Acceleration);
 		MovementAngle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
+	}
+
+	const auto* Set = Combat ? Combat->SelectedSet() : nullptr;
+	if (Set && Set->Idle && Movement->IsMovingOnGround())
+	{
+		const auto& Loops = bWalking ? Set->Walk : Set->Run;
+		const bool bStrafe = bMoving && Loops.Num() == 8;
+		if (FMath::Abs(FMath::FindDeltaAngleDegrees(TravelSector * 45.f, MovementAngle)) > 28.f)
+			TravelSector = (FMath::RoundToInt(MovementAngle / 45.f) + 8) % 8;
+		PlayEquippedLoop(bStrafe ? Loops[TravelSector].Get() : Set->Idle.Get());
+		LocomotionState = bStrafe ? EState::Loop : EState::Idle;
+		if (bStrafe && ActiveMontage)
+			Montage_SetPlayRate(ActiveMontage, FMath::Clamp(GroundSpeed / FMath::Max(1.f, Movement->MaxWalkSpeed), .65f, 1.25f));
+		return;
+	}
+	if (EquippedLoop)
+	{
+		EquippedLoop = nullptr;
+		ReturnToIdle();
+		return;
 	}
 
 	const bool bInAir = LocomotionState == EState::JumpStart || LocomotionState == EState::Airborne;

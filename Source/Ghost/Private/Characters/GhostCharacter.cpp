@@ -289,11 +289,13 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Heavy, ETriggerEvent::Completed, this, &AGhostCharacter::HeavyReleased);
 		Input->BindAction(Heavy, ETriggerEvent::Canceled, this, &AGhostCharacter::HeavyReleased);
 	}
+	Bind(TEXT("IA_CycleWeapon"), &AGhostCharacter::CycleWeapon);
 	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
 	Bind(TEXT("IA_ToggleEnemy"), &AGhostCharacter::ToggleEnemy);
 	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
 
+void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }
 void AGhostCharacter::LightPressed() { Combat->SubmitCommand(EGhostCommand::Light); }
 void AGhostCharacter::HeavyPressed() { Combat->SubmitCommand(EGhostCommand::Heavy); }
 void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }

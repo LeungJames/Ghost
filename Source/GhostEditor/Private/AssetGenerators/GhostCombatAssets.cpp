@@ -27,7 +27,7 @@ T* Create(const FString& Path)
 bool Save(UObject* Asset)
 {
 	UPackage* Package = Asset->GetOutermost();
-	FAssetRegistryModule::AssetCreated(Asset);
+	if (!FPackageName::DoesPackageExist(Package->GetName())) FAssetRegistryModule::AssetCreated(Asset);
 	Package->MarkPackageDirty();
 	const FString File = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true);
@@ -40,23 +40,31 @@ bool CreateInputs()
 {
 	const FString Root = TEXT("/Game/Combat/Input/");
 	const FString Path = Root + TEXT("IMC_Combat");
-	if (FPackageName::DoesPackageExist(Path)) return Load<UInputMappingContext>(Path) != nullptr;
-	auto* Context = Create<UInputMappingContext>(Path);
+	auto* Context = FPackageName::DoesPackageExist(Path) ? Load<UInputMappingContext>(Path) : Create<UInputMappingContext>(Path);
+	if (!Context) return false;
+	bool bChanged = false;
 	auto Map = [&](const TCHAR* Name, FKey Key, FKey Pad)
 	{
 		const FString ID = Root + Name;
 		const bool bExists = FPackageName::DoesPackageExist(ID);
 		auto* Action = bExists ? Load<UInputAction>(ID) : Create<UInputAction>(ID);
 		if (!Action || (!bExists && !Save(Action))) return false;
-		Context->MapKey(Action, Key);
-		Context->MapKey(Action, Pad);
+		for (FKey Binding : {Key, Pad})
+		{
+			if (Context->GetMappings().ContainsByPredicate([&](const FEnhancedActionKeyMapping& Mapping)
+				{ return Mapping.Action == Action && Mapping.Key == Binding; })) continue;
+			Context->MapKey(Action, Binding);
+			bChanged = true;
+		}
 		return true;
 	};
 	return Map(TEXT("IA_Light"), EKeys::LeftMouseButton, EKeys::Gamepad_FaceButton_Left)
 		&& Map(TEXT("IA_Heavy"), EKeys::RightMouseButton, EKeys::Gamepad_FaceButton_Top)
 		&& Map(TEXT("IA_Dodge"), EKeys::LeftControl, EKeys::Gamepad_FaceButton_Right)
 		&& Map(TEXT("IA_ToggleEnemy"), EKeys::T, EKeys::Gamepad_DPad_Left)
-		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_DPad_Right) && Save(Context);
+		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_DPad_Right)
+		&& Map(TEXT("IA_CycleWeapon"), EKeys::Q, EKeys::Gamepad_LeftShoulder)
+		&& (!bChanged || Save(Context));
 }
 
 UAnimSequence* Locked(const FString& Source)

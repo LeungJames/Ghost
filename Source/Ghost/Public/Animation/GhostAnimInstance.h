@@ -51,6 +51,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> ActiveMontage;
 
+	UPROPERTY(Transient) TObjectPtr<UAnimSequence> EquippedLoop;
+	void PlayEquippedLoop(UAnimSequence* Clip);
 	int32 TravelSector = 0;
 	float LastTurnAngle = 0.f;
 	bool bLandingInMotion = false;

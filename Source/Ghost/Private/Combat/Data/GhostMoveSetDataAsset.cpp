@@ -71,6 +71,11 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		}
 		for (int32 Frame : {M.LinkFrom, M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
 			if (Frame != -1 && !Valid(Frame,Frame)) Error(M.ID,TEXT("Action marker out of range"));
+		if (M.Action == EGhostAction::Charge)
+		{
+			CheckLink(M.ID, M.TapMove);
+			CheckLink(M.ID, M.FollowUp);
+		}
 		if (M.Action == EGhostAction::Launcher || M.Action == EGhostAction::DiveStart || M.Action == EGhostAction::DiveLoop || !M.FollowUp.IsNone())
 			CheckLink(M.ID, M.FollowUp);
 	}

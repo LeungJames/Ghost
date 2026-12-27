@@ -52,6 +52,7 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyPressed();
 	void HeavyReleased();
 	void DodgePressed();
+	void CycleWeapon();
 	void ToggleEnemy();
 	void ResetGym();
 

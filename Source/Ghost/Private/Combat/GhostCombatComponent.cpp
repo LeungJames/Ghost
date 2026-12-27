@@ -273,7 +273,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	FinishMove(true);
 	ActiveSet = Set;
-	if (Equipment) Equipment->Present(Set);
+	if (Equipment)
+		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
 	Playing = *Move;
 	Active = &Playing;
 	Frame = float(Move->StartFrame);
@@ -333,7 +334,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 			{
 				const FVector Delta = Target->GetActorLocation() - Character->GetActorLocation();
 				AttackDirection = Delta.GetSafeNormal2D();
-				Travel = FMath::Min(Travel, FMath::Max(0.f, float(Delta.Size2D()) - (73.f + Target->GetSimpleCollisionRadius())));
+				Travel = FMath::Min(Travel, FMath::Max(0.f, float(Delta.Size2D()) - (Character->GetSimpleCollisionRadius() + Target->GetSimpleCollisionRadius() + Move->ApproachGap)));
 			}
 			if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
 			Dash(AttackDirection, Travel, Move->TravelSeconds, Move->StrengthCurve);
@@ -574,6 +575,12 @@ void UGhostCombatComponent::TickMove(float Delta)
 			{ return ApplyHit(Contact, Hit); });
 	}
 	if (IsFrozen() || Consume(From)) return;
+	if (M.Action == EGhostAction::Charge && (!bHeavyDown || MovePress != HeavyPress || Frame >= M.EndFrame))
+	{
+		const FName Release = Frame >= M.EndFrame && bHeavyDown && MovePress == HeavyPress ? M.FollowUp : M.TapMove;
+		if (!StartMove(ActiveSet, Release)) InterruptMove();
+		return;
+	}
 	if (Frame >= M.EndFrame && M.Action != EGhostAction::DiveLoop)
 	{
 		if (M.Action == EGhostAction::DiveStart && StartMove(ActiveSet, M.FollowUp)) return;

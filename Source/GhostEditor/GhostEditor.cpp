@@ -2,6 +2,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/CoreDelegates.h"
 
+bool BuildGhostArsenal();
+bool BuildGhostGuards();
 bool BuildGhostCameraAssets();
 bool BuildGhostEnemyAssets();
 bool BuildGhostGymAssets();
@@ -15,6 +17,13 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		ArsenalCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildArsenal"),
+			TEXT("Add missing equipment, animations and player loadout assets."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostGuards() && BuildGhostArsenal();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildArsenal %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		EclipseCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildEclipseGym"),
 			TEXT("Create the Eclipse training arena from the project FBX and shader sources."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -48,6 +57,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> ArsenalCommand;
 	TUniquePtr<FAutoConsoleCommand> EclipseCommand;
 	TUniquePtr<FAutoConsoleCommand> BoneCommand;
 	TUniquePtr<FAutoConsoleCommand> UpgradeCommand;

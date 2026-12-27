@@ -18,7 +18,7 @@ UENUM(BlueprintType)
 enum class EGhostCommand : uint8 { None, Light, Heavy, Dodge };
 
 UENUM(BlueprintType)
-enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction };
+enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge };
 
 UENUM(BlueprintType)
 enum class EGhostHitShape : uint8 { Blade, Fist, Impact };
@@ -46,6 +46,8 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FVector OriginOffset = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1")) float Radius = 18;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float Damage = 15;
+	/** Negative uses the defender's standard damage-to-poise ratio. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) float PoiseDamage = -1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Knockback = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float LaunchSpeed = 0;
@@ -89,6 +91,9 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat, meta=(TitleProperty="Next")) TArray<FGhostBranch> Branches;
 	/** Follow on held launcher hit, dive start completion or dive landing. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName FollowUp;
+	/** A charge released early takes this move instead of FollowUp. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName TapMove;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0")) float ApproachGap = 31.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) float BufferSeconds = .2f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) int32 DodgeFrom = -1;
 	/** First frame which can branch to a different weapon's entry move. */
