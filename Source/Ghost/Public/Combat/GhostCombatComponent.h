@@ -124,6 +124,9 @@ private:
 	bool bShootDown = false;
 	float Frame = 0, StunRemaining = 0, FreezeRemaining = 0, HangRemaining = 0;
 	float NormalGravity = 1;
+	UPROPERTY(Transient) TObjectPtr<UCurveFloat> SlideEase;
+	float PushedDistance = 0.f;
+	bool bPursuing = false;
 	uint16 MotionID = 0;
 	uint64 FreezeStarted = 0;
 	double FrozenUntil = 0.;
@@ -141,8 +144,12 @@ private:
 	void SelectTarget(bool bRanged);
 	void QueueCommand(EGhostCommand Command, bool bAutomatic);
 	bool Consume(float From);
-	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false);
+	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false);
 	void BeginStep(const FGhostMoveDefinition& Move);
+	void StopStep();
+	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
+	void PreparePursuit(ACharacter* Previous, float Pushed);
+	void UpdatePursuit();
 	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit);
 	void ApplyPoise(const FGhostHitWindow& Hit);
 	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point, int32 Window);

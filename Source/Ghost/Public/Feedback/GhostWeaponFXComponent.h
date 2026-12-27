@@ -34,8 +34,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<ACharacter> OwnerCharacter;
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Overlay;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> OldOverlay;
 	UPROPERTY(Transient) TArray<TObjectPtr<UPoseableMeshComponent>> Poses;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PoseMaterials;
 	struct FEdge { FVector Base, Tip; float Age; };
@@ -51,7 +49,7 @@ private:
 	UPROPERTY(Transient) FGhostSwingFX Swing;
 	TArray<TWeakObjectPtr<class UNiagaraComponent>> Systems;
 	FVector ArcOrigin, Forward, Side;
-	float ArcAge = -1.f, FlashLeft = 0.f, FlashDuration = 0.f;
+	float ArcAge = -1.f;
 	// Keep the longer perfect-dodge pose separate so later attacks can reuse all three swing poses.
 	static constexpr int32 MaxSwingEchoes = 3;
 	static constexpr int32 PerfectEchoSlot = MaxSwingEchoes;
@@ -65,5 +63,4 @@ private:
 	void SpawnEcho();
 	void UpdatePerfectEcho();
 	void DrawSurface();
-	void RestoreOverlay();
 };

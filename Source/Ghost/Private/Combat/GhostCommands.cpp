@@ -181,5 +181,5 @@ bool UGhostCombatComponent::Consume(float From)
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
 	const bool bCounter = Pending.Technique == T::Counter;
 	Pending = {};
-	return StartMove(Set, Next, bCounter);
+	return StartMove(Set, Next, bCounter, true);
 }

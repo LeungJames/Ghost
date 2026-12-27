@@ -6,6 +6,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
+#include "Feedback/GhostHitFlashComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -44,6 +45,7 @@ AGhostEnemyCharacter::AGhostEnemyCharacter()
 	HitDetection = CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
 	CreateDefaultSubobject<UGhostBoneImpactComponent>(TEXT("BoneImpact"));
 	CreateDefaultSubobject<UGhostWeaponFXComponent>(TEXT("WeaponFX"));
+	CreateDefaultSubobject<UGhostHitFlashComponent>(TEXT("HitFlash"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 }
 

@@ -33,6 +33,7 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (Link.IsNone() || !Find(Link)) Error(ID, TEXT("Missing destination move"));
 	};
 	CheckLink(NAME_None, GroundLight);
+	if (PursuitLimit < 0.f) Error(NAME_None, TEXT("Invalid pursuit limit"));
 	if (CommandTiming.Neutral >= CommandTiming.Engage || CommandTiming.Neutral < 0 || CommandTiming.Engage > 1 ||
 		CommandTiming.DoubleTap <= 0 || CommandTiming.Reverse <= 0 || CommandTiming.ButtonGrace < 0)
 		Error(NAME_None, TEXT("Invalid command timing or stick thresholds"));

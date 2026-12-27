@@ -215,26 +215,6 @@ void UGhostWeaponFXComponent::Impact(const FGhostHitContext& Context, const UGho
 		Systems.RemoveAll([](const auto& Entry){ return !Entry.IsValid(); });
 		if (System) Systems.Add(System);
 	}
-	auto* Receiver = Context.Victim->FindComponentByClass<UGhostWeaponFXComponent>();
-	const auto& Style = Combat->CurrentSet()->Style;
-	if (Receiver && Style.Silhouette && Profile->FlashSeconds > 0)
-	{
-		auto* Mesh = Receiver->OwnerCharacter->GetMesh();
-		if (!Receiver->Overlay) Receiver->Overlay = UMaterialInstanceDynamic::Create(Style.Silhouette, Receiver);
-		if (Mesh->GetOverlayMaterial() != Receiver->Overlay) Receiver->OldOverlay = Mesh->GetOverlayMaterial();
-		Receiver->Overlay->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1,.93f,.76f));
-		Receiver->Overlay->SetScalarParameterValue(TEXT("Opacity"), .82f);
-		Receiver->FlashLeft = Receiver->FlashDuration = Profile->FlashSeconds;
-		Mesh->SetOverlayMaterial(Receiver->Overlay);
-	}
-}
-
-void UGhostWeaponFXComponent::RestoreOverlay()
-{
-	if (Overlay && IsValid(OwnerCharacter) && OwnerCharacter->GetMesh()->GetOverlayMaterial() == Overlay)
-		OwnerCharacter->GetMesh()->SetOverlayMaterial(OldOverlay);
-	OldOverlay = nullptr;
-	FlashLeft = 0;
 }
 
 void UGhostWeaponFXComponent::Reset()
@@ -247,7 +227,6 @@ void UGhostWeaponFXComponent::Reset()
 	Contacts.Reset();
 	if (Surface) Surface->ClearAllMeshSections();
 	bHasGeometry = false;
-	RestoreOverlay();
 }
 
 void UGhostWeaponFXComponent::EndPlay(const EEndPlayReason::Type Reason)
@@ -260,12 +239,6 @@ void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActor
 {
 	Super::TickComponent(Delta, Type, Tick);
 	if (!Combat || !Combat->CurrentSet()) return;
-	if (FlashLeft > 0)
-	{
-		FlashLeft -= Delta;
-		if (FlashLeft <= 0) RestoreOverlay();
-		else Overlay->SetScalarParameterValue(TEXT("Opacity"), .85f * FlashLeft / FlashDuration);
-	}
 	UpdatePerfectEcho();
 	if (bEcho && EchoCount < MaxSwingEchoes && !Combat->IsFrozen() && (EchoCooldown -= Delta) <= 0)
 		SpawnEcho();

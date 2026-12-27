@@ -6,6 +6,7 @@
 
 struct FGhostHitContext;
 struct FGhostBoneImpactSettings;
+struct FGhostResolvedHit;
 class USkeletalMeshComponent;
 
 /** A value-only snapshot passed to parallel pose evaluation. */
@@ -16,6 +17,8 @@ struct FGhostBonePose
 	FVector Weights = FVector::ZeroVector;
 	FVector Axis = FVector::RightVector;
 	float Degrees = 0;
+	FVector LeanAxis = FVector::RightVector;
+	float LeanDegrees = 0;
 };
 
 UCLASS(ClassGroup=Combat, meta=(BlueprintSpawnableComponent))
@@ -23,7 +26,8 @@ class GHOST_API UGhostBoneImpactComponent : public UActorComponent
 {
 	GENERATED_BODY()
 public:
-	void PlayImpact(const FGhostHitContext& Contact, const FGhostBoneImpactSettings& Settings, bool bRecoil);
+	void PlayImpact(const FGhostHitContext& Contact, const FGhostBoneImpactSettings& Settings,
+		bool bRecoil, const FGhostResolvedHit* Resolved = nullptr);
 	void ResetImpact();
 	static FTransform UnshakenHand(const USkeletalMeshComponent* Mesh, FName Bone = TEXT("hand_r"));
 

@@ -20,6 +20,7 @@ public:
 	/** Returns nullptr before moving the character if the caller should use its regular clip and dash. */
 	UAnimMontage* TryPlay(const FGhostMoveDefinition& Move, ACharacter* Target, FVector Direction);
 	void Stop();
+	void CancelApproach();
 	float GetTravelDistance() const { return TravelDistance; }
 	float GetDistanceMoved() const;
 	FVector GetAimDirection() const { return AimDirection; }

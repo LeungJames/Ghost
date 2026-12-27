@@ -27,6 +27,7 @@
 #include "Feedback/GhostClashFeedbackComponent.h"
 #include "Combat/GhostWarpComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
+#include "Feedback/GhostHitFlashComponent.h"
 #include "Training/GhostGymGameMode.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
@@ -45,6 +46,7 @@ AGhostCharacter::AGhostCharacter()
 	CreateDefaultSubobject<UGhostClashFeedbackComponent>(TEXT("ClashFeedback"));
 	CreateDefaultSubobject<UGhostWarpComponent>(TEXT("CombatWarp"));
 	CreateDefaultSubobject<UGhostWeaponFXComponent>(TEXT("WeaponFX"));
+	CreateDefaultSubobject<UGhostHitFlashComponent>(TEXT("HitFlash"));
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
 

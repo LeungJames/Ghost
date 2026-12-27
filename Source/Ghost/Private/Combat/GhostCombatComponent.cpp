@@ -1,6 +1,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Feedback/GhostCombatTime.h"
+#include "Feedback/GhostHitFlashComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Ghost/Ghost.h"
@@ -179,7 +180,7 @@ void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
 	Dash(Heading * FMath::Sign(Move.Distance), Travel, Move.TravelSeconds, Move.StrengthCurve);
 }
 
-bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter)
+bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter, bool bLinkedInput)
 {
 	if (!Set || !Movement || !Health) return false;
 	if (Health->IsDead() && Set->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
@@ -196,6 +197,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		Active->Action == EGhostAction::Rise);
 	const bool bContinueDive = Active && bCounterDive && (Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
+	const float Pushed = bLinkedInput && bConfirmed && !bClashed ? PushedDistance : 0.f;
+	const auto PreviousTarget = Target;
 	FinishMove(true);
 	ActiveSet = Set;
 	if (Equipment)
@@ -203,7 +206,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	++AttackSerial;
 	PresentedWindows.Reset();
 	Playing = *Move;
-	Active = &Playing;
+	Move = Active = &Playing;
 	bClashed = false;
 	Frame = float(Move->StartFrame);
 	bConfirmed = bChase = false;
@@ -214,6 +217,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	{
 		const bool bShot = Kind == EGhostAction::Shoot;
 		SelectTarget(bShot);
+		if (Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
 		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
 		if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
@@ -294,15 +298,9 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 	bPerfectDodge = false;
 	if (Warp) Warp->Stop();
 	if (FX) FX->EndSwing();
-	if (MotionID)
-	{
-		// An interrupted step must not zero the next hit's launch velocity on cleanup.
-		if (auto Step = Movement->GetRootMotionSourceByID(MotionID))
-			Step->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::MaintainLastRootMotionVelocity;
-		Movement->RemoveRootMotionSourceByID(MotionID);
-		MotionID = 0;
-		Movement->Velocity.X = Movement->Velocity.Y = 0;
-	}
+	StopStep();
+	PushedDistance = 0.f;
+	bPursuing = false;
 	auto* Anim = Character->GetMesh()->GetAnimInstance();
 	if (Montage && Anim && !bChain) Anim->Montage_Stop(Blend, Montage);
 	Montage = nullptr;
@@ -421,6 +419,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		return false;
 	ResetDirection();
 	ClearCounter();
+	LastPush = 0.f;
 	Health->TakeHit(Hit.Damage);
 	if (Health->IsDead())
 	{
@@ -440,41 +439,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	}
 	InterruptMove();
 	StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
-	const FVector Away = Attacker ? (Character->GetActorLocation() - Attacker->GetActorLocation()).GetSafeNormal2D()
-		: -Character->GetActorForwardVector();
-	if (Hit.LaunchSpeed > 0)
-	{
-		Movement->SetMovementMode(MOVE_Falling);
-		Movement->Velocity = FVector(0,0,Hit.LaunchSpeed);
-	}
-	else if (Hit.Knockback > 0)
-	{
-		Movement->Velocity = Away * Hit.Knockback;
-		Movement->Velocity.Z = 160;
-		Movement->SetMovementMode(MOVE_Falling);
-	}
-	else
-	{
-		Movement->Velocity.X = Movement->Velocity.Y = 0;
-	}
-	if (MoveSet)
-	{
-		// Use the defender's own default if the requested variation is unavailable.
-		EGhostReactionType Type = Hit.Reaction.Type;
-		if (Movement->IsFalling() && Hit.LaunchSpeed <= 0.f && Hit.Knockback <= 0.f)
-			Type = EGhostReactionType::Air;
-		const FName* Mapped = MoveSet->Reactions.Moves.Find(Type);
-		const auto* Move = Mapped ? MoveSet->Find(*Mapped) : nullptr;
-		if (!Move || Move->Action != EGhostAction::Reaction)
-			Move = MoveSet->Find(Movement->IsFalling() ? MoveSet->AirHit : MoveSet->GroundHit);
-		const bool bReacting = Move && Move->Action == EGhostAction::Reaction && TryStartMove(Move->ID);
-		if (bReacting && Movement->IsMovingOnGround() && Hit.Reaction.PushDistance > 0.f)
-		{
-			// Own the step through this reaction so interruption, death and gym reset all remove it.
-			Character->ConsumeMovementInputVector();
-			Dash(Away, Hit.Reaction.PushDistance, Hit.Reaction.PushSeconds, nullptr);
-		}
-	}
+	ResolveReaction(Attacker, Hit, Contact);
 	OnReceivedHit.Broadcast(Attacker, Hit.Damage);
 	Freeze(Hit.HitStop);
 	return true;
@@ -513,15 +478,19 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	Resolved.bFirstInWindow = !PresentedWindows.Contains(Contact.HitIndex);
 	PresentedWindows.Add(Contact.HitIndex);
 	LastWindow = Victim->LastWindow = Contact.HitIndex;
-	LastPush = Victim->LastPush = Resolved.bArmored ? 0.f : Hit.Reaction.PushDistance;
+	LastPush = Victim->LastPush;
+	if (Active->Action == EGhostAction::Strike && !Active->bAir && Target.Get() == Other)
+		PushedDistance += LastPush;
 	if (Hit.Impact)
 	{
 		const auto* Tuning = Hit.Impact->BoneImpactOverrides.Find(Contact.MoveID);
 		const auto& Settings = Tuning ? *Tuning : Hit.Impact->BoneImpact;
-		if (Victim->BoneImpact) Victim->BoneImpact->PlayImpact(Contact, Settings, false);
-		if (BoneImpact) BoneImpact->PlayImpact(Contact, Settings, true);
+		if (Victim->BoneImpact) Victim->BoneImpact->PlayImpact(Contact, Settings, false, &Resolved);
+		if (BoneImpact) BoneImpact->PlayImpact(Contact, Settings, true, &Resolved);
+		if (auto* Flash = Other->FindComponentByClass<UGhostHitFlashComponent>())
+			Flash->Flash(Resolved, *Hit.Impact, ActiveSet->Style.Silhouette);
+		if (FX) FX->Impact(Contact, Hit.Impact);
 	}
-	if (FX && Hit.Impact) FX->Impact(Contact, Hit.Impact);
 	OnContact.Broadcast(Contact);
 	OnNativeContact.Broadcast(Contact);
 	if (!Active || Montage.Get() != SourceMontage) return true;
@@ -568,6 +537,7 @@ void UGhostCombatComponent::TickMove(float Delta)
 	const auto& M = *Active;
 	const float From = Frame;
 	Frame = Anim->Montage_GetPosition(Montage) * M.FPS();
+	UpdatePursuit();
 	const float StepFrame = M.StartFrame + M.TravelDelay * M.FPS() * M.Rate;
 	if (M.TravelDelay > 0.f && From < StepFrame && Frame >= StepFrame) BeginStep(M);
 	if (M.DrawFrame >= 0 && From < M.DrawFrame && Frame >= M.DrawFrame) SetDrawn(true);

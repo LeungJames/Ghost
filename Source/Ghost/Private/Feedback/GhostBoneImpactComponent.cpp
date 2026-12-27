@@ -1,4 +1,5 @@
 #include "Feedback/GhostBoneImpactComponent.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Ghost/Ghost.h"
 #include "Animation/GhostBoneAnimInstance.h"
 #include "Combat/GhostCombatComponent.h"
@@ -72,7 +73,7 @@ FTransform UGhostBoneImpactComponent::UnshakenHand(const USkeletalMeshComponent*
 }
 
 void UGhostBoneImpactComponent::PlayImpact(const FGhostHitContext& Contact,
-	const FGhostBoneImpactSettings& Settings, bool bRecoil)
+	const FGhostBoneImpactSettings& Settings, bool bRecoil, const FGhostResolvedHit* Resolved)
 {
 	ResetImpact();
 	if (!GhostBoneImpact::Enabled.GetValueOnGameThread() || !Mesh || Mesh->GetDisablePostProcessBlueprint()
@@ -93,6 +94,20 @@ void UGhostBoneImpactComponent::PlayImpact(const FGhostHitContext& Contact,
 	Pulse.Axis = Mesh->GetComponentQuat().UnrotateVector(Axis);
 	Duration = FMath::Min(Settings.Duration, .4f);
 	Rebound = FMath::Clamp(Settings.ReboundRatio, 0.f, .6f);
+	if (Resolved && !bRecoil && !Resolved->bKilled && Resolved->Cue.Weapon != EGhostWeaponFeel::Gun)
+	{
+		// A second, broader response stays above the pelvis. Super armor keeps
+		// its current montage, weapon sweep, root trajectory and movement state.
+		const auto& Cue = Resolved->Cue;
+		const bool bHeavy = Cue.bHeavy || Cue.bSlam || Cue.bCharged || Cue.bCounter || Resolved->bBrokePoise;
+		const float Weight = FMath::Clamp(Cue.Strength, .5f, 1.4f) * (Cue.bRapid ? .65f : 1.f);
+		const float Limit = Resolved->bArmored ? 5.f : 10.f;
+		const FVector Away = Contact.AttackDirection.GetSafeNormal2D(UE_SMALL_NUMBER, -GetOwner()->GetActorForwardVector());
+		Pulse.LeanAxis = Mesh->GetComponentQuat().UnrotateVector(FVector::CrossProduct(FVector::UpVector, Away));
+		Pulse.LeanDegrees = FMath::Min(Limit, (bHeavy ? 7.f : 3.5f) * Weight);
+		Pulse.Degrees = FMath::Min(Resolved->bArmored ? 8.f : 20.f, Pulse.Degrees * Weight);
+		Duration = FMath::Max(Duration, FMath::Min(.35f, Cue.Stop + (bHeavy ? .125f : .085f)));
+	}
 	Started = GetWorld()->GetTimeSeconds();
 }
 
@@ -104,12 +119,13 @@ bool UGhostBoneImpactComponent::Sample(FGhostBonePose& Pose)
 	if (!GhostBoneImpact::Enabled.GetValueOnGameThread() || T >= 1.f || T < 0.f)
 	{
 		ResetImpact();
-		Pose.Degrees = 0;
+		Pose.Degrees = Pose.LeanDegrees = 0;
 		return true;
 	}
 	// Full force on contact, one short counter-rotation, then settle exactly at zero.
 	Pose.Degrees *= T < .62f ? FMath::Lerp(1.f, -Rebound, FMath::SmoothStep(.08f, .62f, T))
 		: FMath::Lerp(-Rebound, 0.f, FMath::SmoothStep(.62f, 1.f, T));
+	Pose.LeanDegrees *= 1.f - FMath::SmoothStep(.18f, 1.f, T);
 	return true;
 }
 

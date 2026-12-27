@@ -32,14 +32,16 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 	{
 		// Preserve the graph's linked input, curves and custom attributes.
 		EvaluateAnimationNode(Output);
-		if (!bSampled || FMath::IsNearlyZero(Snapshot.Degrees)) return true;
+		if (!bSampled || (FMath::IsNearlyZero(Snapshot.Degrees) && FMath::IsNearlyZero(Snapshot.LeanDegrees))) return true;
 		auto& Pose = Output.Pose;
 		const FBoneContainer& Bones = Pose.GetBoneContainer();
 		auto Resolve = [&Bones](FName Name)
 		{
 			return Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Bones.GetPoseBoneIndexForBoneName(Name)));
 		};
-		static const FName Contacts[] = {TEXT("hand_r"), TEXT("hand_l"), TEXT("foot_r"), TEXT("foot_l")};
+		// Gameplay samples original limbs even when cosmetic torque affects the whole upper body.
+		static const FName Contacts[] = {TEXT("hand_r"), TEXT("hand_l"), TEXT("foot_r"), TEXT("foot_l"),
+			TEXT("calf_l"), TEXT("calf_r"), TEXT("lowerarm_l"), TEXT("lowerarm_r")};
 		for (FName Name : Contacts)
 		{
 			const auto Joint = Resolve(Name);
@@ -48,19 +50,23 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 
 		// Convert the component-space impulse to each joint's parent space.
 		// Traverse from proximal to distal, always starting from the fresh input.
-		for (int32 I = 0; I < 3; ++I)
+		auto Rotate = [&](FName JointName, FVector Axis, float Angle)
 		{
-			if (Snapshot.Weights[I] <= 0) continue;
-			const auto Joint = Resolve(Snapshot.Joints[I]);
-			if (!Joint.IsValid()) continue;
+			if (FMath::IsNearlyZero(Angle)) return;
+			const auto Joint = Resolve(JointName);
+			if (!Joint.IsValid()) return;
 			const auto Parent = Pose.GetParentBoneIndex(Joint);
-			if (!Parent.IsValid()) continue;
-			const FVector LocalAxis = ComponentSpace(Pose, Parent).GetRotation().UnrotateVector(Snapshot.Axis);
-			const float Angle = Snapshot.Degrees * Snapshot.Weights[I];
+			if (!Parent.IsValid()) return;
+			const FVector LocalAxis = ComponentSpace(Pose, Parent).GetRotation().UnrotateVector(Axis);
 			auto& Bone = Pose[Joint];
 			Bone.SetRotation((FQuat(LocalAxis, FMath::DegreesToRadians(Angle)) * Bone.GetRotation()).GetNormalized());
 			Applied += Angle;
-		}
+		};
+		Rotate(TEXT("spine_01"), Snapshot.LeanAxis, .25f * Snapshot.LeanDegrees);
+		Rotate(TEXT("spine_03"), Snapshot.LeanAxis, .45f * Snapshot.LeanDegrees);
+		Rotate(TEXT("spine_05"), Snapshot.LeanAxis, .30f * Snapshot.LeanDegrees);
+		for (int32 I = 0; I < 3; ++I)
+			Rotate(Snapshot.Joints[I], Snapshot.Axis, Snapshot.Degrees * Snapshot.Weights[I]);
 		return true;
 	}
 

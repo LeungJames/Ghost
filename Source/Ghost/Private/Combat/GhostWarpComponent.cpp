@@ -147,6 +147,13 @@ void UGhostWarpComponent::SetDestination(ACharacter& Fighter, float Remaining)
 	AddOrUpdateWarpTargetFromLocation(GhostWarp::TargetName, Destination);
 }
 
+void UGhostWarpComponent::CancelApproach()
+{
+	if (!AttackMontage.IsValid()) return;
+	Focus.Reset();
+	SetDestination(*CastChecked<ACharacter>(GetOwner()), 0.f);
+}
+
 void UGhostWarpComponent::Stop()
 {
 	if (AimDirection.IsNearlyZero() && !Instance.IsValid()) return;

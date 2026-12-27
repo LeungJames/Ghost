@@ -4,6 +4,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostTargetingComponent.h"
+#include "Feedback/GhostBoneImpactComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
@@ -90,7 +91,7 @@ bool FGhostRangedAttack::Fire(ACharacter* Owner, ACharacter* Target, const FGhos
 	Out = {};
 	if (!IsValid(Owner) || !Owner->GetWorld() || !Owner->GetMesh() || !Owner->GetMesh()->DoesSocketExist(Hit.Bone))
 		return false;
-	const FVector Muzzle = Owner->GetMesh()->GetSocketTransform(Hit.Bone).TransformPosition(Hit.OriginOffset);
+	const FVector Muzzle = UGhostBoneImpactComponent::UnshakenHand(Owner->GetMesh(), Hit.Bone).TransformPosition(Hit.OriginOffset);
 	const FVector Chest = UGhostTargetingComponent::AimPoint(*Owner);
 	const FVector Forward = Owner->GetControlRotation().Vector();
 	const auto* Health = IsValid(Target) ? Target->FindComponentByClass<UGhostHealthComponent>() : nullptr;
