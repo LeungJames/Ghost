@@ -39,6 +39,7 @@
 #include "Feedback/GhostHitFlashComponent.h"
 #include "Training/GhostGymGameMode.h"
 #include "Training/GhostEncoreComponent.h"
+#include "Training/GhostCombatRecorder.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
 
@@ -46,6 +47,7 @@ AGhostCharacter::AGhostCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
+	CreateDefaultSubobject<UGhostCombatRecorder>(TEXT("PracticeRecorder"));
 	CreateDefaultSubobject<UGhostEncoreComponent>(TEXT("Encore"));
 	CreateDefaultSubobject<UGhostBladeHeatComponent>(TEXT("BladeHeat"));
 	CreateDefaultSubobject<UGhostGrappleComponent>(TEXT("Grapple"));

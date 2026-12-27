@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatProjectile.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 
@@ -168,6 +169,7 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 		if (Party && Party->TryAssist(*Source, C, true, Fraction))
 		{
 			if (!IsValid(this) || !Caster.IsValid() || !IsValid(Source->Character)) return false;
+			UGhostCombatRecorder::Resolve(*Source,Serial,Window,Fraction,EGhostRead::Assist);
 			// Reverse the original projectile, keeping its remaining travel subject to cover.
 			bReflected = bPlayer = true;
 			Caster = Victim;
@@ -192,7 +194,11 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 		}
 	}
 	const uint32 SourceReset = Source->ResetSerial, VictimReset = Victim->ResetSerial;
-	if (!Source->ApplyHit(C, Hit, Serial, bFirst, false, Fraction)) return false;
+	const bool bApplied = Source->ApplyHit(C, Hit, Serial, bFirst, false, Fraction);
+	if (!bPlayer && SourceReset==Source->ResetSerial && VictimReset==Victim->ResetSerial)
+		UGhostCombatRecorder::Resolve(*Source,Serial,Window,State==EState::Flying ? Fraction : 1.f,
+			bApplied ? EGhostRead::Hit : EGhostRead::Evade);
+	if (!bApplied) return false;
 	// A hit subscriber can reset the encounter while ApplyHit broadcasts.
 	if (!IsValid(this) || !IsValid(Source) || !IsValid(Victim) ||
 		Source->ResetSerial != SourceReset || Victim->ResetSerial != VictimReset) return true;

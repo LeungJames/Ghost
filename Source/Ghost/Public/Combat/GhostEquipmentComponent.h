@@ -30,6 +30,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Equipment) TObjectPtr<UGhostLoadoutDataAsset> Loadout;
 	void Initialize(UGhostMoveSetDataAsset* InPrimary);
 	void Cycle(int32 Direction = 1);
+	int32 SlotIndex() const { return SelectedIndex; }
 	int32 SlotCount() const { return Slots.Num(); }
 	const UGhostMoveSetDataAsset* Neighbor(int32 Direction) const;
 	bool HasQueuedChange() const { return bQueuedChange; }

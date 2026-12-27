@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
@@ -103,6 +104,12 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 	const bool bEligible = bAttack && Character && Character->IsPlayerControlled() && Movement && SelectedSet() && (Active || !IsBusy()) &&
 		!UGhostExecutionComponent::Occupied(Character) && !IsStunned() && !IsFrozen() && !CanCounter() &&
 		!bShootDown && (Command != EGhostCommand::Heavy || !bHeavyDown) && FGhostThreat::CanPress(Active,Frame);
+	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
+	{
+		const FName Key = Command == EGhostCommand::Light ? TEXT("X") : Command == EGhostCommand::Heavy ? TEXT("Y") :
+			Command == EGhostCommand::Dodge ? TEXT("SHIFT") : Command == EGhostCommand::Launch ? TEXT("CTRL") : TEXT("F");
+		Recorder->Edge(Key,!bAttack || bEligible,Command == EGhostCommand::Heavy && bHeavyDown);
+	}
 	const uint32 BeforeReset = ResetSerial;
 	QueueCommand(Command, false);
 	if (bEligible && BeforeReset == ResetSerial && !IsStunned() && !(Active && Active->bUninterruptible))

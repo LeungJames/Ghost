@@ -1,4 +1,5 @@
 #include "Combat/GhostPartyComponent.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 
@@ -111,6 +112,8 @@ void UGhostPartyComponent::SetFighter(bool bToMage)
 
 bool UGhostPartyComponent::TrySwitch()
 {
+	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
+		Recorder->Edge(TEXT("E"),!IsSwitching() && Combat && !Combat->IsStunned(),false,Cooldown());
 	if (bChanging || UGhostExecutionComponent::Occupied(Hero) || !Profile || !Profile->Mage || !Combat || !Combat->MoveSet || !Combat->Equipment ||
 		!Hero->IsPlayerControlled() || Combat->IsStunned() || IsSwitching() || Cooldown() > 0.f) return false;
 	auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>();

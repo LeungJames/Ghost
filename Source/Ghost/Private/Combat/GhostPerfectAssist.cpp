@@ -1,4 +1,5 @@
 #include "Combat/GhostPartyComponent.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostThreat.h"
 
 #include "Animation/AnimSequence.h"
@@ -103,6 +104,7 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	if (!Combat->StartMove(Set, ID, false, false, Enemy.Character)) return false;
 	// A reset raised by a move-start subscriber invalidates the original collision too.
 	if (Combat->ResetSerial != Serial || Enemy.ResetSerial != EnemySerial || Combat->CurrentMove() != ID) return true;
+	if (!bProjectile) UGhostCombatRecorder::Resolve(Enemy,Enemy.AttackSerial,Contact.HitIndex,ContactTime,EGhostRead::Assist);
 	AssistedAt = Now;
 	ReadyAt = SwitchedAt + Profile->AssistCooldown;
 	if (!bProjectile)

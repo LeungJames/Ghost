@@ -1,4 +1,5 @@
 #include "Combat/GhostClashSubsystem.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostThreat.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
@@ -176,10 +177,16 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 			Party && Party->TryAssist(*Source, Event.Contact, false, Event.Time)) continue;
 		if (Event.Guard != INDEX_NONE && GuardWindow(Event) == Event.Guard)
 		{
+			UGhostCombatRecorder::Resolve(*Source,Source->AttackSerial,HitIndex,Event.Time,
+				Event.Guard == FGhostThreat::InstantGuard ? EGhostRead::Meet : EGhostRead::Clash);
 			Victim->PerfectClash(*Source, Event.Contact, Event.Point, Event.Guard);
 			continue;
 		}
-		if (Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time) && LiveMove(Event.Move))
+		const uint32 Attack = Source->AttackSerial;
+		const bool bApplied = Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time);
+		if (Victim->ResetSerial == Event.ResetSerial)
+			UGhostCombatRecorder::Resolve(*Source,Attack,HitIndex,Event.Time,bApplied ? EGhostRead::Hit : EGhostRead::Evade);
+		if (bApplied && LiveMove(Event.Move))
 		{
 			Source->Trace->MarkResolved(HitIndex, Victim->Character);
 			if (Hit.Shape == EGhostHitShape::OrbitBlade)

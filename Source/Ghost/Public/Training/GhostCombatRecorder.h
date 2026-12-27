@@ -1,0 +1,74 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "GhostCombatRecorder.generated.h"
+
+class AGhostEnemyCharacter;
+class UGhostCombatComponent;
+
+enum class EGhostRead : uint8 { Hit, Clash, Meet, Dodge, Assist, Miss, Evade };
+struct GHOST_API FGhostExchange
+{
+	FName Move;
+	int32 Window = INDEX_NONE;
+	float Distance = 0.f, Angle = 0.f;
+	float ErrorMs = 0.f;
+	bool bTimed = false, bSuccess = false;
+	FString Reason;
+	double At = 0.;
+	bool bMage = false;
+	int32 WeaponIndex = 0;
+	TSubclassOf<AGhostEnemyCharacter> EnemyClass;
+	EGhostRead Result = EGhostRead::Miss;
+	float LeadMs = 0.f, LimitMs = 0.f, Facing = 0.f;
+	float ActiveMs = 0.f, StartMs = 0.f;
+	// Time relative to contact. A missing montage sample is deliberately left blank.
+	float ActiveBeginMs = 0.f, PlayerBeginMs = 0.f, PlayerActiveMs = 0.f;
+	bool bHasEdge = false;
+	FName Response;
+};
+struct FGhostPracticeInput
+{
+	FName Key;
+	double At = 0.;
+	uint64 Frame = 0;
+	bool bEligible = false, bHeld = false;
+	float Cooldown = 0.f;
+};
+DECLARE_MULTICAST_DELEGATE_OneParam(FGhostExchangeEvent,const FGhostExchange&);
+
+UCLASS()
+class GHOST_API UGhostCombatRecorder final : public UActorComponent
+{
+	GENERATED_BODY()
+public:
+	UGhostCombatRecorder();
+	const TArray<FGhostExchange>& Recent() const { return Exchanges; }
+	const TArray<FGhostPracticeInput>& Inputs() const { return Edges; }
+	FGhostExchangeEvent OnExchange;
+	void Edge(FName Key, bool bEligible=true, bool bHeld=false, float Cooldown=0.f);
+	void ResetInputs();
+	static void BeginAttack(UGhostCombatComponent& Enemy);
+	static void EndAttack(UGhostCombatComponent& Enemy);
+	static void Resolve(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
+		EGhostRead Outcome,float ForecastSeconds=0.f,float DodgeLimit=0.f);
+protected:
+	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
+private:
+	struct FAttack
+	{
+		TWeakObjectPtr<UGhostCombatComponent> Enemy;
+		uint32 Serial;
+		double Start;
+		FGhostExchange Setup;
+		TSet<int32> Spent;
+		TWeakObjectPtr<UGhostMoveSetDataAsset> Set;
+	};
+	TArray<FAttack> Attacks;
+	TArray<FGhostPracticeInput> Edges;
+	TArray<FGhostExchange> Exchanges;
+	double ResetAt = -1.;
+	static UGhostCombatRecorder* Find(UGhostCombatComponent& Enemy);
+	void Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit);
+};

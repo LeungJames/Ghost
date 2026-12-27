@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
@@ -172,6 +173,8 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 				if (!Source->Telegraph.IsValid() || !Source->Telegraph->WouldBlast(*Character)) continue;
 			}
 			else if (!Source->Trace->WouldHit(*Source->CurrentSet(), Move, Index, CurrentFrame, *Character)) continue;
+			UGhostCombatRecorder::Resolve(*Source,Source->AttackSerial,Index,1.f,EGhostRead::Dodge,
+				(H.Start-CurrentFrame)/PlaybackFPS,Settings.WindowSeconds);
 			Source->Trace->MarkResolved(Index, Character);
 			bEvaded = true;
 			if (H.Threat == EGhostThreatType::Red)
@@ -353,6 +356,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (FX) FX->Start(*Move, bWarped ? Warp->GetTravelDistance() : Move->Distance,
 		bPerfectDodge ? &Set->PerfectDodge : nullptr);
 	Telegraph = Set->bBriar ? nullptr : AGhostCombatProjectile::Windup(*this);
+	UGhostCombatRecorder::BeginAttack(*this);
 	OnMoveStarted.Broadcast(ID);
 	if (bPerfectDodge) OnPerfectDodge.Broadcast();
 	return true;
@@ -419,6 +423,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>()) Recorder->ResetInputs();
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Reset();
 	if (auto* Briar = GetOwner()->FindComponentByClass<UGhostBriarComponent>()) Briar->Reset();
 	if (Chain) Chain->Reset();
@@ -798,6 +803,7 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 	}
 	if (Frame >= M.EndFrame && M.Action != EGhostAction::DiveLoop)
 	{
+		UGhostCombatRecorder::EndAttack(*this);
 		if (M.Action == EGhostAction::Reaction && !M.FollowUp.IsNone() && StartMove(ActiveSet,M.FollowUp)) return;
 		if (M.Action == EGhostAction::DiveStart && StartMove(ActiveSet, M.FollowUp)) return;
 		FinishMove(false);
