@@ -39,6 +39,7 @@ Content/Collections/
 *.xcworkspace/
 
 # Local files, captures and helper scripts
+/Doc/
 *.log
 *.tmp
 *.bak

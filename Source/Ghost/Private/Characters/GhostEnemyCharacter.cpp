@@ -1,0 +1,66 @@
+#include "Characters/GhostEnemyCharacter.h"
+
+#include "Combat/GhostCombatComponent.h"
+#include "Feedback/GhostBoneImpactComponent.h"
+#include "AI/GhostEnemyAIController.h"
+#include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostHitDetectionComponent.h"
+#include "Feedback/GhostWeaponFXComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "UObject/ConstructorHelpers.h"
+
+AGhostEnemyCharacter::AGhostEnemyCharacter()
+{
+	AIControllerClass = AGhostEnemyAIController::StaticClass();
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	bUseControllerRotationYaw = false;
+	GetCapsuleComponent()->InitCapsuleSize(35.f, 90.f);
+
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->bOrientRotationToMovement = true;
+	Movement->RotationRate = FRotator(0.f, 600.f, 0.f);
+	Movement->MaxWalkSpeed = 300.f;
+	// ABP_Unarmed tests acceleration as well as speed before entering locomotion.
+	Movement->GetNavMovementProperties()->bUseAccelerationForPaths = true;
+
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Manny(
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"));
+	static ConstructorHelpers::FClassFinder<UAnimInstance> Unarmed(
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed"));
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -90.f), FRotator(0.f, -90.f, 0.f));
+	GetMesh()->SetSkeletalMesh(Manny.Object);
+	GetMesh()->SetAnimInstanceClass(Unarmed.Class);
+
+	Health = CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
+	Health->MaxHealth = 300.f;
+	HitDetection = CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
+	CreateDefaultSubobject<UGhostBoneImpactComponent>(TEXT("BoneImpact"));
+	CreateDefaultSubobject<UGhostWeaponFXComponent>(TEXT("WeaponFX"));
+	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
+}
+
+void AGhostEnemyCharacter::SetPassive(bool bNewPassive)
+{
+	if (bPassive == bNewPassive)
+	{
+		return;
+	}
+	bPassive = bNewPassive;
+	if (bPassive && Combat->CurrentMove() == TEXT("Enemy.Punch"))
+	{
+		Combat->InterruptMove();
+	}
+	ResetAI();
+}
+
+void AGhostEnemyCharacter::ResetAI()
+{
+	if (AGhostEnemyAIController* AI = Cast<AGhostEnemyAIController>(GetController()))
+	{
+		AI->ResetBehavior();
+	}
+}
