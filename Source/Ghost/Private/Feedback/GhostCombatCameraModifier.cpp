@@ -131,7 +131,7 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	if (bInk && (Hit.bFirstInWindow || Hit.bBrokePoise))
 	{
 		InkAt = Now;
-		Accent = bFist || bReceived || Cue.Tint.R > Cue.Tint.B
+		Accent = Cue.Weapon == EGhostWeaponFeel::Orbit ? FLinearColor(.61f,.17f,1.f) : bFist || bReceived || Cue.Tint.R > Cue.Tint.B
 			? FLinearColor(1.f,.055f,.032f) : FLinearColor(.08f,.72f,1.f);
 	}
 	if (bInk || (bPower && !bGun))
@@ -169,6 +169,15 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 		if (Kind < EBeat::Break) Impact.Delay = .033f;
 		Peak.Travel.X = bPower ? 7. : 2.;
 		Peak.Tilt.Pitch = bPower ? .36 : .12;
+	}
+	else if (Cue.Weapon == EGhostWeaponFeel::Orbit)
+	{
+		const bool bReturn = Cue.Stop >= .06f || bPower;
+		const double Sweep = CameraOwner->GetCameraRotation().UnrotateVector(Contact.SlashDirection).Y;
+		Peak.Travel = FVector(bPower ? 31. : bReturn ? 19. : -4., Sweep * (bReturn ? 12. : 6.), bPower ? -5. : 0.);
+		Peak.Tilt = FRotator(bReturn ? -.82 : .28, Sweep*.86, Sweep*(bReturn ? 1.32 : .63));
+		Impact.Frequency = bReturn ? 58.f : 112.f;
+		Impact.bRebound = bReturn;
 	}
 	else if (bFist)
 	{

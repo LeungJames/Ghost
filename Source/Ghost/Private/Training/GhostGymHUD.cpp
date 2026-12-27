@@ -2,6 +2,7 @@
 #include "AI/GhostHordeDirector.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostPartyComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
@@ -89,6 +90,17 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 	const FString Ready = Party->IsSwitching() ? FString(TEXT("...")) :
 		Wait > .01f ? FString::Printf(TEXT("%.1fs"),Wait) : FString(TEXT("READY"));
 	Label(Ready,Left+318,Top+11,13,Wait > .01f ? FLinearColor::White : Standby,1);
+	if (bMage)
+	{
+		const auto* Blades = Player.FindComponentByClass<UGhostOrbitBladeComponent>();
+		if (Blades && Blades->HasAnchor())
+		{
+			const float LeftSeconds = Blades->TimeLeft();
+			DrawRect(Ink,Left*Unit,(Top+26.f)*Unit,194.f*Unit,22.f*Unit);
+			Label(TEXT("RMB / Y    Recall"), Left+10,Top+37,14,Violet);
+			Label(FString::Printf(TEXT("%.1fs"),LeftSeconds), Left+186,Top+37,14,LeftSeconds<.5f ? Amber : Violet,1);
+		}
+	}
 	const float Age = Party->AssistAge();
 	if (Age >= 0.f && Age < 1.f)
 	{

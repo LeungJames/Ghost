@@ -18,6 +18,7 @@ public:
 	UGhostOrbitBladeComponent();
 	void Equip(UGhostBladeTrajectoryProfile* NewProfile);
 	void ResetBlades();
+	bool IsRecalling() const;
 	void LeaveFighter();
 	void ResolveDetached(const FGhostHitContext& Contact, uint32 Serial);
 	void Confirm(const FGhostHitContext& Contact, const FGhostHitWindow& Cut);
@@ -35,6 +36,7 @@ protected:
 private:
 	UPROPERTY(Transient) TObjectPtr<UGhostBladeTrajectoryProfile> Profile;
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> OwnerCombat;
+	UPROPERTY(Transient) TObjectPtr<class UGhostMoonFXComponent> FX;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Meshes;
 	struct FPass
 	{

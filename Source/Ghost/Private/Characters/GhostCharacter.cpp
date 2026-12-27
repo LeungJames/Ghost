@@ -21,6 +21,7 @@
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Feedback/GhostMoonFXComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
@@ -40,6 +41,7 @@ AGhostCharacter::AGhostCharacter()
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
+	CreateDefaultSubobject<UGhostMoonFXComponent>(TEXT("MoonFX"));
 	CreateDefaultSubobject<UGhostOrbitBladeComponent>(TEXT("OrbitBlades"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
@@ -258,7 +260,16 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 	{
 		const FRotator YawRotation = Targeting->MovementRotation();
 		CombatDirection = YawRotation.RotateVector(FVector(Forward, Right, 0)).GetSafeNormal2D();
-		if (Combat->IsBusy()) return;
+		if (Combat->IsBusy())
+		{
+			// A planted cut can recover into locomotion without losing its late branches.
+			const auto* Set = Combat->CurrentSet();
+			const auto* Move = Set && Set->OrbitProfile ? Set->Find(Combat->CurrentMove()) : nullptr;
+			if (!Move || Move->Action != EGhostAction::Strike || Move->bUninterruptible ||
+				Move->LinkFrom < 0 || Combat->GetFrame() < Move->LinkFrom || Combat->IsFrozen() || Combat->IsStunned()) return;
+			const auto* Orbit = FindComponentByClass<UGhostOrbitBladeComponent>();
+			if (!Orbit || !Orbit->HasAnchor()) return;
+		}
 		// Select the gait before movement and animation tick on the first input frame.
 		GetCharacterMovement()->MaxWalkSpeed = IsWalkingSlowly() ? WalkSpeed : RunSpeed;
 		// get forward vector

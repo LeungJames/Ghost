@@ -5,6 +5,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "ProceduralMeshComponent.h"
 
 UGhostGravityMarkComponent::UGhostGravityMarkComponent()
 {
@@ -27,6 +28,7 @@ bool UGhostGravityMarkComponent::MarkedBy(const UGhostCombatComponent& Source) c
 
 void UGhostGravityMarkComponent::Clear()
 {
+	if (Ring) Ring->SetVisibility(false);
 	Caster.Reset();
 	Pull = FVector::ZeroVector;
 	Expires = 0.;
@@ -43,6 +45,7 @@ void UGhostGravityMarkComponent::TickComponent(float Delta, ELevelTick Type, FAc
 		Clear();
 		return;
 	}
+	DrawMark();
 	if (!Pull.IsNearlyZero())
 	{
 		if (Enemy->Combat->IsFrozen()) return;

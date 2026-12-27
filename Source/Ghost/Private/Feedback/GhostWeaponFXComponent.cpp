@@ -331,6 +331,9 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	using namespace GhostWeaponVisuals;
 	PlayImpact(Hit, Profile);
 	if (!Visuals) return;
+	// The moon blades own their violet contact layer. Keep the generic armor shatter.
+	if (Hit.Cue.Weapon == EGhostWeaponFeel::Orbit && !Hit.bBrokePoise && !Hit.bKilled &&
+		!Hit.Cue.bSlam && !Hit.Cue.bCounter && Hit.Cue.Stop > 0.f) return;
 	const auto& C = Hit.Contact;
 	const auto& Cue = Hit.Cue;
 	auto& B = Push<10>(Visuals->Bursts);

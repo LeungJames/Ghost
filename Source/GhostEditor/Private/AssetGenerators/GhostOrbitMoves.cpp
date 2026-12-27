@@ -324,7 +324,7 @@ static void Dives(FTree& Tree)
 			M->Distance = Distance;
 			M->TravelSeconds = .135f;
 			M->Effects.bEcho = bMeteor;
-			Tree.Blade(*M, bMeteor ? Path::Crush : Path::Recall, 16, 20, Slash, 5, Tree.FX.Recall, !bCounter);
+			Tree.Blade(*M, bMeteor ? Path::Crush : Path::Recall, 16, 20, Slash, 5, Tree.FX.Recall, !bCounter).bCanClash = !bCounter;
 		}
 		if (auto* M = Tree.Move(Loop, Clip, 23, 31, -1, .34f, E::DiveLoop, true))
 		{

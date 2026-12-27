@@ -112,11 +112,14 @@ bool UGhostPartyComponent::TrySwitch()
 {
 	if (bChanging || UGhostExecutionComponent::Occupied(Hero) || !Profile || !Profile->Mage || !Combat || !Combat->MoveSet || !Combat->Equipment ||
 		!Hero->IsPlayerControlled() || Combat->IsStunned() || IsSwitching() || Cooldown() > 0.f) return false;
+	auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>();
 	if (const auto* M = Combat->Active)
 	{
 		using E = EGhostAction;
+		// The airborne recall precedes the plunge. Only the live pass can be handed off.
+		if (M->Action == E::DiveStart && (Combat->bCounterDive || !Orbit || !Orbit->IsRecalling())) return false;
 		if (M->bUninterruptible || M->Action == E::Reaction || M->Action == E::Dodge ||
-			M->Action == E::DiveStart || M->Action == E::DiveLoop || M->Action == E::Rise) return false;
+			M->Action == E::DiveLoop || M->Action == E::Rise) return false;
 	}
 	TGuardValue<bool> Guard(bChanging, true);
 	const uint32 Serial = Combat->ResetSerial;
@@ -125,7 +128,7 @@ bool UGhostPartyComponent::TrySwitch()
 	ReadyAt = SwitchedAt + Profile->SwitchCooldown;
 	ChooseSide();
 	if (GetNetMode() != NM_DedicatedServer) Outgoing.Capture(*Hero);
-	if (auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->LeaveFighter();
+	if (Orbit) Orbit->LeaveFighter();
 	ReleaseMove();
 	if (Combat->ResetSerial != Serial || Combat->IsStunned())
 	{

@@ -22,6 +22,8 @@ public:
 protected:
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 private:
+	void DrawMark();
+	UPROPERTY(Transient) TObjectPtr<class UProceduralMeshComponent> Ring;
 	TWeakObjectPtr<UGhostCombatComponent> Caster;
 	uint32 SourceReset = 0;
 	double Expires = 0.;

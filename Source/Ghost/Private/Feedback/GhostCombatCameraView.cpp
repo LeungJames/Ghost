@@ -8,6 +8,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostPartyComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Engine/Scene.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -99,6 +100,19 @@ void UGhostCombatCameraModifier::UpdateFraming(double Now, float BossVisibility)
 			Target.Travel.X = -13;
 			Target.Tilt.Pitch = Target.Travel.Z * .056;
 			Target.Lens = 2.f;
+		}
+	}
+
+	// Widen along the planted blades' separation without steering the player or the lock.
+	if (Set && Set->OrbitProfile && Impact.Kind < EBeat::Heavy)
+	{
+		const auto* Blades = Hero->FindComponentByClass<UGhostOrbitBladeComponent>();
+		if (Blades && Blades->HasAnchor())
+		{
+			const FVector Center = (Blades->Anchor(0)+Blades->Anchor(1))*.5;
+			const float Weight = FMath::SmoothStep(155.f,520.f,float(FVector::Dist(Center,Hero->GetActorLocation())));
+			Target.Travel.X -= Weight*35.f;
+			Target.Lens += Weight*4.f;
 		}
 	}
 
