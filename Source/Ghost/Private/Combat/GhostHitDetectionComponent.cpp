@@ -23,6 +23,29 @@ namespace GhostHitDetection
 			+ Owner.GetActorQuat().RotateVector(Hit.OriginOffset);
 	}
 
+	// Prediction and sub-frame sweeps extract the same limb chain without recoil or cosmetic hit offsets.
+	static bool VisitPoses(const USkeletalMeshComponent& Mesh, const FGhostMoveDefinition& Move, FName Bone,
+		int32 First, int32 Last, TFunctionRef<bool(int32, const FTransform&)> Visit)
+	{
+		auto* Asset = Mesh.GetSkeletalMeshAsset();
+		if (First > Last || !Asset || !Move.Animation || !Move.Animation->GetSkeleton()) return false;
+		const int32 BoneIndex = Asset->GetRefSkeleton().FindBoneIndex(Bone);
+		if (BoneIndex == INDEX_NONE) return false;
+		TArray<FBoneIndexType> Chain { static_cast<FBoneIndexType>(BoneIndex) };
+		Asset->GetRefSkeleton().EnsureParentsExistAndSort(Chain);
+		const FBoneContainer Bones(Chain, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *Asset);
+		const FCompactPoseBoneIndex Hand = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(BoneIndex));
+		const float FPS = Move.FPS();
+		for (int32 Frame = First; Frame <= Last; ++Frame)
+		{
+			FMemMark Mark(FMemStack::Get());
+			FCSPose<FCompactPose> Pose;
+			UMotionWarpingUtilities::ExtractComponentSpacePose(Move.Animation, Bones, Frame / FPS, false, Pose);
+			if (Visit(Frame, Pose.GetComponentSpaceTransform(Hand))) return true;
+		}
+		return false;
+	}
+
 	// Prediction and live traces use the same grip, blade spacing and angular subdivision.
 	template <typename TSweep>
 	bool SweepHand(const UGhostMoveSetDataAsset& Set, const FGhostHitWindow& Hit,
@@ -128,29 +151,17 @@ bool UGhostHitDetectionComponent::WouldHit(const UGhostMoveSetDataAsset& Set, co
 		return Intersects(Impact + OffsetAt(Hit.Start), Impact + OffsetAt(Hit.End), 0.f, 1.f);
 	}
 
-	// Extract just the hand chain, preserving the sequence's root lock and mesh retargeting.
-	const auto* Mesh = Attacker->GetMesh();
-	auto* Asset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
-	if (!Asset || !Move.Animation->GetSkeleton()) return false;
-	const int32 HandIndex = Asset->GetRefSkeleton().FindBoneIndex(Hit.Bone);
-	if (HandIndex == INDEX_NONE) return false;
-	TArray<FBoneIndexType> Chain { static_cast<FBoneIndexType>(HandIndex) };
-	Asset->GetRefSkeleton().EnsureParentsExistAndSort(Chain);
-	const FBoneContainer Bones(Chain, UE::Anim::FCurveFilterSettings(UE::Anim::ECurveFilterMode::DisallowAll), *Asset);
-	const FCompactPoseBoneIndex Hand = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(HandIndex));
 	FTransform Before;
-	for (int32 Frame = Hit.Start; Frame <= Hit.End; ++Frame)
-	{
-		FMemMark Mark(FMemStack::Get());
-		FCSPose<FCompactPose> Pose;
-		UMotionWarpingUtilities::ExtractComponentSpacePose(Move.Animation, Bones, Frame / FPS, false, Pose);
-		FTransform After = Pose.GetComponentSpaceTransform(Hand) * Mesh->GetComponentTransform();
-		After.AddToTranslation(OffsetAt(Frame));
-		if (Frame == Hit.Start) Before = After;
-		if (GhostHitDetection::SweepHand(Set, Hit, Before, After, 0.f, 1.f, Intersects)) return true;
-		Before = After;
-	}
-	return false;
+	return GhostHitDetection::VisitPoses(*Attacker->GetMesh(), Move, Hit.Bone, Hit.Start, Hit.End,
+		[&](int32 Frame, const FTransform& Pose)
+		{
+			FTransform After = Pose * Attacker->GetMesh()->GetComponentTransform();
+			After.AddToTranslation(OffsetAt(Frame));
+			if (Frame == Hit.Start) Before = After;
+			const bool bHit = GhostHitDetection::SweepHand(Set, Hit, Before, After, 0.f, 1.f, Intersects);
+			Before = After;
+			return bHit;
+		});
 }
 
 void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move,
@@ -230,7 +241,38 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 
 		const FTransform& Now = Current.FindChecked(Hit.Bone);
 		const auto* Before = Previous.Find(Hit.Bone);
-		GhostHitDetection::SweepHand(Set, Hit, Before ? *Before : Now, Now, AlphaAt(Hit.Start), AlphaAt(Hit.End + 1), Sweep);
+		// A fast arc can reverse between rendered poses. Split at crossed source keys
+		// and remap sweep times back into this tick for clash arbitration.
+		float SegmentStart = From;
+		FTransform Hand = Before ? *Before : Now;
+		auto Advance = [&](float Frame, const FTransform& After)
+		{
+			const float Span = FMath::Max(.001f, Frame - SegmentStart);
+			const float Start = FMath::Clamp((Hit.Start - SegmentStart) / Span, 0.f, 1.f);
+			const float End = FMath::Clamp((Hit.End + 1 - SegmentStart) / Span, 0.f, 1.f);
+			GhostHitDetection::SweepHand(Set, Hit, Hand, After, Start, End,
+				[&](FVector P, FVector Q, float A, float B)
+				{
+					return Sweep(P, Q, AlphaAt(SegmentStart + Span*A), AlphaAt(SegmentStart + Span*B));
+				});
+			Hand = After;
+			SegmentStart = Frame;
+		};
+		if (Before && To - From > 1.f + UE_KINDA_SMALL_NUMBER && Hit.Shape == EGhostHitShape::Blade)
+		{
+			const int32 First = FMath::Max(Hit.Start, FMath::FloorToInt(From) + 1);
+			const int32 Last = FMath::Min(Hit.End, FMath::CeilToInt(To) - 1);
+			GhostHitDetection::VisitPoses(*Owner->GetMesh(), Move, Hit.Bone, First, Last,
+				[&](int32 Frame, const FTransform& Pose)
+				{
+					FTransform Root;
+					Root.Blend(PreviousRoot, Owner->GetMesh()->GetComponentTransform(), AlphaAt(Frame));
+					Advance(Frame, Pose * Root);
+					return false;
+				});
+		}
+		Advance(To, Now);
 	}
+	PreviousRoot = Owner->GetMesh()->GetComponentTransform();
 	for (const auto& Pair : Current) Previous.Add(Pair.Key, Pair.Value);
 }

@@ -2,6 +2,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/CoreDelegates.h"
 
+bool BuildGhostClashFX();
 bool BuildGhostKatanaSkills();
 bool BuildGhostArsenalSkills();
 bool BuildGhostArsenal();
@@ -22,6 +23,13 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		ClashCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildClashFX"),
+			TEXT("Create missing clash feedback assets, keeping existing tuning."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostClashFX();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildClashFX %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		SkillsCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildSkills"),
 			TEXT("Install missing weapon techniques and links without replacing authored moves."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -83,6 +91,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> ClashCommand;
 	TUniquePtr<FAutoConsoleCommand> SkillsCommand;
 	TUniquePtr<FAutoConsoleCommand> ArenaCommand;
 	TUniquePtr<FAutoConsoleCommand> BossCommand;

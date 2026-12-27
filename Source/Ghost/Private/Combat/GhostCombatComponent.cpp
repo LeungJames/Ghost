@@ -662,8 +662,15 @@ FString UGhostCombatComponent::DebugString() const
 		if (!Active->Branches.IsEmpty()) Windows += FString::Printf(TEXT(" link %d-%d"), Active->Branches[0].Start, Active->Branches[0].End);
 		Windows += FString::Printf(TEXT(" dodge %d"), Active->DodgeFrom);
 		if (Active->LinkFrom >= 0) Windows += FString::Printf(TEXT(" swap %d"), Active->LinkFrom);
+		for (const auto& Branch : Active->Branches)
+			if (Branch.Technique == EGhostTechnique::Pause)
+				Windows += FString::Printf(TEXT(" pause %d-%d"), Branch.Start, Branch.End);
 		if (bPerfectDodge) Windows += TEXT(" PERFECT DODGE");
 	}
+	if (Pending.Technique != EGhostTechnique::Normal)
+		Windows += TEXT(" ") + UEnum::GetValueAsString(Pending.Technique);
+	if (CanCounter()) Windows += FString::Printf(TEXT(" COUNTER %.2f"), CounterRemaining);
+	if (bWasAir) Windows += FString::Printf(TEXT(" air %d/3 + %d/2"), AirHits, AirVolleys);
 	return FString::Printf(TEXT("%s f%.1f | %s %.0fms | %s%s%s | stun %.2f stop %.2f"),
 		*CurrentMove().ToString(), Frame, *UEnum::GetValueAsString(Pending.Input), Pending.Remaining*1000,
 		*Windows, bConfirmed ? TEXT(" HIT") : TEXT(""), bAirDodged ? TEXT(" air dodge used") : TEXT(""),

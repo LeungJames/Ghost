@@ -1,6 +1,7 @@
 #include "Training/GhostEclipseArena.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Feedback/GhostClashFeedbackComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Engine/DirectionalLight.h"
@@ -79,6 +80,7 @@ void AGhostEclipseArena::BeginPlay()
 		Gym->OnGymReset.AddUObject(this, &AGhostEclipseArena::ClearWaves);
 	}
 	ClearWaves();
+	TrackPlayer(UGameplayStatics::GetPlayerPawn(this, 0));
 }
 
 void AGhostEclipseArena::UpdateReflection()
@@ -141,12 +143,18 @@ void AGhostEclipseArena::Contact(const FGhostHitContext& Hit)
 	const auto* Settings = RippleSettings.Find(Hit.MoveID);
 	if (!Settings || Settings->X <= 0 || Settings->Y <= 0) return;
 	const float Radius = Settings->X, Duration = Settings->Y;
-	if (Waves.Num() == UE_ARRAY_COUNT(Eclipse::PulseNames)) Waves.RemoveAt(0);
-	Waves.Add({Hit.ImpactPoint,Radius,Duration,0});
+	AddWave(Hit.ImpactPoint, Radius, Duration);
 #if !UE_BUILD_SHIPPING
 	if (FParse::Param(FCommandLine::Get(), TEXT("GhostBoneLog")))
 		UE_LOG(LogTemp,Display,TEXT("GHOST_WAVE %s radius=%.0f frame=%llu"), *Hit.MoveID.ToString(),Radius,GFrameCounter);
 #endif
+}
+
+void AGhostEclipseArena::AddWave(const FVector& Center, float Radius, float Duration)
+{
+	if (!Ground || Radius <= 0.f || Duration <= 0.f) return;
+	if (Waves.Num() == UE_ARRAY_COUNT(Eclipse::PulseNames)) Waves.RemoveAt(0);
+	Waves.Add({Center,Radius,Duration,0});
 }
 
 void AGhostEclipseArena::ClearWaves()
@@ -156,19 +164,36 @@ void AGhostEclipseArena::ClearWaves()
 	if (Ground) for (auto Name : Eclipse::PulseNames) Ground->SetVectorParameterValue(Name,FLinearColor::Black);
 }
 
+void AGhostEclipseArena::TrackPlayer(APawn* Pawn)
+{
+	if (Pawn == Player.Get()) return;
+	if (Player.IsValid())
+	{
+		if (auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>())
+		{
+			Combat->OnNativeContact.RemoveAll(this);
+			Combat->OnCombatReset.RemoveDynamic(this, &AGhostEclipseArena::ClearWaves);
+		}
+		if (auto* Clash = Player->FindComponentByClass<UGhostClashFeedbackComponent>())
+			Clash->OnRipple.RemoveAll(this);
+	}
+	Player = Pawn;
+	ClearWaves();
+	if (!Pawn) return;
+	if (auto* Combat = Pawn->FindComponentByClass<UGhostCombatComponent>())
+	{
+		Combat->OnNativeContact.AddUObject(this, &AGhostEclipseArena::Contact);
+		Combat->OnCombatReset.AddUniqueDynamic(this, &AGhostEclipseArena::ClearWaves);
+	}
+	if (auto* Clash = Pawn->FindComponentByClass<UGhostClashFeedbackComponent>())
+		Clash->OnRipple.AddUObject(this, &AGhostEclipseArena::AddWave);
+}
+
 void AGhostEclipseArena::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	auto* Pawn = UGameplayStatics::GetPlayerPawn(this,0);
-	if (Pawn != Player.Get())
-	{
-		if (Player.IsValid())
-			if (auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>()) Combat->OnNativeContact.RemoveAll(this);
-		Player = Pawn;
-		if (Pawn)
-			if (auto* Combat = Pawn->FindComponentByClass<UGhostCombatComponent>())
-				Combat->OnNativeContact.AddUObject(this,&AGhostEclipseArena::Contact);
-	}
+	TrackPlayer(Pawn);
 	if (!Pawn || !Ground) return;
 	UpdateReflection();
 	const FVector At = Pawn->GetActorLocation();
@@ -201,8 +226,7 @@ void AGhostEclipseArena::Tick(float Dt)
 
 void AGhostEclipseArena::EndPlay(EEndPlayReason::Type Reason)
 {
-	if (Player.IsValid())
-		if (auto* C = Player->FindComponentByClass<UGhostCombatComponent>()) C->OnNativeContact.RemoveAll(this);
+	TrackPlayer(nullptr);
 	if (auto* Gym=GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->OnGymReset.RemoveAll(this);
 	Super::EndPlay(Reason);
 }

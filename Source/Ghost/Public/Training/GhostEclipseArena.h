@@ -41,6 +41,8 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> Barriers;
 	UPROPERTY(Transient) TObjectPtr<USceneCaptureComponent2D> Reflection;
 	void UpdateReflection();
-	void ClearWaves();
+	void TrackPlayer(APawn* Pawn);
+	void AddWave(const FVector& Center, float Radius, float Duration);
+	UFUNCTION() void ClearWaves();
 	void Contact(const FGhostHitContext& Hit);
 };

@@ -28,6 +28,7 @@ public:
 
 private:
 	TMap<int32, TSet<TWeakObjectPtr<AActor>>> Victims;
+	FTransform PreviousRoot;
 	TMap<FName, FTransform> Previous;
 	TSet<int32> Fired;
 };

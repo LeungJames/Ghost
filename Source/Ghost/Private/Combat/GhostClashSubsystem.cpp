@@ -64,7 +64,8 @@ int32 UGhostClashSubsystem::GuardWindow(const FCandidate& Event) const
 	const auto& Incoming = Enemy->Active->Hits[Event.Contact.HitIndex];
 	if (!Incoming.bCanBeClashed || !GhostClash::IsMelee(Incoming)) return INDEX_NONE;
 	const FVector Toward = (Enemy->Character->GetActorLocation() - Hero->Character->GetActorLocation()).GetSafeNormal2D();
-	if (Hero->Character->GetActorForwardVector().Dot(Toward) < .5 - UE_KINDA_SMALL_NUMBER) return INDEX_NONE;
+	const float Facing = FMath::Cos(FMath::DegreesToRadians(Hero->ActiveSet->PerfectClash.HalfAngle));
+	if (Hero->Character->GetActorForwardVector().Dot(Toward) < Facing - UE_KINDA_SMALL_NUMBER) return INDEX_NONE;
 
 	const int32 Index = Moves.IndexOfByPredicate([Hero](const FMove& Move) { return Move.Source.Get() == Hero; });
 	// The hero can be held on a previously confirmed strike while an armored
@@ -150,21 +151,22 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	const FVector Right = Character->GetActorRightVector();
 	const double Side = (Point - Character->GetActorLocation()).Dot(Right);
 	bCounterLeft = FMath::Abs(Side) > 5. ? Side < 0. : Contact.SlashDirection.Dot(Right) > 0.;
-	CounterRemaining = .4f;
+	const auto Settings = ActiveSet->PerfectClash;
+	CounterRemaining = Settings.CounterSeconds;
 	if (Enemy.Poise)
 	{
 		FGhostHitWindow Cost;
-		Cost.PoiseDamage = 25.f;
+		Cost.PoiseDamage = Settings.PoiseDamage;
 		Enemy.ApplyPoise(Cost);
 	}
 	else
 	{
 		Enemy.InterruptMove();
 		Enemy.Movement->StopMovementImmediately();
-		Enemy.StunRemaining = .55f;
+		Enemy.StunRemaining = Settings.StunSeconds;
 	}
 	// InterruptMove thaws the previous action. Freeze only after any stagger transition.
-	Enemy.Freeze(.1f);
-	Freeze(.1f);
+	Enemy.Freeze(Settings.HitStop);
+	Freeze(Settings.HitStop);
 	OnPerfectClash.Broadcast(Contact);
 }

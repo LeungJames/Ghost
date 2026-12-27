@@ -5,6 +5,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Combat/GhostTargetingComponent.h"
+#include "Feedback/GhostClashFeedbackComponent.h"
 #include "Characters/GhostBossCharacter.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -43,6 +44,40 @@ void AGhostGymHUD::DrawLock(const APawn& Player, float Unit)
 			DrawLine(Point.X+X*4*Unit, Point.Y+Y*10*Unit, Point.X+X*10*Unit, Point.Y+Y*4*Unit,
 				FLinearColor(.65f,1.f,1.f), 1.6f*Unit);
 		}
+}
+
+void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
+{
+	const auto* Clash = Player.FindComponentByClass<UGhostClashFeedbackComponent>();
+	const float Alpha = Clash ? Clash->LabelOpacity() : 0.f;
+	if (Alpha <= 0.f) return;
+
+	const float Center = Canvas->SizeX * .5f;
+	UFont* Font = UEngine::GetMediumFont();
+	float SampleW = 0.f, SampleH = 0.f;
+	GetTextSize(TEXT("Mg"), SampleW, SampleH, Font);
+	auto Label = [&](const FString& Text, float Y, float Size, FLinearColor Color)
+	{
+		const float Scale = Size * Unit / FMath::Max(SampleH, 1.f);
+		float W = 0.f, H = 0.f;
+		GetTextSize(Text, W, H, Font, Scale);
+		const float Left = Center - W * .5f;
+		const float Top = Y * Unit - H * .5f;
+		DrawText(Text, FLinearColor(0,0,0,Alpha), Left+Unit, Top+Unit, Font, Scale);
+		DrawText(Text, Color, Left, Top, Font, Scale);
+		return W * .5f;
+	};
+	const FLinearColor Gold(1.f,.72f,.25f,Alpha);
+	const float Half = Label(TEXT("PERFECT CLASH"), 102.f, 23.f, Gold);
+	for (const float Side : {-1.f, 1.f})
+	{
+		const float X = Center + Side * (Half + Unit * 11.f);
+		DrawLine(X, 102.f*Unit, X + Side*32.f*Unit, 102.f*Unit, Gold, 1.2f*Unit);
+		DrawLine(X, 102.f*Unit, X + Side*6.f*Unit, 96.f*Unit, Gold, 1.8f*Unit);
+	}
+	const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
+	if (Combat && Combat->CanCounter())
+		Label(TEXT("Y / RMB    COUNTER"), 128.f, 16.f, FLinearColor(.8f,.95f,1.f,Alpha));
 }
 
 void AGhostGymHUD::DrawHUD()
@@ -102,6 +137,7 @@ void AGhostGymHUD::DrawHUD()
 	};
 
 	DrawLock(*Player, Unit);
+	DrawClash(*Player, Unit);
 	const bool bPlayerDown = HealthBar(Player, *GhostHUD::WeaponLabel(*Player), Jade, false);
 	const bool bEnemyDown = HealthBar(Enemy, TEXT("BOXER"), Coral, true);
 	const TCHAR* Status = bPlayerDown || bEnemyDown ? TEXT("K.O.   /   RESETTING")
@@ -273,6 +309,7 @@ void AGhostEclipseHUD::DrawHUD()
 	Bar(EnemyMeter, Enemy->Health, true);
 
 	DrawLock(*Player, Unit);
+	DrawClash(*Player, Unit);
 	if (!bFull) Label(GhostHUD::WeaponLabel(*Player), 44.f, Y + 22.f, 14.f, Ice);
 	if (Boss)
 	{

@@ -24,6 +24,7 @@
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
+#include "Feedback/GhostClashFeedbackComponent.h"
 #include "Combat/GhostWarpComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Training/GhostGymGameMode.h"
@@ -41,6 +42,7 @@ AGhostCharacter::AGhostCharacter()
 	CreateDefaultSubobject<UGhostHitDetectionComponent>(TEXT("HitDetection"));
 	CreateDefaultSubobject<UGhostBoneImpactComponent>(TEXT("BoneImpact"));
 	CreateDefaultSubobject<UGhostCombatFeedbackComponent>(TEXT("ImpactCamera"));
+	CreateDefaultSubobject<UGhostClashFeedbackComponent>(TEXT("ClashFeedback"));
 	CreateDefaultSubobject<UGhostWarpComponent>(TEXT("CombatWarp"));
 	CreateDefaultSubobject<UGhostWeaponFXComponent>(TEXT("WeaponFX"));
 	// Set size for collision capsule

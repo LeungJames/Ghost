@@ -26,6 +26,7 @@ public:
 	UGhostCombatFeedbackComponent();
 
 	void PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale);
+	void PulseFOV(float Degrees, float Seconds, float PeakFraction = .5f);
 	void PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings);
 	void ResetFeedback();
 
@@ -56,13 +57,13 @@ private:
 	FTimerHandle ModifierTimer;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UGhostPerfectDodgeCameraModifier> DodgeCamera;
+	TObjectPtr<UGhostPerfectDodgeCameraModifier> FOVPulse;
 
 	TWeakObjectPtr<AWorldSettings> SlowWorld;
 	float OriginalTimeDilation = 1.f;
 	float AppliedTimeDilation = 1.f;
 	FTimerHandle SlowMotionTimer;
-	FTimerHandle DodgeCameraTimer;
+	FTimerHandle FOVPulseTimer;
 
 	UFUNCTION()
 	void OnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
@@ -70,5 +71,5 @@ private:
 	void ReleaseCamera();
 	void BlendOutModifier();
 	void EndSlowMotion();
-	void RemoveDodgeCamera();
+	void RemoveFOVPulse();
 };

@@ -11,7 +11,7 @@ class GHOST_API UGhostPerfectDodgeCameraModifier : public UCameraModifier
 	GENERATED_BODY()
 
 public:
-	void Start(float Boost, float Seconds);
+	void Start(float Boost, float Seconds, float PeakFraction = .5f);
 	void Stop();
 	virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 
@@ -19,4 +19,5 @@ private:
 	double StartTime = 0.;
 	float FOVBoost = 0.f;
 	float Duration = 0.f;
+	float Peak = .5f;
 };

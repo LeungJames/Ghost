@@ -14,6 +14,7 @@ public:
 	virtual void ShowDebugInfo(float& YL, float& YPos) override;
 protected:
 	void DrawLock(const APawn& Player, float Unit);
+	void DrawClash(const APawn& Player, float Unit);
 };
 
 UCLASS()

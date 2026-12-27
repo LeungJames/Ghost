@@ -5,63 +5,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Kismet/GameplayStatics.h"
-#include "ProceduralMeshComponent.h"
-
-namespace GhostSlash
-{
-	// All geometry for a layer is batched. The mesh stays in world space, so a
-	// lunge or a hit cannot drag old samples or impact particles with the sword.
-	struct FBatch
-	{
-		TArray<FVector> V;
-		TArray<FColor> C;
-		TArray<int32> Indices;
-
-		void Point(FVector P, FLinearColor Color, float Opacity)
-		{
-			V.Add(P);
-			Color.A = FMath::Clamp(Opacity, 0.f, 1.f);
-			C.Add(Color.ToFColor(false));
-		}
-		void Bridge(int32 Width)
-		{
-			const int32 A = V.Num() - Width * 2;
-			for (int32 J = A; J < A + Width - 1; ++J)
-				Indices.Append({J,J+Width,J+1,J+1,J+Width,J+Width+1});
-		}
-		void Halo(FVector P, FVector Right, FVector Up, FLinearColor Color, float Alpha)
-		{
-			const int32 Center = V.Num();
-			Point(P, Color, Alpha);
-			for (int32 I = 0; I <= 24; ++I)
-			{
-				const float Angle = UE_TWO_PI * I / 24;
-				const FVector D = Right * FMath::Cos(Angle) + Up * FMath::Sin(Angle);
-				Point(P + D*.26, Color, Alpha*.56f);
-				Point(P + D*.58, Color, Alpha*.12f);
-				Point(P + D, Color, 0);
-				if (!I) continue;
-				Indices.Append({Center, V.Num()-6, V.Num()-3});
-				Bridge(3);
-			}
-		}
-		void Star(FVector P, FVector Ray, FVector Cross, FLinearColor Color, float Alpha)
-		{
-			const int32 A = V.Num();
-			Point(P,Color,Alpha);
-			Point(P-Ray,Color,0);
-			Point(P+Cross,Color,0);
-			Point(P+Ray,Color,0);
-			Point(P-Cross,Color,0);
-			Indices.Append({A,A+1,A+2,A,A+2,A+3,A,A+3,A+4,A,A+4,A+1});
-		}
-		void Apply(UProceduralMeshComponent* Mesh, int32 Layer)
-		{
-			if (Indices.IsEmpty()) Mesh->ClearMeshSection(Layer);
-			else Mesh->CreateMeshSection(Layer, V, Indices, {}, {}, C, {}, false);
-		}
-	};
-}
+#include "GhostSurfaceBatch.h"
 
 void UGhostWeaponFXComponent::DrawSurface()
 {
@@ -174,17 +118,8 @@ void UGhostWeaponFXComponent::DrawSurface()
 		if (Hit.Ring > 0)
 		{
 			const float T = FMath::Min(1.f,Age/.26f);
-			for (int32 I=0; I<=64; ++I)
-			{
-				const float Phi = I * UE_TWO_PI/64;
-				const FVector Dir = Hit.Ground ? FVector(FMath::Cos(Phi),FMath::Sin(Phi),0)
-					: Right*FMath::Cos(Phi) + Up*FMath::Sin(Phi);
-				const FVector At = P + Dir * (Hit.Ring * (1-FMath::Square(1-T)));
-				Light.Point(At - Dir*23,Style.Tint,0);
-				Light.Point(At,Ice,1-T);
-				Light.Point(At + Dir*3,Ice,0);
-				if (I) Light.Bridge(3);
-			}
+			Light.Ring(P, Hit.Ground ? FVector::ForwardVector : Right, Hit.Ground ? FVector::RightVector : Up,
+				Hit.Ring * (1-FMath::Square(1-T)), 23.f, Style.Tint, Ice, 1-T);
 		}
 	}
 	Ink.Apply(Surface,0);

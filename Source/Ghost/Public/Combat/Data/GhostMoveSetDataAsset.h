@@ -32,6 +32,19 @@ struct GHOST_API FGhostCommandTiming
 	UPROPERTY(EditAnywhere, meta=(ClampMin="0", ClampMax="1")) float Neutral = .25f;
 };
 
+/** Read from the move in flight, even when another weapon is preselected. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostClashSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", ClampMax="180", Units="deg")) float HalfAngle = 60.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="s")) float HitStop = .1f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="s")) float CounterSeconds = .4f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="s")) float StunSeconds = .55f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0")) float PoiseDamage = 25.f;
+};
+
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostSkillEntry
 {
@@ -160,6 +173,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirHit;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FGhostReactionSet Reactions;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FGhostPerfectDodgeSettings PerfectDodge;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FGhostClashSettings PerfectClash;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Effects) FGhostWeaponStyle Style;
 	/** Clockwise from forward, in 45 degree steps. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) TArray<FName> GroundDodges;

@@ -21,8 +21,8 @@ void UGhostCommandInputComponent::Record(FVector2D Axis, double Now, const FGhos
 	Gesture = EGhostTechnique::Normal;
 	if (Edge > 0 && Gap > 0.)
 	{
-		if (Previous > 0 && Gap <= Timing.DoubleTap) Gesture = EGhostTechnique::ForwardForward;
-		if (Previous < 0 && Gap <= Timing.Reverse) Gesture = EGhostTechnique::BackForward;
+		if (Previous > 0 && Gap <= Timing.DoubleTap + UE_KINDA_SMALL_NUMBER) Gesture = EGhostTechnique::ForwardForward;
+		if (Previous < 0 && Gap <= Timing.Reverse + UE_KINDA_SMALL_NUMBER) Gesture = EGhostTechnique::BackForward;
 	}
 	Previous = Held = Edge;
 	LastPress = Now;
@@ -30,7 +30,7 @@ void UGhostCommandInputComponent::Record(FVector2D Axis, double Now, const FGhos
 
 EGhostTechnique UGhostCommandInputComponent::Consume(double Now, const FGhostCommandTiming& Timing)
 {
-	const auto Result = Now >= LastPress && Now - LastPress <= Timing.ButtonGrace ? Gesture : EGhostTechnique::Normal;
+	const auto Result = Now >= LastPress && Now - LastPress <= Timing.ButtonGrace + UE_KINDA_SMALL_NUMBER ? Gesture : EGhostTechnique::Normal;
 	ResetHistory();
 	return Result;
 }

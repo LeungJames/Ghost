@@ -125,7 +125,6 @@ void UGhostCombatFeedbackComponent::PlayPerfectDodge(const FGhostPerfectDodgeSet
 
 	// Both effects use game seconds, including the slow portion of the FOV pulse.
 	EndSlowMotion();
-	RemoveDodgeCamera();
 	UWorld* World = GetWorld();
 	if (Settings.SlowMoSeconds > 0.f && Settings.TimeDilation > 0.f && Settings.TimeDilation < 1.f)
 	{
@@ -137,16 +136,24 @@ void UGhostCombatFeedbackComponent::PlayPerfectDodge(const FGhostPerfectDodgeSet
 			Settings.SlowMoSeconds, false);
 	}
 
-	if (APlayerCameraManager* Manager = Player->PlayerCameraManager;
-		IsValid(Manager) && Settings.FOVSeconds > 0.f && Settings.FOVBoost != 0.f)
+	PulseFOV(Settings.FOVBoost, Settings.FOVSeconds);
+}
+
+void UGhostCombatFeedbackComponent::PulseFOV(float Degrees, float Seconds, float PeakFraction)
+{
+	RemoveFOVPulse();
+	const auto* Pawn = Cast<APawn>(GetOwner());
+	const auto* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (!Player || !Player->IsLocalPlayerController() || Seconds <= 0.f || Degrees == 0.f) return;
+	if (APlayerCameraManager* Manager = Player->PlayerCameraManager; IsValid(Manager))
 	{
-		DodgeCamera = Cast<UGhostPerfectDodgeCameraModifier>(
+		FOVPulse = Cast<UGhostPerfectDodgeCameraModifier>(
 			Manager->AddNewCameraModifier(UGhostPerfectDodgeCameraModifier::StaticClass()));
-		if (DodgeCamera)
+		if (FOVPulse)
 		{
-			DodgeCamera->Start(Settings.FOVBoost, Settings.FOVSeconds);
-			World->GetTimerManager().SetTimer(DodgeCameraTimer, this, &UGhostCombatFeedbackComponent::RemoveDodgeCamera,
-				Settings.FOVSeconds, false);
+			FOVPulse->Start(Degrees, Seconds, PeakFraction);
+			GetWorld()->GetTimerManager().SetTimer(FOVPulseTimer, this, &UGhostCombatFeedbackComponent::RemoveFOVPulse,
+				Seconds, false);
 		}
 	}
 }
@@ -162,17 +169,17 @@ void UGhostCombatFeedbackComponent::EndSlowMotion()
 	SlowWorld.Reset();
 }
 
-void UGhostCombatFeedbackComponent::RemoveDodgeCamera()
+void UGhostCombatFeedbackComponent::RemoveFOVPulse()
 {
-	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(DodgeCameraTimer);
-	if (IsValid(DodgeCamera)) DodgeCamera->Stop();
-	DodgeCamera = nullptr;
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(FOVPulseTimer);
+	if (IsValid(FOVPulse)) FOVPulse->Stop();
+	FOVPulse = nullptr;
 }
 
 void UGhostCombatFeedbackComponent::ResetFeedback()
 {
 	EndSlowMotion();
-	RemoveDodgeCamera();
+	RemoveFOVPulse();
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(ModifierTimer);
