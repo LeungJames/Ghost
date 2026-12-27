@@ -33,6 +33,7 @@ private:
 		double Ready = 0., AssignedUntil = 0.;
 		float Angle = 0.f;
 		int32 Turns = 0;
+		int32 VisibleTicks = 0;
 		bool bHasTurn = false;
 	};
 	TArray<FSlot> Slots;

@@ -28,6 +28,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Feedback) TObjectPtr<UGhostClashProfile> Profile;
 	FGhostClashRippleEvent OnRipple;
 	float LabelOpacity() const;
+	void Assist(const FGhostHitContext& Contact);
 
 protected:
 	virtual void BeginPlay() override;
@@ -55,5 +56,5 @@ private:
 	double ClashAt = -1., CueAt = -1.;
 	FName CueMove;
 	FVector Center, Direction, BreakPoint;
-	bool bFistClash = false, bFistCue = false, bShatter = false;
+	bool bAssist = false, bFistClash = false, bFistCue = false, bShatter = false;
 };

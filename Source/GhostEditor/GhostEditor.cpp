@@ -31,6 +31,8 @@ bool BuildGhostHorde();
 
 bool BuildGhostExecutions();
 
+bool BuildGhostArcaneMix();
+
 class FGhostEditorModule final : public IModuleInterface
 {
 public:
@@ -71,6 +73,12 @@ public:
 			{
 				const bool Ok = BuildGhostExecutions();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildExecutions %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BuildArcaneMixCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildArcaneMix"),
+			TEXT("Build the seven arcane sounds and route stock cues."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostArcaneMix();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildArcaneMix %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
 			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
@@ -147,6 +155,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BuildArcaneMixCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildExecutionsCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildHordeCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildAssistsCommand;

@@ -5,6 +5,7 @@
 #include "NavigationData.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostHealthComponent.h"
 #include "AIController.h"
@@ -29,7 +30,9 @@ namespace GhostEnemy
 	static APawn* GetTarget(const AGhostEnemyCharacter& Enemy)
 	{
 		const auto* Gym = Enemy.GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
-		if (Enemy.IsPassive() || (Gym && Gym->bExecuting))
+		// Keep spectators in Chase so they can sidestep. Only the chosen pair
+		// relinquishes movement to the execution timeline.
+		if (Enemy.IsPassive() || UGhostExecutionComponent::Occupied(&Enemy) || (Gym && Gym->bExecuting && !Gym->Director))
 		{
 			return nullptr;
 		}
@@ -41,6 +44,8 @@ namespace GhostEnemy
 	static FName FindAttack(AAIController& AI, const AGhostEnemyCharacter& Enemy, const APawn* Target, bool bPursuing = false)
 	{
 		if (!Target || Enemy.Combat->IsBusy()) return NAME_None;
+		const auto* Gym = Enemy.GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+		if (Gym && Gym->bExecuting) return NAME_None;
 		const FName Move = Enemy.SelectAttack(*Target, bPursuing);
 		return !Move.IsNone() && AI.LineOfSightTo(Target) ? Move : NAME_None;
 	}
@@ -79,7 +84,9 @@ EStateTreeRunStatus FGhostEnemyTask::EnterState(FStateTreeExecutionContext& Cont
 	{
 		AAIController* AI = GhostEnemy::GetAI(Context);
 		const auto* Enemy = AI ? Cast<AGhostEnemyCharacter>(AI->GetPawn()) : nullptr;
-		Data.Remaining = Enemy ? Enemy->AttackRecovery() : 0.f;
+		// The director counts recovery while the previous attacker backs away.
+		const auto* Gym = Enemy ? Enemy->GetWorld()->GetAuthGameMode<AGhostGymGameMode>() : nullptr;
+		Data.Remaining = Enemy && !(Gym && Gym->Director) ? Enemy->AttackRecovery() : 0.f;
 	}
 	return EStateTreeRunStatus::Running;
 }

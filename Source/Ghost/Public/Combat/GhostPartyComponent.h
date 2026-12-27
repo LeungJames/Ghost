@@ -73,7 +73,8 @@ private:
 	FTransform Departed = FTransform::Identity;
 	FVector Entrance = FVector::ZeroVector, Exit = FVector::ZeroVector;
 	FVector Facing = FVector::ForwardVector;
-	float Side = 1.f;
+	float Side = 1.f, EntrySeconds = .18f;
+	float PredictArrival() const;
 
 	void ReleaseMove();
 	void SetFighter(bool bToMage);

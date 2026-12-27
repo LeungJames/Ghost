@@ -16,6 +16,7 @@
 namespace GhostJudgment
 {
 using GhostSlash::FBatch;
+static const FLinearColor Ice(.038f,.53f,1.f);
 static const FLinearColor Gold(1.f,.43f,.046f);
 static const FLinearColor Crystal(.73f,.97f,1.f);
 static const FLinearColor Arcane(.37f,.052f,1.f);
@@ -84,7 +85,7 @@ static void Bolt(FBatch& Light, FVector Point, FVector Eye, float Strength, floa
 }
 
 static void Blade(FBatch& Ink, FBatch& Light, FVector Origin, FVector Front, FVector Side,
-	float T, float Radius)
+	float T, float Radius, FLinearColor Edge)
 {
 	const float Head = FMath::Min(1.f,.25f+T*1.55f);
 	const float Tail = FMath::Max(0.f,T*1.5f-.63f);
@@ -99,11 +100,11 @@ static void Blade(FBatch& Ink, FBatch& Light, FVector Origin, FVector Front, FVe
 		const float A = Fade*FMath::Min(W*5,1.f);
 		Ink.Point(P-Ray*(W*Radius*.45f),Deep,0);
 		Ink.Point(P-Ray*(W*Radius*.13f),Deep,A*.76f);
-		Ink.Point(P,Gold,0);
-		Light.Point(P-Ray*(W*Radius*.23f),Gold,0);
-		Light.Point(P-Ray*7,Gold,A*.36f);
+		Ink.Point(P,Edge,0);
+		Light.Point(P-Ray*(W*Radius*.23f),Edge,0);
+		Light.Point(P-Ray*7,Edge,A*.36f);
 		Light.Point(P,Crystal,A*.78f);
-		Light.Point(P+Ray*5,Gold,0);
+		Light.Point(P+Ray*5,Edge,0);
 		if (I)
 		{
 			Ink.Bridge(3);
@@ -247,7 +248,7 @@ void UGhostExecutionComponent::DrawEffects()
 		if (Frame < Sweep.X || Frame > Sweep.Y) continue;
 		const FVector Axis = Scene.IsBoss() ? -Z : Stage.Right.RotateAngleAxis(Stage.Side*29.f,Stage.Forward);
 		Blade(Ink,Light,Hero->GetActorLocation()+Z*18,Stage.Forward,Axis,
-			(Frame-Sweep.X)/(Sweep.Y-Sweep.X),178.f*Size);
+			(Frame-Sweep.X)/(Sweep.Y-Sweep.X),178.f*Size,Scene.IsBoss() ? Ice : Gold);
 	}
 	if (bKilled && K < 19.f)
 	{
@@ -257,7 +258,7 @@ void UGhostExecutionComponent::DrawEffects()
 		const FVector Point = KillPoint + Eye*26;
 		const FVector Axis = Side.RotateAngleAxis(Scene.IsMage() ? 71.f : -24.f,Eye);
 		const FVector Across = Eye.Cross(Axis);
-		const FLinearColor Tint = Scene.IsMage() ? Violet : Gold;
+		const FLinearColor Tint = Scene.IsMage() ? Violet : Scene.IsBoss() ? Ice : Gold;
 		Light.Star(Point,Axis*(184*Size),Across*(9*Size),Crystal,Flash);
 		Light.Star(Point,Across*(108*Size),Axis*(7*Size),Tint,Flash);
 		Light.Halo(Point,Side*(99*Size),Up*(99*Size),Tint,Flash*.57f);

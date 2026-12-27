@@ -28,7 +28,7 @@ namespace GhostHUD
 		if (!Melee || Melee->DisplayName.IsNone()) return TEXT("KATANA");
 		const auto* Source = Combat->CurrentSet();
 		const auto* Active = Source ? Source->Find(Combat->CurrentMove()) : nullptr;
-		if (Active && Active->Action == EGhostAction::Shoot)
+		if (Active && Source != Melee && Active->Action == EGhostAction::Shoot)
 			return Source->DisplayName.ToString() + TEXT("  /  ") + Melee->DisplayName.ToString();
 		return Melee->DisplayName.ToString();
 	}
@@ -89,8 +89,23 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 		Label(TEXT("PERFECT ASSIST"),Center,76.f,21.f,Amber.CopyWithNewOpacity(Fade),.5f);
 	}
 	const auto* Execution = Player.FindComponentByClass<UGhostExecutionComponent>();
-	if (Execution && !Execution->IsExecuting())
-		if (auto* Victim = Execution->Candidate())
+	if (!Execution || Execution->IsExecuting()) return;
+	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+	if (!Gym) return;
+	for (AGhostEnemyCharacter* Enemy : Gym->GetEnemies())
+	{
+		if (!UGhostExecutionComponent::Eligible(Enemy)) continue;
+		FVector At = Enemy->GetActorLocation();
+		At.Z += Enemy->GetSimpleCollisionHalfHeight() + 40.f;
+		FVector2D P;
+		if (!PlayerOwner->ProjectWorldLocationToScreen(At,P) || !PlayerOwner->LineOfSightTo(Enemy)) continue;
+		for (float Side : {-1.f,1.f})
+		{
+			DrawLine(P.X-7*Unit,P.Y,P.X,P.Y+9*Unit*Side,Amber,2.2f*Unit);
+			DrawLine(P.X+7*Unit,P.Y,P.X,P.Y+9*Unit*Side,Amber,2.2f*Unit);
+		}
+	}
+	if (auto* Victim = Execution->Candidate())
 		{
 			const FVector Mark = Project(UGhostTargetingComponent::AimPoint(*Victim));
 			const float X = Mark.Z > 0. ? FMath::Clamp(float(Mark.X)/Unit,87.f,Center*2-87.f) : Center;
@@ -190,6 +205,7 @@ void AGhostGymHUD::DrawHUD()
 		return Stats->IsDead();
 	};
 
+	if (UGhostExecutionComponent::Occupied(Player)) return;
 	DrawLock(*Player, Unit);
 	DrawClash(*Player, Unit);
 	DrawParty(*Player, Unit, 32.f, 81.f);
@@ -203,6 +219,8 @@ void AGhostGymHUD::DrawHUD()
 	struct FHint { const TCHAR* Keys; const TCHAR* Action; };
 	const auto* Movement = Player->GetMovementComponent();
 	const bool bInAir = Movement && (Movement->IsFalling() || Movement->IsFlying());
+	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
+	const bool bCasting = Team && Team->IsMage();
 	const FHint Hints[] = {
 		{ TEXT("LMB / X"), bInAir ? TEXT("Air light") : TEXT("Light") },
 		{ TEXT("RMB / Y"), bInAir ? TEXT("Dive") : TEXT("Heavy") },
@@ -212,7 +230,7 @@ void AGhostGymHUD::DrawHUD()
 	};
 	const float Left = Width * .5f - 480.f;
 	Rect(Width * .5f - 205.f, Height - 115.f, 410.f, 30.f, Panel);
-	Label(TEXT("Q / LB   Swap      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
+	Label(bCasting ? TEXT("Hold RMB / Y   Storm      F / RT   Missile      MMB / RS   Lock") : TEXT("Q / LB   Swap      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
 	Rect(Left, Height - 78.f, 960.f, 54.f, Panel);
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Hints); ++I)
 	{
@@ -346,6 +364,9 @@ void AGhostEclipseHUD::DrawHUD()
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 	const auto* Enemy = Gym ? Gym->GetEnemy() : nullptr;
 	const APawn* Player = PlayerOwner->GetPawn();
+	if (Player && Gym && !Gym->IsHorde())
+		if (const auto* Targeting = Player->FindComponentByClass<UGhostTargetingComponent>())
+			if (const auto* Focus = Cast<AGhostEnemyCharacter>(Targeting->GetLockedTarget())) Enemy = Focus;
 	const auto* Health = Player ? Player->FindComponentByClass<UGhostHealthComponent>() : nullptr;
 	if (!Enemy || !Health) return;
 
@@ -422,7 +443,7 @@ void AGhostEclipseHUD::DrawHUD()
 		}
 		Stroke(Outer, Y - 7.f, Outer + Sign * 7.f, Y - 22.f, Edge, 3.f);
 		Stroke(Outer + Sign * 6.f, Y - 7.f, Outer + Sign * 13.f, Y - 22.f, Color, 1.5f);
-		Label(bRight ? (Boss ? TEXT("WARDEN") : TEXT("BOXER")) : GhostHUD::WeaponLabel(*Player), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
+		Label(bRight ? (Boss ? TEXT("WARDEN") : Enemy->IsA<AGhostRangedEnemyCharacter>() ? TEXT("PYROMANCER") : TEXT("BOXER")) : GhostHUD::WeaponLabel(*Player), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
 		Label(FString::Printf(TEXT("%.0f / %.0f"), Stats->Health, Stats->MaxHealth),
 			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
 	};
@@ -431,10 +452,11 @@ void AGhostEclipseHUD::DrawHUD()
 	{
 		Label(FString::Printf(TEXT("WAVE   %02d / 02"),Gym->GetWave()),Width-44.f,Y-8.f,bFull ? 20.f : 16.f,White,1.f);
 		Label(FString::Printf(TEXT("%02d   REMAINING"),Gym->AliveCount()),Width-44.f,Y+13.f,15.f,Rose,1.f);
-		DrawFormation(*Gym,*Player,Unit);
+		if (!UGhostExecutionComponent::Occupied(Player)) DrawFormation(*Gym,*Player,Unit);
 	}
 	else Bar(EnemyMeter, Enemy->Health, true);
 
+	if (UGhostExecutionComponent::Occupied(Player)) return;
 	DrawLock(*Player, Unit);
 	DrawClash(*Player, Unit);
 	DrawParty(*Player, Unit, 44.f, bFull ? Y+14.f : Y+36.f);
@@ -470,13 +492,15 @@ void AGhostEclipseHUD::DrawHUD()
 	if (Gym->IsHorde())
 		Label(TEXT("WHEEL / RS LEFT + RIGHT     Cycle target"), Center, Height - 90.f, 15.f, Ice.CopyWithNewOpacity(Alpha), .5f);
 	struct FHint { const TCHAR* Key; const TCHAR* Action; };
+	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
+	const bool bCasting = Team && Team->IsMage();
 	const FHint Hints[] = {
 		{TEXT("LMB / X"), bAir ? TEXT("Air light") : TEXT("Light")},
 		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
 		{TEXT("CTRL / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
 		{TEXT("SPACE / A"), TEXT("Jump")},
-		{TEXT("Q / LB"), TEXT("Swap")},
-		{TEXT("F / RT"), TEXT("Shoot")},
+		{bCasting ? TEXT("RMB / Y") : TEXT("Q / LB"), bCasting ? TEXT("Storm") : TEXT("Swap")},
+		{TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot")},
 		{TEXT("MMB / RS"), TEXT("Lock")},
 		{TEXT("T / D-PAD LEFT"), TEXT("Toggle AI")},
 		{TEXT("R / D-PAD RIGHT"), TEXT("Reset")},

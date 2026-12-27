@@ -20,15 +20,16 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const FVector A = Lead.Body->GetActorLocation() + Z*22;
 	const FVector B = Other.Body->GetActorLocation() + Z*(bBoss ? 42 : 21);
 	const float Separation = float(FVector::Dist2D(A,B));
-	const float Weight = bMagic ? FMath::Lerp(.44f,.94f,Orbit) : .5f;
+	const float Weight = bMagic ? FMath::Lerp(.40f,.46f,Orbit) : .5f;
 	FVector Focus = FMath::Lerp(A,B,Weight);
-	if (bKilled) Focus = FMath::Lerp(Focus,KillPoint,.35f*Push);
+	if (bKilled) Focus = FMath::Lerp(Focus,KillPoint,(bMagic ? .06f : .35f)*Push);
 	Focus -= Z*(FMath::SmoothStep(3.f,21.f,Elapsed)*(bBoss ? 108.f : 60.f));
 	const float Yaw = Stage.Side * FMath::Lerp(9.f,FMath::Clamp(Scene.OrbitAngle,30.f,55.f),Orbit);
 	const FVector Travel = Stage.Forward.RotateAngleAxis(Yaw,Z);
-	const float ExtraWidth = bMagic ? (1.f-Orbit)*Separation*.38f : Separation*.37f;
-	const float Radius = (bBoss ? 418.f : bMagic ? 324.f : 273.f) + ExtraWidth - Push*(bBoss ? 64.f : 42.f);
-	const float Lift = FMath::Lerp(bBoss ? 68.f : 55.f,bBoss ? -32.f : 18.f,Orbit);
+	// Keep the caster in the near third, including the longest staff-to-target span.
+	const float ExtraWidth = bMagic ? Separation*.56f : Separation*.37f;
+	const float Radius = (bMagic ? (bBoss ? 490.f : 397.f) : bBoss ? 418.f : 273.f) + ExtraWidth - Push*(bBoss ? 64.f : 42.f);
+	const float Lift = bMagic ? FMath::Lerp(148.f,54.f,Orbit) : FMath::Lerp(bBoss ? 68.f : 55.f,bBoss ? -32.f : 18.f,Orbit);
 	const FVector Desired = Focus - Travel*Radius + Z*Lift;
 	const float Blend = Cover*Strength;
 	FVector Eye = FMath::Lerp(View.Location,Desired,Blend);
@@ -44,7 +45,7 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const FQuat Aim = (Focus - Eye).Rotation().Quaternion();
 	View.Rotation = FQuat::Slerp(View.Rotation.Quaternion(),Aim,Blend).Rotator();
 	View.Location = Eye;
-	View.FOV = FMath::Lerp(View.FOV,(bBoss ? 71.f : 65.f) - Push*7.f,Blend);
+	View.FOV = FMath::Lerp(View.FOV,(bMagic ? 76.f : bBoss ? 71.f : 65.f) - Push*7.f,Blend);
 	if (GhostFeedback::ScreenFX() && Elapsed >= 0.f && Elapsed < 2.3f)
 	{
 		const float Flash = 1.f-FMath::SmoothStep(.26f,2.3f,Elapsed);

@@ -2,12 +2,14 @@
 #include "Combat/GhostExecutionComponent.h"
 
 #include "Characters/GhostCharacter.h"
+#include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -18,6 +20,18 @@
 
 namespace GhostSpell
 {
+	static FVector Emitter(const ACharacter& Hero, const UGhostMoveSetDataAsset& Set, const FGhostHitWindow& H)
+	{
+		const auto Bone = Hero.GetMesh()->GetSocketTransform(H.Bone);
+		if (!H.OriginOffset.IsNearlyZero()) return Bone.TransformPosition(H.OriginOffset);
+		if (!Set.GroundFire.IsNone() && Set.Parts.Num() && Set.Parts[0].Mesh)
+		{
+			const auto& Staff = Set.Parts[0];
+			const FVector Tip(0, 0, Staff.Mesh->GetBoundingBox().Max.Z * .91f);
+			return Bone.TransformPosition(Staff.Offset.TransformPosition(Tip));
+		}
+		return Bone.GetLocation();
+	}
 	static bool Alive(ACharacter* Other)
 	{
 		const auto* HP = IsValid(Other) ? Other->FindComponentByClass<UGhostHealthComponent>() : nullptr;
@@ -54,7 +68,7 @@ AGhostCombatProjectile* AGhostCombatProjectile::Create(UGhostCombatComponent& Ow
 	P->Window = Index;
 	if (M.Hits.IsValidIndex(Index)) P->Hit = M.Hits[Index];
 	P->Radius = P->Hit.BlastRadius;
-	P->Origin = Source->GetMesh()->GetSocketLocation(P->Hit.Bone);
+	P->Origin = GhostSpell::Emitter(*Source, *Owner.ActiveSet, P->Hit);
 	P->Center = GhostSpell::Alive(P->Target.Get()) ? GhostSpell::Aim(*P->Target)
 		: GhostSpell::Aim(*Source) + Source->GetActorForwardVector()*600;
 	if (P->Hit.Spell == EGhostSpell::Nova) P->Center = Source->GetActorLocation();
@@ -145,6 +159,7 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 		auto* Party = Other->FindComponentByClass<UGhostPartyComponent>();
 		if (Party && Party->TryAssist(*Source, C, true, Fraction))
 		{
+			if (!IsValid(this) || !Caster.IsValid() || !IsValid(Source->Character)) return false;
 			// Reverse the original projectile, keeping its remaining travel subject to cover.
 			bReflected = bPlayer = true;
 			Caster = Victim;
@@ -207,6 +222,19 @@ void AGhostCombatProjectile::Area()
 	}
 }
 
+float AGhostCombatProjectile::TimeToContact(const ACharacter& Hero) const
+{
+	if (State != EState::Flying || bPlayer || !Hit.bCanBeClashed) return BIG_NUMBER;
+	const FVector Aim = GhostSpell::Aim(Hero);
+	const float Speed = float(Velocity.Size());
+	if (Speed <= 1.f) return BIG_NUMBER;
+	const float Distance = float((Aim - Center).Dot(Velocity) / Speed);
+	const float RadiusSum = Hit.Radius + Hero.GetSimpleCollisionRadius();
+	if (Distance <= 0.f || FVector::DistSquared2D(Aim, Center + Velocity * (Distance / Speed)) > FMath::Square(RadiusSum))
+		return BIG_NUMBER;
+	return FMath::Max(0.f, (Distance - RadiusSum) / Speed);
+}
+
 void AGhostCombatProjectile::Fly(float Delta)
 {
 	const FVector Next = Center + Velocity*Delta;
@@ -221,7 +249,26 @@ void AGhostCombatProjectile::Fly(float Delta)
 	const auto& First = bBody && (!bWall || Body.Time <= Block.Time) ? Body : Block;
 	Center = First.Location;
 	auto* Other = Cast<ACharacter>(First.GetActor());
-	if (Other) Strike(Other,First.ImpactPoint,First.Time);
+	if (Other && bPlayer != Other->IsA<AGhostCharacter>())
+	{
+		auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
+		auto* Resolver = GetWorld()->GetSubsystem<UGhostClashSubsystem>();
+		if (Victim && Resolver)
+		{
+			// Stop at first contact. A successful assist must redirect this very actor.
+			bImpactPending = true;
+			Resolver->QueueBolt(*this, *Victim, First.ImpactPoint, First.Time);
+			return;
+		}
+	}
+	ResolveImpact(Other, First.ImpactPoint, First.Time);
+}
+
+void AGhostCombatProjectile::ResolveImpact(ACharacter* Other, FVector Point, float Fraction)
+{
+	bImpactPending = false;
+	if (Other) Strike(Other,Point,Fraction);
+	if (!IsValid(this)) return;
 	if (bReflected) { bReflected = false; return; }
 	if (Radius > 0.f && Other) Area();
 	else { Burst(); Destroy(); }
@@ -231,11 +278,12 @@ void AGhostCombatProjectile::Tick(float Delta)
 {
 	Super::Tick(Delta);
 	if (!Caster.IsValid() || !IsValid(GetOwner())) { Destroy(); return; }
+	if (bImpactPending) return;
 	Age += Delta;
 	if (State == EState::Charging)
 	{
 		if (!Caster->Active || Caster->AttackSerial != Serial) { Destroy(); return; }
-		Origin = Caster->Character->GetMesh()->GetSocketLocation(Hit.Bone);
+		Origin = GhostSpell::Emitter(*Caster->Character, *Caster->ActiveSet, Hit);
 	}
 	else if (Age >= Duration) { Destroy(); return; }
 	else if (State == EState::Flying) Fly(Delta);

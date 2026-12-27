@@ -182,7 +182,7 @@ void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
 	Dash(Heading * FMath::Sign(Move.Distance), Travel, Move.TravelSeconds, Move.StrengthCurve);
 }
 
-bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter, bool bLinkedInput)
+bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter, bool bLinkedInput, ACharacter* ForcedTarget)
 {
 	if (!Set || !Movement || !Health || UGhostExecutionComponent::Occupied(Character)) return false;
 	if (Health->IsDead() && Set->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
@@ -219,7 +219,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (bAim)
 	{
 		const bool bShot = Kind == EGhostAction::Shoot || (!Move->Hits.IsEmpty() && Move->Hits[0].Shape == EGhostHitShape::Spell);
-		SelectTarget(bShot);
+		if (IsValid(ForcedTarget)) Target = ForcedTarget;
+		else SelectTarget(bShot);
 		if (Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
 		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();

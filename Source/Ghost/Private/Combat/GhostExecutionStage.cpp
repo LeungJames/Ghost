@@ -152,10 +152,13 @@ bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& 
 
 	// Choose a stable side once. Continuous camera collision is handled on the resulting orbit.
 	const auto& Shot = Profile->Scenes[Result.Index];
-	const FVector Point = FMath::Lerp(Plan.Origin,Plan.TargetOrigin,bMagic ? .78 : .5);
+	const FVector Point = FMath::Lerp(Plan.Origin,Plan.TargetOrigin,bMagic ? .46 : .5);
 	auto Clearance = [&](float Side)
 	{
-		const FVector End = Point - Plan.Forward*224 + Plan.Right*(Side*297) + FVector::UpVector*63;
+		// The orbit subtracts its rotated forward vector from the focus.
+		const float Orbit = FMath::Clamp(Shot.OrbitAngle,30.f,55.f);
+		const float Reach = bMagic ? 397.f + Result.Distance*.56f : 273.f + Result.Distance*.37f;
+		const FVector End = Point - Plan.Forward.RotateAngleAxis(Side * Orbit,FVector::UpVector)*Reach + FVector::UpVector*54;
 		FHitResult Wall;
 		return GetWorld()->SweepSingleByChannel(Wall, Point, End, FQuat::Identity, ECC_Camera,
 			FCollisionShape::MakeSphere(12.f),Params) ? Wall.Time : 1.f;

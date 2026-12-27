@@ -71,7 +71,7 @@ void AGhostHordeFighter::Tick(float Delta)
 	else DeadFor = 0.f;
 	auto* Anim = GetMesh()->GetAnimInstance();
 	const auto* Set = Combat->MoveSet.Get();
-	if (!Anim || !Set || Combat->IsBusy() || GetCharacterMovement()->IsFalling() || (Gym && Gym->bExecuting))
+	if (!Anim || !Set || Combat->IsBusy() || GetCharacterMovement()->IsFalling())
 	{
 		if (Anim && Gait && Anim->Montage_IsPlaying(Gait)) Anim->Montage_Stop(.09f, Gait);
 		Gait = nullptr;

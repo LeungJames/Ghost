@@ -131,8 +131,16 @@ namespace GhostClash
 	}
 }
 
+void UGhostClashFeedbackComponent::Assist(const FGhostHitContext& Contact)
+{
+	// Reuse the impact, ripple and rumble without broadcasting a manual clash or granting a counter.
+	PerfectClash(Contact);
+	bAssist = true;
+}
+
 void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 {
+	bAssist = false;
 	auto* Player = Cast<APlayerController>(Hero->GetController());
 	if (!Player || !Player->IsLocalPlayerController() || !Profile) return;
 	ClashAt = GetWorld()->GetTimeSeconds();
@@ -181,7 +189,7 @@ void UGhostClashFeedbackComponent::PauseWindow()
 
 float UGhostClashFeedbackComponent::LabelOpacity() const
 {
-	if (ClashAt < 0. || !Profile || Profile->LabelSeconds <= 0.f || !IsValid(Combat) || Combat->IsStunned()) return 0.f;
+	if (bAssist || ClashAt < 0. || !Profile || Profile->LabelSeconds <= 0.f || !IsValid(Combat) || Combat->IsStunned()) return 0.f;
 	const float Age = float(GetWorld()->GetTimeSeconds() - ClashAt);
 	return 1.f - FMath::SmoothStep(.74f, 1.f, Age / Profile->LabelSeconds);
 }

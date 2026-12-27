@@ -150,7 +150,7 @@ private:
 	void SelectTarget(bool bRanged);
 	void QueueCommand(EGhostCommand Command, bool bAutomatic);
 	bool Consume(float From);
-	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false);
+	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false, ACharacter* ForcedTarget = nullptr);
 	void BeginStep(const FGhostMoveDefinition& Move);
 	void StopStep();
 	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);

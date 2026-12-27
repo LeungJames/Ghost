@@ -20,8 +20,10 @@ public:
 	static void Release(UGhostCombatComponent& Owner, int32 Index);
 	static void Clear(UWorld& World, AActor* Owner = nullptr);
 	virtual void Tick(float Delta) override;
+	float TimeToContact(const ACharacter& Hero) const;
 
 private:
+	friend class UGhostClashSubsystem;
 	enum class EState : uint8 { Charging, Flying, Field, Flash };
 	EState State = EState::Charging;
 	UPROPERTY(Transient) FGhostHitWindow Hit;
@@ -36,11 +38,12 @@ private:
 	uint32 Serial = 0;
 	FName ID;
 	int32 Window = 0;
-	bool bPlayer = false, bFirst = true, bReflected = false;
+	bool bPlayer = false, bFirst = true, bReflected = false, bImpactPending = false;
 	float Age = 0.f, Duration = 0.f, Radius = 0.f;
 	static AGhostCombatProjectile* Create(UGhostCombatComponent& Owner, int32 Index);
 	bool LineClear(FVector A, FVector B, AActor* Ignore) const;
 	bool Strike(ACharacter* Other, FVector Point, float Fraction);
+	void ResolveImpact(ACharacter* Other, FVector Point, float Fraction);
 	void Area();
 	void Fly(float Delta);
 	void Draw() const;

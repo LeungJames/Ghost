@@ -109,7 +109,7 @@ static bool Install(UGhostMoveSetDataAsset& Set)
 		auto& Staff = Set.Parts.AddDefaulted_GetRef();
 		Staff.Mesh = Load<UStaticMesh>(TEXT("/Game/AnimationPacks/Witch_Animation_Set/Weapon/SM_Staff"));
 		Staff.Bone = TEXT("hand_r");
-		Staff.Offset = FTransform(FRotator(0,0,0),FVector(7,-2,0));
+		Staff.Offset = FTransform(FRotator::ZeroRotator,FVector(-8,4,-62),FVector(4.6f,4.6f,5.2f));
 		for (const TCHAR* Dir : {TEXT("front"),TEXT("right45"),TEXT("right"),TEXT("right135"),TEXT("back"),TEXT("left135"),TEXT("left"),TEXT("left45")})
 		{
 			Set.Run.Add(Clip(FString(TEXT("run_strafe_"))+Dir));
@@ -140,7 +140,7 @@ static bool Install(UGhostMoveSetDataAsset& Set)
 	B.Branch(Two,C::Light,Rain,29,33,T::Pause);
 	if (auto* M=Move(Arc,TEXT("skill3"),E::Strike,21,49,39)) Cast(*M,33,S::Chain,18,5,395,Shock);
 	if (auto* M=Move(Ring,TEXT("skill4"),E::Strike,19,49,39))
-			Cast(*M,32,S::Nova,23,9,285,Shock);
+		Cast(*M,32,S::Nova,23,9,285,Shock);
 	// Upgrade only the original airborne launch. Leave designer-authored travel untouched.
 	bool bTravelChanged=false;
 	for (auto& M : Set.Moves)
@@ -214,6 +214,21 @@ static bool Install(UGhostMoveSetDataAsset& Set)
 	if (auto* M=Move(Volley,TEXT("skill3"),E::Shoot,20,50,44))
 		for (int F : {30,33,36}) Cast(*M,F,S::Bolt,9,2,0,Basic).bLowStagger=true;
 	B.Branch(Volley,C::Shoot,Fire,44,49);
+	// Pausing after an aerial missile opens a gravity bridge into the dive.
+	const FName AirWell(TEXT("Mage.AirGravity"));
+	if (auto* M = Move(AirWell,TEXT("skill5"),E::AirStrike,58,80,70,true,1.6f))
+		Cast(*M,65,S::Gravity,10,3,450,Shock);
+	B.Branch(AirFire,C::Light,AirWell,16,20,T::Pause);
+	B.Branch(AirWell,C::Heavy,Dive,70,79);
+	if (Set.Parts.IsValidIndex(0))
+	{
+		auto& Staff = Set.Parts[0];
+		if (Staff.Offset.Equals(FTransform(FVector(7,-2,0))))
+		{
+			Staff.Offset = FTransform(FRotator::ZeroRotator,FVector(-8,4,-62),FVector(4.6f,4.6f,5.2f));
+			bTravelChanged = true;
+		}
+	}
 	for (const auto& M : Set.Moves)
 		if (!M.bUninterruptible && M.LinkFrom>=0 && M.Action!=E::Shoot && M.Action!=E::Reaction && M.Action!=E::Charge && M.Action!=E::Dodge)
 			B.Branch(M.ID,C::Shoot,M.bAir ? AirFire : Fire,M.LinkFrom,M.EndFrame);

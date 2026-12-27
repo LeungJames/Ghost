@@ -1,17 +1,50 @@
 #include "AI/GhostHordeDirector.h"
 
 #include "Characters/GhostHordeFighter.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
 #include "Training/GhostGymGameMode.h"
 
 namespace GhostHorde
 {
+	// Test the torso against the camera frustum, including a margin for the
+	// windup. Avoid render timestamps so the same decisions work under NullRHI.
+	struct FView
+	{
+		FVector Eye;
+		FRotator Rotation;
+		double Width = 1., Height = .5625;
+
+		explicit FView(const APawn& Player)
+		{
+			Rotation = Player.GetControlRotation();
+			Eye = Player.GetActorLocation()-Rotation.Vector()*360.;
+			if (const auto* PC = Cast<APlayerController>(Player.GetController()); PC && PC->PlayerCameraManager)
+			{
+				PC->GetPlayerViewPoint(Eye,Rotation);
+				const float FOV = FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle(),40.f,130.f);
+				Width = FMath::Tan(FMath::DegreesToRadians(FOV*.5f));
+				int32 X = 0, Y = 0;
+				PC->GetViewportSize(X,Y);
+				Height = Width * (X > 0 && Y > 0 ? double(Y)/X : .5625);
+			}
+		}
+
+		bool Readable(const ACharacter& Fighter) const
+		{
+			const FVector Local = Rotation.UnrotateVector(UGhostTargetingComponent::AimPoint(Fighter)-Eye);
+			return Local.X > 85. && FMath::Abs(Local.Y) < Local.X*Width*.87 && FMath::Abs(Local.Z) < Local.X*Height*.90;
+		}
+	};
+
 	static bool CanAct(const AGhostHordeFighter& Fighter)
 	{
 		return !Fighter.IsPassive() && !Fighter.Combat->IsBusy() && !Fighter.GetCharacterMovement()->IsFalling();
@@ -54,7 +87,10 @@ void UGhostHordeDirector::ResetFormation()
 		auto& Slot = Slots.AddDefaulted_GetRef();
 		Slot.Actor = Fighter;
 		Slot.Goal = Fighter->GetActorLocation();
-		Slot.Angle = Player ? (Slot.Goal - Player->GetActorLocation()).Rotation().Yaw : 70.f*Slots.Num();
+		Slot.Angle = Player ? float(FMath::FindDeltaAngleDegrees(Player->GetControlRotation().Yaw,
+			(Slot.Goal - Player->GetActorLocation()).Rotation().Yaw)) : 0.f;
+		const float Arc = Fighter->IsRanged() ? 36.f : 63.f;
+		Slot.Angle = FMath::Clamp(Slot.Angle,-Arc,Arc);
 		Slot.Ready = GetWorld()->GetTimeSeconds() + (Fighter->IsRanged() ? .80 : .42);
 	}
 }
@@ -67,6 +103,13 @@ void UGhostHordeDirector::Suspend(bool bPause)
 	{
 		Slot.bHasTurn = false;
 		Slot.Committed = NAME_None;
+		Slot.VisibleTicks = 0;
+		if (bPause && Slot.Actor.IsValid())
+		{
+			Slot.Goal = Slot.Actor->GetActorLocation() - FVector::UpVector * Slot.Actor->GetSimpleCollisionHalfHeight();
+			if (auto* Controller = Slot.Actor->GetController(); Controller && GhostHorde::CanAct(*Slot.Actor))
+				Controller->StopMovement();
+		}
 		Slot.Ready = GetWorld()->GetTimeSeconds() + .50;
 	}
 }
@@ -93,7 +136,8 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 {
 	if (bSuspended || !GhostHorde::CanAct(Fighter)) return NAME_None;
 	const auto* Slot = Slots.FindByPredicate([&](const FSlot& S){ return S.Actor.Get() == &Fighter; });
-	if (!Slot || !Slot->bHasTurn || !Slot->Committed.IsNone()) return NAME_None;
+	if (!Slot || !Slot->bHasTurn || !Slot->Committed.IsNone() || Slot->VisibleTicks < 2
+		|| !GhostHorde::FView(Player).Readable(Fighter)) return NAME_None;
 	const double Distance = Fighter.GetHorizontalDistanceTo(&Player);
 	FName ID;
 	if (Fighter.IsRanged())
@@ -157,11 +201,11 @@ void UGhostHordeDirector::Assign(bool bRanged, const APawn& Player, double Now)
 		}
 		if (Slot.bHasTurn)
 		{
-			if (GhostHorde::CanAct(*Fighter) && Now < Slot.AssignedUntil) return;
+			if (GhostHorde::CanAct(*Fighter) && Slot.VisibleTicks > 0 && Now < Slot.AssignedUntil) return;
 			Slot.bHasTurn = false;
 			Slot.Ready = Now + .55;
 		}
-		if (Now < Slot.Ready || !GhostHorde::CanAct(*Fighter)) continue;
+		if (Now < Slot.Ready || Slot.VisibleTicks < 2 || !GhostHorde::CanAct(*Fighter)) continue;
 		const double Distance = Fighter->GetHorizontalDistanceTo(&Player);
 		const double Penalty = bRanged && Distance > 204. && !GhostHorde::ClearShot(*Fighter, Player) ? 6000. : 0.;
 		const double Score = Slot.Turns * 4000. + Distance + Penalty;
@@ -178,12 +222,23 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 {
 	auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (!Nav) return;
-	const FVector Center = Player.GetActorLocation() - FVector::UpVector * Player.GetSimpleCollisionHalfHeight();
+	FVector Center = Player.GetActorLocation() - FVector::UpVector * Player.GetSimpleCollisionHalfHeight();
+	FNavLocation Floor;
+	if (Nav->ProjectPointToNavigation(Center,Floor,FVector(120.,120.,5000.))) Center.Z = Floor.Location.Z;
+	const double Heading = bSuspended ? Player.GetControlRotation().Yaw : GhostHorde::FView(Player).Rotation.Yaw;
+	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();
+	const auto* Locked = Targeting ? Targeting->GetLockedTarget() : nullptr;
+	FVector Partner = Center;
 	TArray<FVector,TInlineAllocator<5>> Reserved;
 	TArray<FVector,TInlineAllocator<2>> FiringLanes;
 	for (const auto& Slot : Slots)
 	{
 		const auto* Actor = Slot.Actor.Get();
+		if (bSuspended && Actor && UGhostExecutionComponent::Occupied(Actor))
+		{
+			Partner = Actor->GetActorLocation();
+			Partner.Z = Center.Z;
+		}
 		if (!Actor || Slot.Committed.IsNone()) continue;
 		Reserved.Add(Actor->GetActorLocation());
 		if (Actor->IsRanged() && Slot.Committed != TEXT("Enemy.Mage.Blast") && Slot.Committed != TEXT("Enemy.Mage.Push"))
@@ -197,10 +252,16 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 		auto& Slot = Slots[I];
 		const auto* Fighter = Slot.Actor.Get();
 		if (!Fighter || !Slot.Committed.IsNone() || !GhostHorde::CanAct(*Fighter)) continue;
-		const bool bApproach = !Fighter->IsRanged() && Slot.bHasTurn;
-		const float Radius = bApproach ? 108.f : Fighter->IsRanged() ? 870.f + (I%2)*112.f : 310.f + (I%3)*48.f;
-		const float Angle = bApproach ? (Fighter->GetActorLocation()-Center).Rotation().Yaw
-			: Slot.Angle + 24.f*FMath::Sin(float(Now)*.86f + I*1.7f);
+		const bool bApproach = !bSuspended && !Fighter->IsRanged() && Slot.bHasTurn;
+		const float Radius = bApproach ? 108.f : Fighter->IsRanged() ? 870.f + (I%2)*112.f :
+			bSuspended ? 380.f + (I%3)*30.f : 310.f + (I%3)*48.f;
+		const double Current = (Fighter->GetActorLocation()-Center).Rotation().Yaw;
+		const double Sway = (Fighter->IsRanged() ? 12. : 22.) * FMath::Sin(Now*.86 + I*1.7);
+		// Advance along the arc. A player sprinting past a formation should
+		// never send every enemy straight back through the player's capsule.
+		// The focused actor drives camera yaw. Don't feed that yaw back into its own bearing.
+		const double Angle = bApproach || (!bSuspended && Locked == Fighter) ? Current :
+			FMath::FixedTurn(Current,Heading+Slot.Angle+Sway,48.);
 		// Search adjacent slots when the hero is near a wall. The same member
 		// keeps its nominal bearing, so units step aside instead of swapping lanes.
 		for (int32 Try=0; Try<16; ++Try)
@@ -220,6 +281,17 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 			// Walk around a teammate's telegraphed bolt. A caster whose lane is
 			// blocked also searches adjacent bearings before asking for another turn.
 			const FVector Flat(Goal.Location.X,Goal.Location.Y,Center.Z);
+			if (bSuspended)
+			{
+				if (FMath::PointDistToSegmentSquared(Flat,Center,Partner) < FMath::Square(205.f)) continue;
+				// Clear the actual route as well as its endpoint. A spectator who
+				// starts too close may move away, never deeper into the paired shot.
+				FVector From = Fighter->GetActorLocation(), RoutePoint, StagePoint;
+				From.Z = Center.Z;
+				FMath::SegmentDistToSegmentSafe(From,Flat,Center,Partner,RoutePoint,StagePoint);
+				const float StartGap = FMath::PointDistToSegmentSquared(From,Center,Partner);
+				if (FVector::DistSquared(RoutePoint,StagePoint)+1. < FMath::Min(StartGap,FMath::Square(170.f))) continue;
+			}
 			if (FiringLanes.ContainsByPredicate([&](const FVector& From)
 				{ return FMath::PointDistToSegmentSquared(Flat,From,Center) < FMath::Square(76.f); })) continue;
 			if (Fighter->IsRanged() && Slot.bHasTurn && !GhostHorde::ClearShotFrom(*Fighter,Player,
@@ -234,10 +306,18 @@ void UGhostHordeDirector::Position(const APawn& Player, double Now)
 void UGhostHordeDirector::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
-	if (bSuspended) return;
 	auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
 	if (!Player) return;
 	const double Now = GetWorld()->GetTimeSeconds();
+	if (bSuspended)
+	{
+		const auto* Gym = CastChecked<AGhostGymGameMode>(GetOwner());
+		if (Gym->bExecuting && !Gym->IsPassive() && !Gym->BetweenWaves()) Position(*Player,Now);
+		return;
+	}
+	const GhostHorde::FView View(*Player);
+	for (auto& Slot : Slots)
+		Slot.VisibleTicks = Slot.Actor.IsValid() && View.Readable(*Slot.Actor) ? FMath::Min(Slot.VisibleTicks+1,2) : 0;
 	Arrivals.RemoveAll([Now](double At){ return At + .65 < Now; });
 	Assign(false,*Player,Now);
 	Assign(true,*Player,Now);

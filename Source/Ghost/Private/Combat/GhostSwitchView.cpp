@@ -121,6 +121,7 @@ void UGhostPartyComponent::ChooseSide()
 
 void UGhostPartyComponent::BeginTransition()
 {
+	EntrySeconds = PredictArrival();
 	Departed = Outgoing.Body->GetComponentTransform();
 	if (!Echo && Profile->Echo) Echo = UMaterialInstanceDynamic::Create(Profile->Echo, this);
 	if (Echo) Echo->SetVectorParameterValue(TEXT("Tint"), bMage ?
@@ -153,18 +154,21 @@ void UGhostPartyComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
 		SetComponentTickEnabled(false);
 		return;
 	}
-	if (bArriving && Age >= .18f) EndArrival();
+	const float Lead = EntrySeconds < .18f ? 0.f : .07f;
+	if (bArriving && Age >= EntrySeconds) EndArrival();
 	if (bArriving)
 	{
-		if (Age >= .07f) Incoming.Body->SetHiddenInGame(false, true);
+		if (Age >= Lead) Incoming.Body->SetHiddenInGame(false, true);
 		Incoming.Follow(*Hero);
-		const float T = FMath::SmoothStep(.075f, .18f, Age);
+		const float T = FMath::SmoothStep(Lead, EntrySeconds, Age);
 		const FVector Origin = Hero->GetActorLocation();
 		const FVector Offset = Entrance * (1.f - T);
 		Incoming.Body->AddWorldOffset(Offset * GhostSwitchView::Clearance(*Hero, Origin, Origin + Offset, 32.f));
 	}
-	const float Leave = .34f * FMath::SmoothStep(.08f, .18f, Age) + .66f * FMath::SmoothStep(.18f, .31f, Age);
-	Outgoing.Body->SetWorldLocation(Departed.GetLocation() + Exit * Leave);
+	const float Leave = .46f * FMath::SmoothStep(Lead, EntrySeconds, Age) + .54f * FMath::SmoothStep(EntrySeconds, .31f, Age);
+	const FVector Out = Departed.GetLocation() + Hero->GetActorLocation() - Hero->GetMesh()->GetComponentLocation();
+	const float Space = GhostSwitchView::Clearance(*Hero, Out, Out + Exit * Leave, 32.f);
+	Outgoing.Body->SetWorldLocation(Departed.GetLocation() + Exit * (Leave * Space));
 	if (Age >= .30f && Echo)
 	{
 		if (!bFading)

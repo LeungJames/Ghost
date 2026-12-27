@@ -5,6 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "GhostClashSubsystem.generated.h"
 
+class AGhostCombatProjectile;
 class UAnimMontage;
 class UGhostCombatComponent;
 
@@ -16,6 +17,7 @@ class GHOST_API UGhostClashSubsystem final : public UTickableWorldSubsystem
 
 public:
 	void Sample(UGhostCombatComponent& Attacker, float From);
+	void QueueBolt(AGhostCombatProjectile& Projectile, UGhostCombatComponent& Victim, FVector Point, float Time);
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
@@ -35,6 +37,9 @@ private:
 		FVector Point;
 		float Time;
 		int32 Guard = INDEX_NONE;
+		// Released projectiles stay live independently of the source montage.
+		TWeakObjectPtr<AGhostCombatProjectile> Bolt = nullptr;
+		uint32 CastSerial = 0;
 	};
 	TArray<FMove> Moves;
 	TArray<FCandidate> Contacts;

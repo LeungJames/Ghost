@@ -4,6 +4,7 @@
 #include "Animation/AnimMontage.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCombatProjectile.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Combat/GhostPoiseComponent.h"
@@ -49,6 +50,16 @@ void UGhostClashSubsystem::Sample(UGhostCombatComponent& Attacker, float From)
 		});
 }
 
+void UGhostClashSubsystem::QueueBolt(AGhostCombatProjectile& Projectile, UGhostCombatComponent& Victim,
+	FVector Point, float Time)
+{
+	FGhostHitContext Hit;
+	Hit.Attacker = Projectile.GetOwner();
+	Hit.Victim = Victim.Character;
+	Hit.HitIndex = Projectile.Window;
+	Contacts.Add({INDEX_NONE, &Victim, Victim.ResetSerial, Hit, Point, Time, INDEX_NONE, &Projectile, Projectile.Serial});
+}
+
 UGhostCombatComponent* UGhostClashSubsystem::LiveMove(int32 Index) const
 {
 	const FMove& Move = Moves[Index];
@@ -86,16 +97,17 @@ int32 UGhostClashSubsystem::GuardWindow(const FCandidate& Event) const
 void UGhostClashSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	if (Moves.IsEmpty()) return;
+	if (Moves.IsEmpty() && Contacts.IsEmpty()) return;
 	// Resolve an eligible clash before the reciprocal hit of that exact window.
 	// Other moves and earlier ticks keep their results, including any interruptions.
 	for (auto& Event : Contacts)
 	{
+		if (Event.Move == INDEX_NONE) continue;
 		Event.Guard = GuardWindow(Event);
 		if (Event.Guard == INDEX_NONE) continue;
 		for (auto& ReturnHit : Contacts)
-			if (ReturnHit.Contact.Attacker == Event.Contact.Victim && ReturnHit.Contact.Victim == Event.Contact.Attacker &&
-				ReturnHit.Contact.HitIndex == Event.Guard)
+			if (ReturnHit.Move != INDEX_NONE && ReturnHit.Contact.Attacker == Event.Contact.Victim &&
+				ReturnHit.Contact.Victim == Event.Contact.Attacker && ReturnHit.Contact.HitIndex == Event.Guard)
 				ReturnHit.Time = FMath::Max(ReturnHit.Time, Event.Time);
 	}
 	Contacts.Sort([](const FCandidate& A, const FCandidate& B)
@@ -104,12 +116,24 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		if ((A.Guard == INDEX_NONE) != (B.Guard == INDEX_NONE)) return A.Guard != INDEX_NONE;
 		if (A.Contact.Attacker != B.Contact.Attacker)
 			return A.Contact.Attacker->GetFName().LexicalLess(B.Contact.Attacker->GetFName());
+		if (A.CastSerial != B.CastSerial) return A.CastSerial < B.CastSerial;
 		return A.Contact.HitIndex < B.Contact.HitIndex;
 	});
 	for (auto& Event : Contacts)
 	{
-		auto* Source = LiveMove(Event.Move);
 		auto* Victim = Event.Victim.Get();
+		if (Event.Move == INDEX_NONE)
+		{
+			auto* Bolt = Event.Bolt.Get();
+			if (!Bolt || !Bolt->bImpactPending || Bolt->Serial != Event.CastSerial) continue;
+			if (!Victim || Victim->ResetSerial != Event.ResetSerial || !IsValid(Victim->Character) ||
+				!Bolt->Caster.IsValid() || !IsValid(Bolt->GetOwner()) || UGhostExecutionComponent::Protected(Victim->Character))
+				Bolt->Destroy();
+			else
+				Bolt->ResolveImpact(Victim->Character, Event.Point, Event.Time);
+			continue;
+		}
+		auto* Source = LiveMove(Event.Move);
 		const int32 HitIndex = Event.Contact.HitIndex;
 		if (!Source || !Victim || UGhostExecutionComponent::Protected(Victim->Character) || Victim->ResetSerial != Event.ResetSerial ||
 			Source->Trace->HasResolved(HitIndex, Victim->Character)) continue;

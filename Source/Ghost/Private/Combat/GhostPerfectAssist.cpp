@@ -10,10 +10,39 @@
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
 #include "Feedback/GhostCombatTime.h"
+#include "Feedback/GhostClashFeedbackComponent.h"
+#include "Characters/GhostEnemyCharacter.h"
+#include "Combat/GhostCombatProjectile.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameTime.h"
 #include "NiagaraSystem.h"
 #include "Sound/SoundBase.h"
+
+float UGhostPartyComponent::PredictArrival() const
+{
+	// Purely visual. Damage, cooldown and support moves are resolved at actual contact.
+	float Soonest = BIG_NUMBER;
+	for (TActorIterator<AGhostCombatProjectile> It(GetWorld()); It; ++It)
+		Soonest = FMath::Min(Soonest, It->TimeToContact(*Hero));
+	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		const auto* Source = It->Combat.Get();
+		if (!Source || !Source->Active || !Source->Trace || !Source->CurrentSet() || Source->IsStunned()) continue;
+		const auto& M = *Source->Active;
+		for (int32 I = 0; I < M.Hits.Num(); ++I)
+		{
+			const auto& H = M.Hits[I];
+			if (!H.bCanBeClashed || H.End + 1.f <= Source->Frame ||
+				(H.Shape != EGhostHitShape::Blade && H.Shape != EGhostHitShape::Fist) ||
+				Source->Trace->HasResolved(I,Hero)) continue;
+			const float Seconds = (H.Start - Source->Frame) / FMath::Max(1.f, M.FPS() * M.Rate);
+			if (Seconds < Soonest && Seconds <= Profile->AssistWindow &&
+				Source->Trace->WouldHit(*Source->CurrentSet(),M,I,Source->Frame,*Hero)) Soonest = Seconds;
+		}
+	}
+	return Soonest > Profile->AssistWindow ? .18f : FMath::Clamp(Soonest, .067f, .14f);
+}
 
 bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact,
 	bool bProjectile, float ContactTime)
@@ -68,11 +97,9 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	Combat->Thaw();
 	Combat->AttackDirection = Toward;
 	Hero->SetActorRotation(Toward.Rotation());
-	if (!Combat->StartMove(Set, ID)) return false;
+	if (!Combat->StartMove(Set, ID, false, false, Enemy.Character)) return false;
 	// A reset raised by a move-start subscriber invalidates the original collision too.
 	if (Combat->ResetSerial != Serial || Enemy.ResetSerial != EnemySerial || Combat->CurrentMove() != ID) return true;
-	Combat->Target = Enemy.Character;
-	Combat->AttackDirection = Toward;
 	AssistedAt = Now;
 	ReadyAt = SwitchedAt + Profile->AssistCooldown;
 	if (!bProjectile)
@@ -97,6 +124,7 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	Enemy.Freeze(Profile->HitStop);
 	Combat->Freeze(Profile->HitStop);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Assist(*Combat);
+	if (auto* FX = Hero->FindComponentByClass<UGhostClashFeedbackComponent>()) FX->Assist(Contact);
 	Burst(Profile->AssistFX, Profile->AssistSound, Contact.ImpactPoint);
 	return true;
 }

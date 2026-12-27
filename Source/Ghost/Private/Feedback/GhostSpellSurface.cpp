@@ -14,7 +14,11 @@ void AGhostCombatProjectile::Draw() const
 	const FVector Right = Rotation.RotateVector(FVector::RightVector);
 	const FVector Up = Rotation.RotateVector(FVector::UpVector);
 	const FVector Normal = Rotation.Vector();
-	const FLinearColor Color = bPlayer ? FLinearColor(.42f,.045f,1.f) : FLinearColor(1.f,.12f,.008f);
+	const auto Weapon = Hit.Presentation ? Hit.Presentation->Cue.Weapon : EGhostWeaponFeel::Mage;
+	const bool bBlade = bPlayer && Weapon == EGhostWeaponFeel::Katana;
+	const bool bGlove = bPlayer && Weapon == EGhostWeaponFeel::Fist;
+	const FLinearColor Color = !bPlayer ? FLinearColor(1.f,.12f,.008f) : bBlade ? FLinearColor(.04f,.59f,1.f) :
+		bGlove ? FLinearColor(1.f,.034f,.008f) : FLinearColor(.42f,.045f,1.f);
 	const FLinearColor White = FMath::Lerp(Color,FLinearColor::White,.77f);
 	GhostSlash::FBatch FX;
 	const float T = FMath::Clamp(Age / FMath::Max(.01f,Duration),0.f,1.f);
@@ -45,7 +49,39 @@ void AGhostCombatProjectile::Draw() const
 			Prev=End;
 		}
 	};
-	if (State == EState::Flying)
+	if (bBlade || bGlove)
+	{
+		// A ranged assist inherits the incoming fighter's weapon language.
+		if (State == EState::Charging) Spark(Origin, 4.f + 10.f*T);
+		else
+		{
+			const float Strength = FMath::Square(1.f - T);
+			const FVector Travel = (Center-Origin).GetSafeNormal(UE_SMALL_NUMBER,Normal);
+			const FVector Span = (Right*.82 + Up*.57).GetSafeNormal();
+			Line(Origin,Center,12.f,Color,.26f*Strength);
+			if (bBlade)
+			{
+				for (int32 I=0; I<=32; ++I)
+				{
+					const float U = I/16.f - 1.f;
+					const float Width = 1.f-FMath::Square(U);
+					const FVector P = Center + Span*(Radius*U) + Travel*(Width*108.f-78.f+120.f*T);
+					FX.Point(P - Travel*(Width*106.f),Color,0.f);
+					FX.Point(P - Travel*(Width*32.f),Color,Strength*Width);
+					FX.Point(P,White,Strength*Width);
+					FX.Point(P+Travel*6.f,Color,0.f);
+					if (I) FX.Bridge(4);
+				}
+			}
+			else
+			{
+				for (int32 I=0; I<3; ++I)
+					FX.Ring(Center-Travel*(I*48),Right,Up,Radius*(.36f+T*.7f-I*.10f),13,Color,White,Strength);
+			}
+			Spark(Center,44.f*Strength);
+		}
+	}
+	else if (State == EState::Flying)
 	{
 		Spark(Center,bPlayer ? 12 : 19);
 		const FVector Tail = Center - Velocity.GetSafeNormal()*FMath::Min(180.,(Center-Origin).Size());
