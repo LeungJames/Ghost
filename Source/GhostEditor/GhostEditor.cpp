@@ -2,6 +2,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/CoreDelegates.h"
 
+bool BuildGhostKatanaSkills();
 bool BuildGhostArsenal();
 bool BuildGhostGuns();
 bool BuildGhostGuards();
@@ -20,6 +21,13 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		SkillsCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildSkills"),
+			TEXT("Install missing weapon techniques and links without replacing authored moves."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostKatanaSkills();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildSkills %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		ArenaCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildBossGym"),
 			TEXT("Create the Warden duel in a separate Eclipse map."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -74,6 +82,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> SkillsCommand;
 	TUniquePtr<FAutoConsoleCommand> ArenaCommand;
 	TUniquePtr<FAutoConsoleCommand> BossCommand;
 	TUniquePtr<FAutoConsoleCommand> ArsenalCommand;

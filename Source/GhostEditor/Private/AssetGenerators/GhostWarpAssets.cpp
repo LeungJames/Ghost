@@ -12,7 +12,7 @@
 
 namespace GhostWarpAssets
 {
-static UAnimSequence* CreateClip(const FGhostMoveDefinition& Move, int32 EndFrame)
+UAnimSequence* CreateClip(const FGhostMoveDefinition& Move, int32 EndFrame)
 {
 	UAnimSequence* Source = Move.Animation;
 	FString Name = Source->GetName();

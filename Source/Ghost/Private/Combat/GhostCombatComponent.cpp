@@ -161,8 +161,19 @@ bool UGhostCombatComponent::TryStartMove(FName ID)
 
 void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
 {
-	Dash(Character->GetActorForwardVector() * FMath::Sign(Move.Distance),
-		FMath::Abs(Move.Distance), Move.TravelSeconds, Move.StrengthCurve);
+	FVector Heading = Character->GetActorForwardVector();
+	float Travel = FMath::Abs(Move.Distance);
+	if (Character->IsA<AGhostCharacter>())
+	{
+		Heading = AttackDirection.GetSafeNormal2D(UE_SMALL_NUMBER, Heading);
+		if (Move.Distance > 0.f && Target.IsValid())
+		{
+			// Re-evaluate the available gap after a retreat. Never advance through the opponent.
+			const float Gap = Character->GetSimpleCollisionRadius() + Target->GetSimpleCollisionRadius() + Move.ApproachGap;
+			Travel = FMath::Clamp(float(Character->GetHorizontalDistanceTo(Target.Get())) - Gap, 0.f, Travel);
+		}
+	}
+	Dash(Heading * FMath::Sign(Move.Distance), Travel, Move.TravelSeconds, Move.StrengthCurve);
 }
 
 bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
@@ -190,7 +201,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 	Frame = float(Move->StartFrame);
 	bConfirmed = bChase = false;
 	Trace->ResetAttack();
-	const bool bAim = !bReaction && !Move->Hits.IsEmpty() && Character->IsA<AGhostCharacter>();
+	const bool bAim = !bReaction && Character->IsA<AGhostCharacter>() &&
+		(!Move->Hits.IsEmpty() || (Kind == EGhostAction::DiveStart && Move->Distance > 0));
 	if (bAim)
 	{
 		const bool bShot = Kind == EGhostAction::Shoot;
@@ -239,18 +251,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 		{
 			BeginDive(Move->VerticalSpeed, bCarryTarget);
 		}
-		if (bAim && !bWarped && Kind != EGhostAction::Shoot)
-		{
-			float Travel = Move->Distance;
-			if (Target.IsValid())
-			{
-				const FVector Delta = Target->GetActorLocation() - Character->GetActorLocation();
-				AttackDirection = Delta.GetSafeNormal2D();
-				Travel = FMath::Min(Travel, FMath::Max(0.f, float(Delta.Size2D()) - (Character->GetSimpleCollisionRadius() + Target->GetSimpleCollisionRadius() + Move->ApproachGap)));
-			}
-			if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
-			Dash(AttackDirection, Travel, Move->TravelSeconds, Move->StrengthCurve);
-		}
+		if (!bWarped && Move->RetreatDistance > 0.f)
+			Dash(-AttackDirection, Move->RetreatDistance, Move->TravelDelay, nullptr);
 		else if (!bWarped && Move->TravelDelay <= 0.f)
 			BeginStep(*Move);
 	}
