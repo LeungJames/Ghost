@@ -61,7 +61,10 @@ UENUM(BlueprintType)
 enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
 UENUM(BlueprintType)
-enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell };
+enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell, OrbitBlade };
+
+UENUM(BlueprintType)
+enum class EGhostOrbitPath : uint8 { Send, Cross, Wheel, Split, Guard, Recall, Lift, Crush, Surge };
 
 UENUM(BlueprintType)
 enum class EGhostSpell : uint8 { Bolt, Blast, Nova, Gravity, Chain };
@@ -84,6 +87,8 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Start = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 End = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostHitShape Shape = EGhostHitShape::Blade;
+	UPROPERTY(EditAnywhere, Category=Orbit) EGhostOrbitPath Orbit = EGhostOrbitPath::Send;
+	UPROPERTY(EditAnywhere, Category=Orbit) bool bGravityBurst = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Bone = TEXT("hand_r");
 	/** Nonzero impact origins are in cm from the attacker's feet, in facing space. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FVector OriginOffset = FVector::ZeroVector;
@@ -199,6 +204,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FTransform Grip;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FName DisplayName;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) TArray<FGhostWeaponPart> Parts;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) TObjectPtr<class UGhostBladeTrajectoryProfile> OrbitProfile;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TObjectPtr<UAnimSequence> Idle;
 	/** Optional eight-way loops, clockwise from forward. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TArray<TObjectPtr<UAnimSequence>> Walk;

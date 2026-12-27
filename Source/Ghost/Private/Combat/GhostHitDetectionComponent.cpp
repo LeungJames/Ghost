@@ -1,4 +1,5 @@
 #include "Combat/GhostHitDetectionComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Combat/GhostRangedAttack.h"
 #include "Animation/AnimSequence.h"
@@ -114,7 +115,7 @@ bool UGhostHitDetectionComponent::WouldHit(const UGhostMoveSetDataAsset& Set, co
 	}
 
 	const auto& Hit = Move.Hits[HitIndex];
-	if (Hit.Shape == EGhostHitShape::Shot || Hit.Shape == EGhostHitShape::Spell) return false;
+	if (Hit.Shape == EGhostHitShape::OrbitBlade || Hit.Shape == EGhostHitShape::Shot || Hit.Shape == EGhostHitShape::Spell) return false;
 	const float FPS = Move.FPS();
 	if (FPS <= 0.f || Hit.Radius <= 0.f || Hit.Start < Move.StartFrame || Hit.Start > Hit.End
 		|| Hit.End > Move.EndFrame || Hit.End >= Move.Animation->GetNumberOfSampledKeys()) return false;
@@ -171,7 +172,7 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 	// Record every limb before its first active frame, even across gaps in a multi-hit string.
 	TMap<FName, FTransform, TInlineSetAllocator<4>> Current;
 	for (const auto& Hit : Move.Hits)
-		if (Hit.Shape != EGhostHitShape::Impact && Hit.Shape != EGhostHitShape::Shot && Hit.Shape != EGhostHitShape::Spell && !Current.Contains(Hit.Bone))
+		if ((Hit.Shape == EGhostHitShape::Blade || Hit.Shape == EGhostHitShape::Fist) && !Current.Contains(Hit.Bone))
 			Current.Add(Hit.Bone, UGhostBoneImpactComponent::UnshakenHand(Owner->GetMesh(), Hit.Bone));
 	const auto* PC = GetWorld()->GetFirstPlayerController();
 	auto* HUD = PC ? PC->GetHUD() : nullptr;
@@ -182,6 +183,12 @@ void UGhostHitDetectionComponent::Sample(const UGhostMoveSetDataAsset& Set, cons
 	{
 		const auto& Hit = Move.Hits[Index];
 		if (Hit.Shape == EGhostHitShape::Spell || From >= Hit.End + 1.f || To < Hit.Start) continue;
+		if (Hit.Shape == EGhostHitShape::OrbitBlade)
+		{
+			if (auto* Orbit = Owner->FindComponentByClass<UGhostOrbitBladeComponent>())
+				Orbit->Sample(Move, Index, From, To, Aim, Collect);
+			continue;
+		}
 		if (Hit.Shape == EGhostHitShape::Shot)
 		{
 			// Remember missed and blocked shots too, including both barrels on the same frame.

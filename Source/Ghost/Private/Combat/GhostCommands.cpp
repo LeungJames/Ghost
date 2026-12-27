@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCommandInputComponent.h"
@@ -83,6 +84,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	const FVector Direction = Character->IsA<AGhostCharacter>()
 		? CastChecked<AGhostCharacter>(Character)->GetCombatDirection() : Character->GetLastMovementInputVector();
 	FBufferedCommand Request{Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction, T::Normal, bAutomatic};
+	if (Command == C::Heavy) Request.PressLocation = Character->GetActorLocation();
 	const auto Gesture = bFresh && CommandInput
 		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
 	if (bAir && Command == C::Light && !HasAirStrikeRemaining())
@@ -189,6 +191,9 @@ bool UGhostCombatComponent::Consume(float From)
 		Next = Set->GroundHeavy;
 	MovePress = Pending.Press;
 	AttackDirection = Pending.Direction.GetSafeNormal2D();
+	if (Set->OrbitProfile && Pending.Input == C::Heavy)
+		if (auto* Blades = Character->FindComponentByClass<UGhostOrbitBladeComponent>())
+			Blades->LockReturn(Pending.PressLocation);
 	const bool bCounter = Pending.Technique == T::Counter;
 	Pending = {};
 	return StartMove(Set, Next, bCounter, true);

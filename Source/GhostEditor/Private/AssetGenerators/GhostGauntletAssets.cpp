@@ -16,7 +16,8 @@ namespace GhostGauntletAssets
 {
 using E = EGhostAction;
 using C = EGhostCommand;
-using namespace GhostCombatAssets;
+using GhostCombatAssets::Locked;
+using GhostCombatAssets::Save;
 
 template<class T>
 static T* Load(const FString& Path)

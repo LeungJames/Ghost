@@ -80,6 +80,7 @@ protected:
 private:
 	friend class UGhostClashSubsystem;
 	friend class UGhostPartyComponent;
+	friend class UGhostOrbitBladeComponent;
 	friend class UGhostExecutionComponent;
 	friend class AGhostCombatProjectile;
 	float GravityImmuneUntil = 0.f;
@@ -112,6 +113,7 @@ private:
 		EGhostTechnique Technique = EGhostTechnique::Normal;
 		bool bAutomatic = false;
 		bool bOnLanding = false;
+		FVector PressLocation = FVector::ZeroVector;
 		int32 Order() const;
 	};
 	FBufferedCommand Pending;

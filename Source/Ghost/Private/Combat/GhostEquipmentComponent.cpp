@@ -1,5 +1,6 @@
 #include "Combat/GhostEquipmentComponent.h"
 #include "Characters/GhostCharacter.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -62,6 +63,7 @@ void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)
 	auto* Hero = CastChecked<AGhostCharacter>(GetOwner());
 	Hero->SetKatanaVisible(Set == Primary);
 	Displayed = Set;
+	if (auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->Equip(Set->OrbitProfile);
 	for (int32 Index = 0; Index < Set->Parts.Num(); ++Index)
 	{
 		const auto& Part = Set->Parts[Index];

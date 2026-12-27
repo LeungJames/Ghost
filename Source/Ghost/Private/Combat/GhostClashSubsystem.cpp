@@ -16,7 +16,7 @@ namespace GhostClash
 {
 	static bool IsMelee(const FGhostHitWindow& Hit)
 	{
-		return Hit.Shape == EGhostHitShape::Blade || Hit.Shape == EGhostHitShape::Fist;
+		return Hit.Shape == EGhostHitShape::Blade || Hit.Shape == EGhostHitShape::Fist || Hit.Shape == EGhostHitShape::OrbitBlade;
 	}
 }
 

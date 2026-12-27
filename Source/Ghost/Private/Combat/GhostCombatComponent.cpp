@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostClashSubsystem.h"
 #include "Combat/GhostCombatProjectile.h"
 #include "Feedback/GhostCombatTime.h"
@@ -342,6 +343,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	LastWindow = INDEX_NONE;
 	LastPush = 0.f;
 	InterruptMove();
@@ -438,6 +440,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	ClearCounter();
 	LastPush = 0.f;
 	Health->TakeHit(Hit.Damage);
+	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	if (Health->IsDead())
 	{
 		InterruptMove();

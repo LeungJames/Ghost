@@ -20,6 +20,7 @@ bool BuildGhostEclipseAssets();
 namespace GhostEffectsAssets { bool Upgrade(); }
 
 bool BuildGhostArcaneFX();
+bool BuildGhostOrbitBlades();
 
 bool BuildGhostMage();
 
@@ -38,6 +39,12 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		OrbitCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildOrbitBlades"),
+			TEXT("Install the arcanist's orbit blades and validate their trajectories."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostOrbitBlades();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildOrbitBlades %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		BuildArcaneFXCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildArcaneFX"),
 			TEXT("Migrate obsolete pack notifies and create missing arcane Niagara systems."), FConsoleCommandDelegate::CreateLambda([]()
 			{
@@ -162,6 +169,7 @@ private:
 	TUniquePtr<FAutoConsoleCommand> BuildPartyCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildMageCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneFXCommand;
+	TUniquePtr<FAutoConsoleCommand> OrbitCommand;
 	TUniquePtr<FAutoConsoleCommand> PresentationCommand;
 	TUniquePtr<FAutoConsoleCommand> ClashCommand;
 	TUniquePtr<FAutoConsoleCommand> SkillsCommand;

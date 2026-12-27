@@ -20,6 +20,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
@@ -39,6 +40,7 @@ AGhostCharacter::AGhostCharacter()
 	PrimaryActorTick.bCanEverTick = true;
 	Targeting = CreateDefaultSubobject<UGhostTargetingComponent>(TEXT("Targeting"));
 	CreateDefaultSubobject<UGhostCommandInputComponent>(TEXT("CommandInput"));
+	CreateDefaultSubobject<UGhostOrbitBladeComponent>(TEXT("OrbitBlades"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 	CreateDefaultSubobject<UGhostExecutionComponent>(TEXT("Execution"));

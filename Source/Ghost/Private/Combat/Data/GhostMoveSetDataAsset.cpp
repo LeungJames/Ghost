@@ -1,4 +1,5 @@
 #include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Combat/Data/GhostBladeTrajectoryProfile.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
@@ -86,6 +87,9 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			Error(M.ID, TEXT("Invalid blade trail window"));
 		for (const auto& H : M.Hits)
 		{
+			if (H.Shape == EGhostHitShape::OrbitBlade && (!OrbitProfile || !OrbitProfile->Mesh ||
+				OrbitProfile->Reach <= 0.f || OrbitProfile->HalfBlade <= 0.f || OrbitProfile->HoldSeconds <= 0.f))
+				Error(M.ID, TEXT("Missing or invalid orbit blade trajectory"));
 			if (H.Shape == EGhostHitShape::Spell && (H.ProjectileSpeed <= 0.f || H.BlastRadius < 0.f || H.Start != H.End))
 				Error(M.ID, TEXT("Invalid spell parameters"));
 			if (H.Presentation)
