@@ -3,6 +3,7 @@
 #include "Misc/CoreDelegates.h"
 
 bool BuildGhostKatanaSkills();
+bool BuildGhostArsenalSkills();
 bool BuildGhostArsenal();
 bool BuildGhostGuns();
 bool BuildGhostGuards();
@@ -25,7 +26,7 @@ public:
 			TEXT("Install missing weapon techniques and links without replacing authored moves."),
 			FConsoleCommandDelegate::CreateLambda([]()
 			{
-				const bool Ok = BuildGhostKatanaSkills();
+				const bool Ok = BuildGhostKatanaSkills() && BuildGhostArsenalSkills();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildSkills %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		ArenaCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildBossGym"),

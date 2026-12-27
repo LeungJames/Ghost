@@ -92,7 +92,7 @@ namespace GhostGunAssets
 		return Save(Result) ? Result : nullptr;
 	}
 
-	static UAnimSequence* Locked(const FString& Clip, bool bAir)
+	UAnimSequence* Locked(const FString& Clip, bool bAir, float Height = 91.f)
 	{
 		const FString Name = Clip + (bAir ? TEXT("_Volley") : TEXT("_Locked"));
 		const FString Path = TEXT("/Game/Combat/Animations/DualGun/") + Name;
@@ -117,7 +117,7 @@ namespace GhostGunAssets
 			for (int32 I = 0; I < Model->GetNumberOfKeys(); ++I)
 			{
 				const FTransform Pose = Model->GetBoneTrackTransform(Pelvis, FFrameNumber(I));
-				Positions.Add(FVector3f(Pose.GetLocation()) - FVector3f(0,0,91));
+				Positions.Add(FVector3f(Pose.GetLocation()) - FVector3f(0,0,Height));
 				Rotations.Add(FQuat4f(Pose.GetRotation()));
 				Scales.Add(FVector3f(Pose.GetScale3D()));
 			}

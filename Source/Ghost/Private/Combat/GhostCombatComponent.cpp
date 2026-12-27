@@ -251,6 +251,11 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID)
 		{
 			BeginDive(Move->VerticalSpeed, bCarryTarget);
 		}
+		else if (Kind == EGhostAction::Shoot && Move->bAir && Move->VerticalSpeed < 0.f)
+		{
+			SetHang(0.f);
+			Movement->Velocity.Z = Move->VerticalSpeed;
+		}
 		if (!bWarped && Move->RetreatDistance > 0.f)
 			Dash(-AttackDirection, Move->RetreatDistance, Move->TravelDelay, nullptr);
 		else if (!bWarped && Move->TravelDelay <= 0.f)
@@ -466,7 +471,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			bChase = true;
 			Target = Victim->Character;
 		}
-		else if (Active->Action == EGhostAction::Shoot && Active->bAir && AirVolleys < 2 &&
+		else if (Active->Action == EGhostAction::Shoot && Active->bAir && Active->VerticalSpeed >= 0.f && AirVolleys < 2 &&
 			Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
 			++AirVolleys;
