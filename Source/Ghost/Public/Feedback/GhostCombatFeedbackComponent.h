@@ -5,6 +5,7 @@
 #include "Core/CameraRigInstanceID.h"
 #include "Core/CameraShakeInstanceID.h"
 #include "Engine/TimerHandle.h"
+#include "Feedback/GhostWindEcho.h"
 #include "GhostCombatFeedbackComponent.generated.h"
 
 class AController;
@@ -28,6 +29,11 @@ public:
 	void PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale);
 	void PulseFOV(float Degrees, float Seconds, float PeakFraction = .5f);
 	void PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings);
+	void PerfectContact(FVector Point, float Degrees);
+	void Transition(FVector Point, bool bParty);
+	void VoidTension(FVector Point, float Strength);
+	void VoidBurst(FVector Point);
+	void Storm(FVector Point);
 	void ResetFeedback();
 	FString PresentationDebug() const;
 
@@ -64,6 +70,10 @@ private:
 	TObjectPtr<UGhostPerfectDodgeCameraModifier> FOVPulse;
 
 	FTimerHandle FOVPulseTimer;
+	UPROPERTY(Transient) FGhostWindEcho DodgeEcho;
+	double EvadedAt = -1.;
+	bool bWaitingForRig = false;
+	UFUNCTION() void ConfirmDodge();
 
 	UFUNCTION()
 	void OnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);

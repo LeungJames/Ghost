@@ -1,10 +1,19 @@
 #include "Combat/GhostEquipmentComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Misc/PackageName.h"
+
+UGhostEquipmentComponent::UGhostEquipmentComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+}
 
 void UGhostEquipmentComponent::Initialize(UGhostMoveSetDataAsset* InPrimary)
 {
@@ -31,6 +40,8 @@ UGhostMoveSetDataAsset* UGhostEquipmentComponent::Ranged() const
 
 void UGhostEquipmentComponent::SetFighter(UGhostMoveSetDataAsset* Alternate, UGhostLoadoutDataAsset* InLoadout)
 {
+	bQueuedChange = false;
+	StopMorph();
 	auto* Base = Alternate ? Alternate : Primary.Get();
 	CurrentLoadout = Alternate ? InLoadout : Loadout.Get();
 	Slots.Reset();
@@ -48,10 +59,13 @@ void UGhostEquipmentComponent::Cycle()
 	if (Slots.Num() < 2) return;
 	SelectedIndex = (SelectedIndex + 1) % Slots.Num();
 	Choices.Add(Slots[0], SelectedIndex);
+	bQueuedChange = Selected() != Displayed;
 }
 
 void UGhostEquipmentComponent::ResetSelection()
 {
+	bQueuedChange = false;
+	StopMorph();
 	Choices.Reset();
 	SelectedIndex = 0;
 	Present(Selected());
@@ -61,6 +75,14 @@ void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)
 {
 	if (!Set || Set == Displayed) return;
 	auto* Hero = CastChecked<AGhostCharacter>(GetOwner());
+	const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
+	// Temporary grips during ranged attacks, character handoffs and executions
+	// are never a weapon change. Consume only the queued choice at first display.
+	const bool bReveal = bQueuedChange && Set == Selected() && Displayed && Hero->IsLocallyControlled()
+		&& !UGhostExecutionComponent::Occupied(Hero) && (!Party || !Party->IsHandingOff());
+	if (Set == Selected()) bQueuedChange = false;
+	if (bReveal) SaveOldGrip();
+	else StopMorph();
 	Hero->SetKatanaVisible(Set == Primary);
 	Displayed = Set;
 	if (auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->Equip(Set->OrbitProfile);
@@ -84,4 +106,5 @@ void UGhostEquipmentComponent::Present(UGhostMoveSetDataAsset* Set)
 	}
 	for (int32 Index = Set->Parts.Num(); Index < Parts.Num(); ++Index)
 		Parts[Index]->SetVisibility(false);
+	if (bReveal) Reveal();
 }

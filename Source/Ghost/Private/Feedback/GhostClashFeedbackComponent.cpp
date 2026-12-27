@@ -93,7 +93,7 @@ void UGhostClashFeedbackComponent::ControllerChanged(APawn* Pawn, AController* O
 
 void UGhostClashFeedbackComponent::ResetEffects()
 {
-	ClashAt = CueAt = -1.;
+	ClashAt = SparksAt = CueAt = -1.;
 	if (IsValid(Surface)) Surface->ClearAllMeshSections();
 	for (auto& Sound : Sounds) if (Sound.IsValid()) Sound->Stop();
 	Sounds.Reset();
@@ -133,7 +133,7 @@ namespace GhostClash
 
 void UGhostClashFeedbackComponent::Assist(const FGhostHitContext& Contact)
 {
-	// Reuse the impact, ripple and rumble without broadcasting a manual clash or granting a counter.
+	// Share a single contact without broadcasting a manual clash or granting a counter.
 	PerfectClash(Contact);
 	bAssist = true;
 }
@@ -144,6 +144,7 @@ void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 	auto* Player = Cast<APlayerController>(Hero->GetController());
 	if (!Player || !Player->IsLocalPlayerController() || !Profile) return;
 	ClashAt = GetWorld()->GetTimeSeconds();
+	SparksAt = GetWorld()->GetAudioTimeSeconds();
 	CueAt = -1.;
 	bFistClash = GhostClash::ActiveShape(*Combat) == EGhostHitShape::Fist;
 	Center = Contact.ImpactPoint;
@@ -162,11 +163,9 @@ void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 	Play(Profile->Ring, Center, bFistClash ? .31f : .49f);
 	if (auto* Camera = Hero->FindComponentByClass<UGhostCombatFeedbackComponent>())
 	{
-		Camera->PulseFOV(-Profile->ZoomDegrees * 1.4f, Profile->ZoomSeconds, .24f);
-		Camera->PlayImpact(Profile->Shake, nullptr, Profile->ShakeScale * (bFistClash ? 1.35f : 1.f));
+		Camera->PerfectContact(Center, Profile->ZoomDegrees);
 	}
 	Rumble(FMath::Max(.86f, Profile->FistRumble), .10f, true, 0.f);
-	OnRipple.Broadcast(Center, Profile->RippleRadius, Profile->RippleSeconds);
 	// The resolver can fire after this frame's component ticks.
 	DrawSurface(0.f, -1.f);
 	SetComponentTickEnabled(true);
@@ -203,7 +202,7 @@ void UGhostClashFeedbackComponent::TickComponent(float Delta, ELevelTick Type, F
 		return;
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
-	const float ClashAge = ClashAt < 0. ? -1.f : float(Now - ClashAt);
+	const float ClashAge = SparksAt < 0. ? -1.f : float(GetWorld()->GetAudioTimeSeconds() - SparksAt);
 	const float CueAge = CueAt < 0. ? -1.f : float(Now - CueAt);
 	const bool bClash = ClashAge >= 0.f && ClashAge < (bShatter ? .46f : .32f);
 	const bool bCue = CueAge >= 0.f && CueAge < Profile->PauseCueSeconds && Combat->CurrentMove() == CueMove;

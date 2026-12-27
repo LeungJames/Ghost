@@ -18,6 +18,8 @@
 #include "NiagaraSystem.h"
 #include "ProceduralMeshComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostCombatFeedbackComponent.h"
+#include "Feedback/GhostWeaponFXComponent.h"
 
 namespace GhostSpell
 {
@@ -77,6 +79,7 @@ AGhostCombatProjectile* AGhostCombatProjectile::Create(UGhostCombatComponent& Ow
 	if (FApp::CanEverRender())
 	{
 		P->Surface->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow")));
+		P->Surface->SetMaterial(1,Owner.ActiveSet->Style.Slash);
 		P->Sparks = LoadObject<UNiagaraSystem>(nullptr,P->bPlayer ? TEXT("/Game/Combat/FX/Niagara/NS_Arcane.NS_Arcane")
 			: TEXT("/Game/Combat/FX/Niagara/NS_Ember.NS_Ember"));
 	}
@@ -190,6 +193,7 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 	if (!IsValid(this) || !IsValid(Source) || !IsValid(Victim) ||
 		Source->ResetSerial != SourceReset || Victim->ResetSerial != VictimReset) return true;
 	bFirst = false;
+	if (bPlayer && Hit.Spell == EGhostSpell::Chain) ChainHits.Add(Other);
 	// Mark even an armored opponent. Pull resistance only affects displacement.
 	if (bPlayer && Hit.Spell == EGhostSpell::Gravity && Alive(Other))
 		if (auto* Mark = Other->FindComponentByClass<UGhostGravityMarkComponent>()) Mark->Mark(*Source);
@@ -209,6 +213,19 @@ void AGhostCombatProjectile::Area()
 	Age = 0;
 	Duration = State == EState::Field ? .8f : .32f;
 	Burst();
+	// Release owns the spell location. It may hit zero or many actors, and none of the
+	// short-lived flash/field actors needs to stay alive for the dissipating geometry.
+	if (bPlayer && FApp::CanEverRender() && IsValid(GetOwner()))
+	{
+		if (auto* FX = GetOwner()->FindComponentByClass<UGhostWeaponFXComponent>())
+		{
+			if (Hit.Spell == EGhostSpell::Gravity) FX->GravityField(Center,Radius);
+			if (ID == TEXT("Mage.Thunder") || ID == TEXT("Mage.Storm")) FX->Storm(Center, ID == TEXT("Mage.Storm"));
+		}
+		if (ID == TEXT("Mage.Storm"))
+			if (auto* Feedback = GetOwner()->FindComponentByClass<UGhostCombatFeedbackComponent>())
+				Feedback->Storm(Center);
+	}
 	TArray<ACharacter*> Victims;
 	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
 	{

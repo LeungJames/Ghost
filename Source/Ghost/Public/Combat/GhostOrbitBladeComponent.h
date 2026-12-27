@@ -17,7 +17,7 @@ class GHOST_API UGhostOrbitBladeComponent final : public UActorComponent
 public:
 	UGhostOrbitBladeComponent();
 	void Equip(UGhostBladeTrajectoryProfile* NewProfile);
-	void ResetBlades();
+	void ResetBlades(bool bKeepDebris = false);
 	bool IsRecalling() const;
 	void LeaveFighter();
 	void ResolveDetached(const FGhostHitContext& Contact, uint32 Serial);

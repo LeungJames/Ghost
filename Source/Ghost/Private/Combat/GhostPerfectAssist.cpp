@@ -125,6 +125,7 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	Combat->Freeze(Profile->HitStop);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Assist(*Combat);
 	if (auto* FX = Hero->FindComponentByClass<UGhostClashFeedbackComponent>()) FX->Assist(Contact);
-	Burst(Profile->AssistFX, Profile->AssistSound, Contact.ImpactPoint);
+	// PerfectClash has already emitted directional sparks at this contact.
+	Burst(nullptr, Profile->AssistSound, Contact.ImpactPoint);
 	return true;
 }

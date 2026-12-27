@@ -7,6 +7,9 @@
 
 class UGhostMoveSetDataAsset;
 class UStaticMeshComponent;
+class UProceduralMeshComponent;
+class UPointLightComponent;
+namespace GhostMorph { struct FState; }
 
 UCLASS(BlueprintType)
 class GHOST_API UGhostLoadoutDataAsset : public UDataAsset
@@ -23,6 +26,7 @@ class GHOST_API UGhostEquipmentComponent : public UActorComponent
 {
 	GENERATED_BODY()
 public:
+	UGhostEquipmentComponent();
 	UPROPERTY(EditDefaultsOnly, Category=Equipment) TObjectPtr<UGhostLoadoutDataAsset> Loadout;
 	void Initialize(UGhostMoveSetDataAsset* InPrimary);
 	void Cycle();
@@ -32,6 +36,10 @@ public:
 	UFUNCTION(BlueprintPure) UGhostMoveSetDataAsset* Selected() const;
 	UGhostMoveSetDataAsset* Ranged() const;
 
+protected:
+	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
+	virtual void EndPlay(EEndPlayReason::Type Reason) override;
+
 private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UGhostMoveSetDataAsset>> Slots;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Parts;
@@ -40,4 +48,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UGhostLoadoutDataAsset> CurrentLoadout;
 	UPROPERTY(Transient) TMap<TObjectPtr<UGhostMoveSetDataAsset>, int32> Choices;
 	int32 SelectedIndex = 0;
+	bool bQueuedChange = false;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> MorphSurface;
+	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> MorphLight;
+	TSharedPtr<GhostMorph::FState> Morph;
+	void SaveOldGrip();
+	void Reveal();
+	void StopMorph();
+	void DrawMorph(float Age);
 };

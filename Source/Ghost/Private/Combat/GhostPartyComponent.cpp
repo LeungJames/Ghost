@@ -33,6 +33,7 @@ void UGhostPartyComponent::BeginPlay()
 	if (!Profile)
 		Profile = LoadObject<UGhostPartyProfile>(nullptr, TEXT("/Game/Combat/Data/DA_Party.DA_Party"));
 	if (!Combat || !Profile || !Profile->Mage) return;
+	if (GetNetMode() != NM_DedicatedServer) Outgoing.Prepare(*Hero);
 	Combat->OnCombatReset.AddUniqueDynamic(this, &UGhostPartyComponent::ResetParty);
 	Combat->OnReceivedHit.AddUniqueDynamic(this, &UGhostPartyComponent::OnHurt);
 	Combat->OnMoveStarted.AddUniqueDynamic(this, &UGhostPartyComponent::OnStarted);
@@ -127,7 +128,7 @@ bool UGhostPartyComponent::TrySwitch()
 	SwitchedAt = GetWorld()->GetAudioTimeSeconds();
 	ReadyAt = SwitchedAt + Profile->SwitchCooldown;
 	ChooseSide();
-	if (GetNetMode() != NM_DedicatedServer) Outgoing.Capture(*Hero);
+	if (GetNetMode() != NM_DedicatedServer) Outgoing.Pose.Capture(*Hero);
 	if (Orbit) Orbit->LeaveFighter();
 	ReleaseMove();
 	if (Combat->ResetSerial != Serial || Combat->IsStunned())
@@ -191,8 +192,7 @@ void UGhostPartyComponent::Burst(UNiagaraSystem* FX, USoundBase* Sound, FVector 
 void UGhostPartyComponent::FinishTransition()
 {
 	EndArrival();
-	Outgoing.Hide();
-	bFading = false;
+	Outgoing.Clear();
 	for (auto& Effect : Bursts) if (Effect.IsValid()) Effect->DeactivateImmediate();
 	for (auto& Audio : Sounds) if (Audio.IsValid()) Audio->Stop();
 	Bursts.Reset();

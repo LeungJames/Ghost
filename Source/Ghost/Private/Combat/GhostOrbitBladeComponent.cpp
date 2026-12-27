@@ -7,6 +7,7 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "EngineUtils.h"
 #include "Feedback/GhostMoonFXComponent.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -66,7 +67,7 @@ void UGhostOrbitBladeComponent::BeginPlay()
 void UGhostOrbitBladeComponent::Equip(UGhostBladeTrajectoryProfile* NewProfile)
 {
 	if (NewProfile == Profile || (bLeaving && !NewProfile)) return;
-	ResetBlades();
+	ResetBlades(true);
 	Profile = NewProfile;
 	SetComponentTickEnabled(Profile != nullptr);
 	if (Profile)
@@ -92,9 +93,13 @@ void UGhostOrbitBladeComponent::Equip(UGhostBladeTrajectoryProfile* NewProfile)
 	for (auto& Part : Meshes) Part->SetVisibility(Profile != nullptr);
 }
 
-void UGhostOrbitBladeComponent::ResetBlades()
+void UGhostOrbitBladeComponent::ResetBlades(bool bKeepDebris)
 {
-	if (FX) FX->Reset();
+	if (FX)
+	{
+		if (bKeepDebris) FX->EndPaths();
+		else FX->Reset();
+	}
 	if (bLeaving)
 	{
 		bLeaving = false;
@@ -142,7 +147,7 @@ void UGhostOrbitBladeComponent::TickComponent(float Delta, ELevelTick Type, FAct
 	{
 		if (Pass.Progress >= 1.f || UGhostExecutionComponent::Occupied(GetOwner()) || OwnerCombat->Health->IsDead())
 		{
-			ResetBlades();
+			ResetBlades(!OwnerCombat->Health->IsDead() && !UGhostExecutionComponent::Occupied(GetOwner()));
 			return;
 		}
 		const float First = Pass.Progress;
@@ -158,6 +163,7 @@ void UGhostOrbitBladeComponent::TickComponent(float Delta, ELevelTick Type, FAct
 		return;
 	}
 	if (OwnerCombat->IsFrozen() || OwnerCombat->Health->IsDead()) return;
+	if (FX) FX->Windup(OwnerCombat->Active,OwnerCombat->Target.Get(),OwnerCombat->AttackSerial,OwnerCombat->Frame);
 	const bool bPlaying = Pass.Window != INDEX_NONE && Pass.Serial == OwnerCombat->AttackSerial && OwnerCombat->Active;
 	if (!bPlaying || Pass.Progress >= 1.f)
 	{
@@ -339,6 +345,9 @@ bool UGhostOrbitBladeComponent::IsRecalling() const
 void UGhostOrbitBladeComponent::LeaveFighter()
 {
 	if (!IsRecalling()) return;
+	// Let the detached meshes finish the same visible stroke. They have lost
+	// the owner's focus and can no longer continue priming the release.
+	if (FX) FX->Windup(nullptr,nullptr,Pass.Serial,0.f);
 	const auto& M = *OwnerCombat->Active;
 	Released = M.Hits[Pass.Window];
 	Released.bGravityBurst = Released.bCanClash = Released.bCanBeClashed = false;
@@ -354,13 +363,20 @@ void UGhostOrbitBladeComponent::ResolveDetached(const FGhostHitContext& Contact,
 	if (!bLeaving || Serial != Pass.Serial || Resolved.Contains(Contact.Victim.Get())) return;
 	const bool bFirst = Resolved.IsEmpty();
 	Resolved.Add(Contact.Victim.Get());
-	if (OwnerCombat->ApplyHit(Contact,Released,Serial,bFirst,true) && FX) FX->Impact(Contact.ImpactPoint,false);
+	const uint32 Encounter = OwnerCombat->ResetSerial;
+	if (OwnerCombat->ApplyHit(Contact,Released,Serial,bFirst,true) && FX && OwnerCombat->ResetSerial == Encounter)
+		FX->Impact(Contact.ImpactPoint,false,Contact.SlashDirection,false);
 }
 
 void UGhostOrbitBladeComponent::Confirm(const FGhostHitContext& Contact, const FGhostHitWindow& Cut)
 {
+	// Capture the initiating victim before any secondary hit can move or destroy it.
+	const FVector Center = Contact.Victim->GetActorLocation();
+	const uint32 Encounter = OwnerCombat->ResetSerial;
 	const bool bReady = Cut.bGravityBurst && BurstSerial != Pass.Serial;
 	const bool bBurst = bReady && UGhostGravityMarkComponent::Burst(*OwnerCombat,Contact,Cut);
+	if (OwnerCombat->ResetSerial != Encounter) return;
 	if (bBurst) BurstSerial = Pass.Serial;
-	if (FX) FX->Impact(bBurst ? Contact.Victim->GetActorLocation() : Contact.ImpactPoint,bBurst);
+	const bool bHeavy = Cut.Presentation && (Cut.Presentation->Cue.bHeavy || Cut.Presentation->Cue.bCounter);
+	if (FX) FX->Impact(bBurst ? Center : Contact.ImpactPoint,bBurst,Contact.SlashDirection,bHeavy);
 }

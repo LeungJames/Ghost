@@ -13,10 +13,10 @@ inline FLinearColor Hue(EWeapon Weapon)
 	switch (Weapon)
 	{
 	case EWeapon::Mage: return FLinearColor(.48f, .11f, 1.f);
-	case EWeapon::Fist: return FLinearColor(1.f, .012f, .016f);
+	case EWeapon::Fist: return FLinearColor(1.f, .16f, .008f);
 	case EWeapon::Boss: return FLinearColor(.95f, .041f, .006f);
 	case EWeapon::Gun: return FLinearColor(1.f, .4f, .04f);
-	case EWeapon::Katana: return FLinearColor(.016f, .48f, 1.f);
+	case EWeapon::Katana: return FLinearColor(.15f, .68f, 1.f);
 	default: return FLinearColor(1.f, .25f, .04f);
 	}
 }
@@ -70,6 +70,46 @@ struct FSkid
 	int32 Seed;
 };
 
+enum class EField : uint8 { Frost, Tornado, Lava, Gravity, Thunder, Storm };
+
+struct FRiftNode
+{
+	FVector At, Up;
+	float Distance, Width;
+};
+
+struct FFissure
+{
+	TArray<FRiftNode, TInlineAllocator<9>> Nodes;
+	float Speed;
+};
+
+struct FSpire
+{
+	FVector Root, Up, Tilt;
+	float Height, Radius, Birth, Break;
+};
+
+struct FElementField
+{
+	EField Kind;
+	FVector Origin, Floor, Forward, Normal;
+	double Started;
+	float Life, Radius, Age = 0;
+	int32 Seed, BreakSounds = 0;
+	bool bHeavy;
+	TArray<FFissure> Fissures;
+	TArray<FSpire> Spires;
+};
+
+struct FHeat
+{
+	FName Bone;
+	FVector Point = FVector::ZeroVector, Drift = FVector::ZeroVector;
+	float Strength = 0;
+	double LastSample = -1.;
+};
+
 struct FState
 {
 	TArray<FEdge> Path;
@@ -77,7 +117,11 @@ struct FState
 	TArray<FBurst> Bursts;
 	TArray<FRound> Rounds;
 	TArray<FSkid> Skids;
-	FBatch Ink, Light;
+	TArray<FElementField> Fields;
+	FHeat Heat;
+	FBatch Ink, Light, Glass;
+	float Clock = 0, Pull = 0;
+	FVector PullAt;
 	uint32 Stroke = 0;
 	int32 Window = INDEX_NONE, LastShock = INDEX_NONE;
 	int32 Seed = 231;
@@ -89,12 +133,12 @@ struct FState
 	{
 		++Stroke;
 		Window = LastShock = INDEX_NONE;
-		Warning = Charge = 0.f;
+		Warning = Charge = Pull = 0.f;
 		bSliding = false;
 	}
 	bool IsVisible() const
 	{
-		return Warning > 0 || Charge > 0 || !Cuts.IsEmpty() || !Path.IsEmpty() ||
+		return Warning > 0 || Charge > 0 || Pull > 0 || Heat.Strength > 0 || !Fields.IsEmpty() || !Cuts.IsEmpty() || !Path.IsEmpty() ||
 			!Bursts.IsEmpty() || !Rounds.IsEmpty() || !Skids.IsEmpty();
 	}
 	void Age(float Dt, float SwingDt)
@@ -111,11 +155,12 @@ struct FState
 	}
 };
 
-// All five types of effect share two persistent surface sections per fighter.
+// World-space batches are reused across attacks and weapon switches.
 struct FView
 {
 	FBatch& Ink;
 	FBatch& Light;
+	FBatch& Glass;
 	FVector ToEye, Right, Up;
 	float Scale;
 
@@ -123,6 +168,11 @@ struct FView
 	void Ribbon(const TArray<FEdge>& Path) const;
 	void Slash(const FCut& Cut) const;
 	void Windup(const FState& State) const;
+	void Field(const FElementField& Event) const;
+	void Flame(FVector P, FVector Flow, float Width, float Phase, float Alpha) const;
+	void Lightning(FVector A, FVector B, float Width, float Alpha, int32 Seed) const;
+	void Cloud(FVector Floor, float Size, float Time, float Strength, bool bCharging) const;
+	void Runes(FVector Center, FVector Axis, float Radius, float Time, float Alpha, int32 Segments) const;
 	void Impact(const FBurst& Hit) const;
 	void Shock(const FBurst& Hit) const;
 	void Tracer(const FRound& Shot) const;

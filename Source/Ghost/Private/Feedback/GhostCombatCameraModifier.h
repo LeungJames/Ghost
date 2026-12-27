@@ -23,13 +23,18 @@ public:
 	void Detach();
 	void ResetPresentation();
 	void SpecialPulse(float Degrees, float Seconds, float Peak);
+	void PerfectContact(FVector Point, float Degrees);
+	void Dodge(FVector Origin);
+	void Transition(FVector Point, bool bParty);
+	void VoidTension(FVector Point, float Strength);
+	void Release(FVector Point, bool bVoid);
 	FString Describe() const;
 	virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 
 private:
 	// Only one contact owns the lens. Recoil and move framing have separate
 	// lifetimes, so a confirmed shot does not cancel its own muzzle kick.
-	enum class EBeat : uint8 { None, Light, Heavy, Dodge, Clash, Break, Kill };
+	enum class EBeat : uint8 { None, Light, Heavy, Break, Kill, Storm, Dodge, Clash, Void };
 	struct FOffset
 	{
 		FVector Travel = FVector::ZeroVector;
@@ -59,14 +64,19 @@ private:
 	FLinearColor Accent = FLinearColor::White;
 	double LastView = -1., NextBossQuery = 0.;
 	double ShotAt = -1., WoundAt = -1., InkAt = -1., BlurAt = -1.;
+	double GuardAt = -1., DodgeAt = -1., SwitchedAt = -1., StormAt = -1., BurstAt = -1., TensionAt = -1., VortexAt = -2.;
+	FVector GuardPoint = FVector::ZeroVector, DodgePoint = FVector::ZeroVector, SwapPoint = FVector::ZeroVector;
+	FVector MagicCenter = FVector::ZeroVector;
+	float Tension = 0.f, Dim = 0.f;
+	bool bHandoff = false;
+	uint64 ContactFrame = MAX_uint64;
 	uint64 ShotFrame = MAX_uint64, GunHitFrame = MAX_uint64;
 	float ShotSide = 0.f, ZoomKick = 0.f, BlurPower = 0.f, Mono = 0.f, Blur = 0.f;
 
 	void Fired(FName Bone, bool bVolley);
 	void Resolved(const FGhostResolvedHit& Hit);
-	UFUNCTION() void Clashed(const FGhostHitContext& Contact);
 	float Age() const;
 	bool BeginBeat(EBeat Kind, float Duration, float Crest);
 	void UpdateFraming(double Now, float BossVisibility);
-	void Composite(double Now, FVector2D Center, float Aspect);
+	void Composite(double Now, const FMinimalViewInfo& View, float Aspect);
 };

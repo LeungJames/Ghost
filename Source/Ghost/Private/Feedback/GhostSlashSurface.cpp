@@ -7,6 +7,32 @@
 #include "Kismet/GameplayStatics.h"
 #include "GhostWeaponVisuals.h"
 
+namespace GhostWeaponVisuals
+{
+// Only the committed chase enters Rise. A failed launcher must not leave a suspended column.
+static void Updraft(const FView& View, const ACharacter& Hero, FName Move, float Clock)
+{
+	const bool bIce = Move == TEXT("Katana.Air.Rise");
+	const bool bFire = Move == TEXT("Fist.Rise");
+	if (!bIce && !bFire && Move != TEXT("Mage.Rise")) return;
+	const FVector Origin = Hero.GetActorLocation();
+	const FVector Forward = Hero.GetActorForwardVector();
+	const FVector Z = FVector::UpVector;
+	const FLinearColor Color = Hue(bIce ? EWeapon::Katana : bFire ? EWeapon::Fist : EWeapon::Mage);
+	if (!bIce && !bFire) View.Runes(Origin-Z*57,Z,72.f,Clock*2.f,.77f,9);
+	for (int32 I=0; I<View.Count(39.f); ++I)
+	{
+		const float T = FMath::Frac(Clock*2.17f+I*.618f);
+		const FVector D = Forward.RotateAngleAxis(I*137.f+T*167.f,Z);
+		const FVector P = Origin + D*(37+46*T) + Z*(T*163-116);
+		const FVector Flow = Z+D.Cross(Z)*-.71;
+		const float A = FMath::Sin(T*UE_PI);
+		if (bFire && I%4 == 0) View.Flame(P,Flow*37,10,Clock*15+I,A*.62f);
+		else View.Fragment(P,Flow*(I%3 ? 7 : 12),I%4 ? 1.5f : 3.f,Color,A*.71f,true);
+	}
+}
+}
+
 void UGhostWeaponFXComponent::DrawSurface()
 {
 	const auto& Style = Combat->CurrentSet()->Style;
@@ -25,6 +51,8 @@ void UGhostWeaponFXComponent::DrawSurface()
 		Surface->SetCanEverAffectNavigation(false);
 		Surface->SetMaterial(0, Style.Slash);
 		Surface->SetMaterial(1, Style.Glow);
+		auto* Glass = GhostFeedback::Glass();
+		Surface->SetMaterial(2, Glass ? Glass : Style.Slash.Get());
 		Surface->SetTranslucentSortPriority(2);
 		Surface->RegisterComponent();
 	}
@@ -42,23 +70,31 @@ void UGhostWeaponFXComponent::DrawSurface()
 	};
 	ClearBatch(State.Ink);
 	ClearBatch(State.Light);
+	ClearBatch(State.Glass);
 	const auto* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
 	const FQuat Eye = Cam ? Cam->GetCameraRotation().Quaternion() : OwnerCharacter->GetActorQuat();
-	GhostWeaponVisuals::FView DrawFX{State.Ink, State.Light, -Eye.GetForwardVector(),
+	GhostWeaponVisuals::FView DrawFX{State.Ink, State.Light, State.Glass, -Eye.GetForwardVector(),
 		Eye.GetRightVector(), Eye.GetUpVector(), GhostFeedback::ParticleScale()};
-	DrawFX.Ribbon(State.Path);
-	for (const auto& Cut : State.Cuts) DrawFX.Slash(Cut);
+	if (GhostFeedback::Ground())
+		for (const auto& Event : State.Fields) DrawFX.Field(Event);
+	if (GhostFeedback::Trails())
+	{
+		DrawFX.Ribbon(State.Path);
+		GhostWeaponVisuals::Updraft(DrawFX,*OwnerCharacter,Combat->CurrentMove(),State.Clock);
+		for (const auto& Cut : State.Cuts) DrawFX.Slash(Cut);
+		for (const auto& Ray : State.Rounds) DrawFX.Tracer(Ray);
+	}
 	DrawFX.Windup(State);
 	for (const auto& Burst : State.Bursts)
 	{
-		if (Burst.bGround) DrawFX.Shock(Burst);
-		else DrawFX.Impact(Burst);
+		if (Burst.bGround && GhostFeedback::Ground()) DrawFX.Shock(Burst);
+		if (!Burst.bGround && GhostFeedback::Contact()) DrawFX.Impact(Burst);
 	}
-	for (const auto& Ray : State.Rounds) DrawFX.Tracer(Ray);
-	for (const auto& Skid : State.Skids) DrawFX.Skid(Skid);
+	if (GhostFeedback::Ground()) for (const auto& Skid : State.Skids) DrawFX.Skid(Skid);
 	State.Ink.Apply(Surface, 0);
 	State.Light.Apply(Surface, 1);
-	bHasGeometry = !State.Ink.Indices.IsEmpty() || !State.Light.Indices.IsEmpty();
+	State.Glass.Apply(Surface, 2);
+	bHasGeometry = !State.Ink.Indices.IsEmpty() || !State.Light.Indices.IsEmpty() || !State.Glass.Indices.IsEmpty();
 }
 
 namespace GhostWeaponVisuals
@@ -76,8 +112,38 @@ void FView::Ribbon(const TArray<FEdge>& Path) const
 		const FLinearColor Base = bCold ? FLinearColor(.003f,.052f,.27f) : FLinearColor(.014f,0,0);
 		const FLinearColor Rim = bCold ? FLinearColor(.87f,.99f,1.f) : FLinearColor(1.f,.094f,.012f);
 		const float A = FMath::Square(1.f - E.Age/E.Life);
-		Ink.Point(FMath::Lerp(E.Base, E.Tip, bLimb ? 0. : .22), Base, 0);
-		Ink.Point(FMath::Lerp(E.Base, E.Tip, bLimb ? .4 : .63), Base, A * (bCold ? .42f : .92f));
+		if (bLimb)
+		{
+			const float T = E.Age/E.Life;
+			const FVector P = (E.Base+E.Tip)*.5;
+			if (!bJoin) continue;
+			const FVector Drag = Path[I-1].Tip-E.Tip;
+			const float Distance = float(Drag.Size());
+			const FVector Side = ToEye.Cross(Drag).GetSafeNormal(UE_SMALL_NUMBER,Right);
+			const float Radius = float(E.Tip.Z-E.Base.Z)*.57f;
+			const int32 Steps = FMath::Clamp(FMath::CeilToInt(Distance/13.f),1,10);
+			for (int32 J=0; J<=Steps; ++J)
+			{
+				const float U = J/float(Steps);
+				const FVector At = P + Drag*U + FVector::UpVector*(11*T);
+				const float Heat = 1.f-FMath::Lerp(E.Age,Path[I-1].Age,U)/E.Life;
+				const FVector W = Side*(Radius*Heat*1.55);
+				Light.Point(At-W,Glow,0);
+				Light.Point(At,Glow,Heat*Heat*.41f);
+				Light.Point(At+W,Glow,0);
+				if (J) Light.Bridge(3);
+			}
+			// A line of tongues sampled by distance keeps fast kicks continuous at 30 Hz.
+			for (int32 J=0; J<Steps; ++J)
+			{
+				const FVector At = P+Drag*(J/float(Steps));
+				const FVector Flow = Drag.GetSafeNormal()*21+FVector::UpVector*(21+31*T);
+				Flame(At,Flow,Radius*(1.f-T),E.Age*26+float(At.X+At.Y)*.065f,A*FMath::Min(.64f,Distance/(Steps*16.f)));
+			}
+			continue;
+		}
+		Ink.Point(FMath::Lerp(E.Base, E.Tip, .22), Base, 0);
+		Ink.Point(FMath::Lerp(E.Base, E.Tip, .63), Base, A * (bCold ? .24f : .92f));
 		Ink.Point(FMath::Lerp(E.Base, E.Tip, .92), Glow, A * .65f);
 		Ink.Point(E.Tip, Rim, A);
 		const FVector D = (E.Tip-E.Base).GetSafeNormal();
@@ -102,7 +168,7 @@ void FView::Slash(const FCut& Cut) const
 	const float Tail = FMath::Max(0.f, Age*1.39f - .43f);
 	const FLinearColor Tint = Hue(Cut.Weapon);
 	const FLinearColor Shadow = bCold ? FLinearColor(.004f,.058f,.31f) : FLinearColor(.003f,0,0);
-	const FLinearColor Body = bCold ? FLinearColor(.02f,.29f,.92f) : FLinearColor(.144f,0,.002f);
+	const FLinearColor Body = bCold ? FLinearColor(.07f,.49f,.86f) : FLinearColor(.144f,0,.002f);
 	const FLinearColor Rim = bCold ? FLinearColor(.71f,.96f,1.f) : FLinearColor(1.f,.09f,.008f);
 	auto Direction = [&Cut](float U)
 	{
@@ -198,6 +264,31 @@ void FView::Windup(const FState& State) const
 		Light.Star(Gleam, Side*54, D*.06, Red, A*.72f);
 		Light.Halo(Gleam, Right*32, Up*32, Red, A*.33f);
 	}
+	if (!GhostFeedback::Trails()) return;
+	if (State.Pull > 0.f)
+	{
+		for (int32 I=0; I<Count(36); ++I)
+		{
+			const float T = FMath::Frac(State.Clock*2.1f+I*.7281f);
+			const FVector D = FVector::ForwardVector.RotateAngleAxis(I*137.f+T*38.f,FVector::UpVector);
+			const FVector P = State.PullAt + D*(143*(1-T)) + FVector::UpVector*(6+22*T);
+			const float A = FMath::Sin(UE_PI*T)*State.Pull;
+			Fragment(P, D*7, 1.6f, Hue(EWeapon::Katana), A, true);
+			if (I%4 == 0) Ink.Star(P, Right*57, Up*17, FLinearColor(.2f,.54f,.81f), A*.26f);
+		}
+	}
+	if (State.Heat.Strength > 0.f)
+	{
+		const auto& Heat = State.Heat;
+		const float A = Heat.Strength*(1.f-FMath::SmoothStep(.02f,.24f,State.Clock-float(Heat.LastSample)));
+		for (int32 I=0; I<5; ++I)
+		{
+			const float Angle = State.Clock*14.f + I*1.2566f;
+			const FVector D = Right*FMath::Sin(Angle)+Up*FMath::Cos(Angle);
+			Flame(Heat.Point+D*6, Heat.Drift+D*(13*A)+FVector::UpVector*(24*A), 9*A, Angle, .81f*A);
+		}
+		Light.Halo(Heat.Point, Right*(16*A), Up*(16*A), FLinearColor(1,.49f,.077f), A*.8f);
+	}
 	if (State.Charge <= 0.f) return;
 	const FLinearColor Tint = Hue(EWeapon::Fist);
 	const float Charge = State.Charge;
@@ -205,7 +296,7 @@ void FView::Windup(const FState& State) const
 	const int32 Puffs = Count(21);
 	for (int32 I = 0; I < Puffs; ++I)
 	{
-		const float T = FMath::Frac(I*.618f + Charge*2.f);
+		const float T = FMath::Frac(I*.618f + State.Clock*2.4f);
 		const float Angle = UE_TWO_PI*(T*.56f + I*.376f);
 		const FVector Radial = Right*FMath::Cos(Angle) + Up*FMath::Sin(Angle);
 		const FVector P = State.Fist + Radial*(7.f + 56.f*(1.f-T));

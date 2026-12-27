@@ -33,6 +33,8 @@ private:
 	TWeakObjectPtr<ACharacter> Target;
 	FVector Center, Velocity, Origin, Last;
 	TSet<TWeakObjectPtr<ACharacter>> Contacts;
+	// The collision set also contains failed strikes. Only these ordered hits can conduct a chain.
+	TArray<TWeakObjectPtr<ACharacter>, TInlineAllocator<3>> ChainHits;
 	struct FPull { TWeakObjectPtr<ACharacter> Actor; float Remaining; };
 	TArray<FPull> Pulls;
 	uint32 Serial = 0;

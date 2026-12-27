@@ -72,6 +72,7 @@ private:
 	UPROPERTY(Transient) FGhostExecutionScene Scene;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
 	TArray<TWeakObjectPtr<UNiagaraComponent>> Effects;
+	TArray<TWeakObjectPtr<class UAudioComponent>> Voices;
 	TArray<FDeathPose> DeathPoses;
 	FStaging Stage;
 	FParticipant Lead, Other;

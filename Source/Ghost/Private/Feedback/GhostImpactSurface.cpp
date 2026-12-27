@@ -33,14 +33,15 @@ void FView::Impact(const FBurst& Hit) const
 {
 	const bool bSword = Hit.Weapon == EWeapon::Katana;
 	const bool bFist = Hit.Weapon == EWeapon::Fist;
+	const bool bMage = Hit.Weapon == EWeapon::Mage;
 	const bool bGun = Hit.Weapon == EWeapon::Gun;
 	const bool bBlocked = Hit.bArmor && !Hit.bBreak;
 	const FLinearColor Gold(1.f,.42f,.04f);
-	const FLinearColor Tint = Hit.bBreak || bGun ? Gold : Hue(Hit.Weapon);
+	const FLinearColor Tint = bGun ? Gold : Hue(Hit.Weapon);
 	const FLinearColor Core = FMath::Lerp(Tint, FLinearColor::White, .72f);
 	const float T = Hit.Age/Hit.Life;
 	const float Size = Hit.Size * (bBlocked ? .68f : 1.f);
-	const float Flash = 1.f - FMath::SmoothStep(.02f, Hit.bBreak ? .35f : .46f, T);
+	const float Flash = 1.f - FMath::SmoothStep(.02f, Hit.bBreak ? .23f : Hit.bHeavy ? .28f : .21f, T);
 	const float Glow = FMath::Square(1.f-T);
 	// Skeletal contacts may lie just inside armor. Bias the glint toward the eye.
 	const FVector P = Hit.Origin + ToEye*(Hit.bWall ? 3. : Hit.bArmor || Hit.bBreak ? 24. : 13.)
@@ -49,12 +50,11 @@ void FView::Impact(const FBurst& Hit) const
 	const FVector Across = FVector::CrossProduct(ToEye, Aim);
 	if (Flash > 0.f)
 	{
-		const float Reach = (bGun ? 46.f : bSword ? 127.f : 84.f)*Size;
+		const float Reach = (bGun ? 46.f : bSword ? 92.f : 55.f)*Size*(Hit.bHeavy ? 1.f : .62f);
 		const float L = Reach * (.7f + .3f*Flash);
 		Light.Star(P, Aim*L, Across*(6.f*Size), Core, Flash*.94f);
-		Light.Star(P, Across*(L*.55f), Aim*(4.f*Size), Tint, Flash*.84f);
-		Light.Halo(P, Right*(L*.49f), Up*(L*.48f), Tint, Flash*.41f);
-		Light.Halo(P, Right*(L*.18f), Up*(L*.18f), Core, Flash*.84f);
+		if (Hit.bHeavy || bGun) Light.Star(P, Across*(L*.43f), Aim*(3.f*Size), Tint, Flash*.7f);
+		Light.Halo(P, Aim*(L*.39f), Across*(L*.24f), Tint, Flash*.37f);
 		if (bSword && !bBlocked)
 		{
 			const FVector Slash = Aim.RotateAngleAxis(29.f, ToEye);
@@ -63,31 +63,16 @@ void FView::Impact(const FBurst& Hit) const
 			Light.Star(P - Side*6., Slash*(L*.55f), Side*1.3, Core, Flash*.6f);
 		}
 	}
-	if (bFist && Hit.bHeavy && !Hit.bBreak)
+	if (bFist && Hit.bHeavy && !bBlocked)
 	{
-		// Pull an expanding, torn ink ring out of the fist rather than the target's origin.
-		const float Spread = (1.f - FMath::Pow(1.f-T,4.f)) * Size;
-		const FLinearColor Coal(.006f,0.f,0.f);
-		const FVector Center = P + Aim*(Spread*26.);
-		for (int32 I = 0; I <= 64; ++I)
+		// Compression is expelled along the strike, with an opening behind the active fist.
+		for (int32 I=0; I<7; ++I)
 		{
-			const float A = UE_TWO_PI * I/64.f;
-			const FVector Ray = Across*FMath::Sin(A) + Aim*(.56f*FMath::Cos(A));
-			const float Tooth = FMath::Sin(A*13 + Hit.Seed) * FMath::Cos(A*9 + T*8);
-			Ink.Point(Center + Ray*(Spread*47), Coal, 0);
-			Ink.Point(Center + Ray*(Spread*68), Coal, Glow*.96f);
-			Ink.Point(Center + Ray*(Spread*(87 + Tooth*18)), Coal, Glow*.82f);
-			Ink.Point(Center + Ray*(Spread*(98 + Tooth*21)), Tint, 0);
-			if (I) Ink.Bridge(4);
+			const FVector Ray = (Hit.Axis + Across.RotateAngleAxis(I*137,Hit.Axis)*.83).GetSafeNormal();
+			const FVector At = P + Ray*((1-Glow)*96*Size);
+			Flame(At,Ray*65+FVector::UpVector*(71*T),24.f*Glow,T*15+I,Glow*.86f);
+			Smoke(At,27+48*T,Glow*.47f);
 		}
-		Light.Ring(Center, Across, Aim*.56, Spread*66, 4.f, Tint, Core, Glow*.78f);
-		Light.Ring(Center, Across, Aim*.56, Spread*111, 2.f, Tint, Tint, Glow*.36f);
-	}
-	if (Hit.bBreak || (!bBlocked && (Hit.Radius > 0 || bFist || Hit.bHeavy)))
-	{
-		const float Reach = Hit.bBreak ? 143.f : FMath::Max(Hit.Radius, Size*(bFist ? 64.f : 43.f));
-		const FVector Slice = bFist && !Hit.bBreak ? Aim*.53 : Aim;
-		Light.Ring(P, Across, Slice, Reach*(1.f - Glow), Size*9.f, Tint, Core, Glow*.32f);
 	}
 
 	FRandomStream Rng(Hit.Seed);
@@ -104,8 +89,8 @@ void FView::Impact(const FBurst& Hit) const
 		if (Time >= 1.f) continue;
 		const float Fade = 1.f - Time;
 		const float Distance = Speed*Time*(1.54f - .54f*Time);
-		const FVector Scatter = Right*FMath::Cos(A) + Up*FMath::Sin(A);
-		FVector Dir = Scatter*Radius + ToEye*(1.f - Radius)*.7f;
+		const FVector Scatter = FVector(FMath::Cos(A),FMath::Sin(A),Lift).GetSafeNormal();
+		FVector Dir = (Scatter*Radius+Normal*(1.f-Radius)).GetSafeNormal();
 		if (bGun || bBlocked)
 		{
 			// Ricochets leave the visible side of the collision instead of disappearing behind cover.
@@ -114,9 +99,11 @@ void FView::Impact(const FBurst& Hit) const
 		}
 		else if (bFist && !Hit.bBreak && I%4 != 0)
 		{
-			Dir = (Hit.Axis + Scatter*.83 + ToEye*.18).GetSafeNormal();
+			Dir = (Hit.Axis + Scatter*.83).GetSafeNormal();
 		}
-		const FVector At = P + Dir*Distance + FVector::UpVector*(Size*Time*(Lift*53.f - 52.f*Time));
+		else if (bSword) Dir = (Hit.Axis*.87 + Scatter + Normal*.22).GetSafeNormal();
+		const FVector At = Hit.Origin + Dir*(bMage ? Speed*Fade*.64f : Distance)
+			+ FVector::UpVector*(bMage ? 0.f : Size*Time*(Lift*53.f - (bSword ? 89.f : 52.f)*Time));
 		const FVector Travel = (Dir + FVector::UpVector*(Lift*.38f - .74f*Time)).GetSafeNormal();
 		if (Hit.bBreak && I%3 != 0)
 		{
@@ -151,11 +138,10 @@ void FView::Shock(const FBurst& Hit) const
 	const FLinearColor Tint = Hue(Hit.Weapon);
 	const FLinearColor Bright = FMath::Lerp(Tint, FLinearColor::White, .4f);
 	const FVector P = Hit.Origin;
-	Light.Ring(P, X, Y, Radius*Spread, Hit.Size*23.f, Tint, Bright, Fade*Fade*.47f);
-	Light.Ring(P + Z*5, X, Y, Radius*Spread*.81f, 4.f, Tint, Tint, Fade*Fade*.28f);
-	Light.Halo(P + Z*4, X*(Radius*.84f), Y*(Radius*.84f), Tint, Fade*Fade*.38f);
+	if (Hit.Weapon == EWeapon::Boss || Hit.Weapon == EWeapon::Enemy)
+		Light.Ring(P, X, Y, Radius*Spread, Hit.Size*23.f, Tint, Bright, Fade*Fade*.47f);
 	FRandomStream Rng(Hit.Seed);
-	const int32 Cracks = Count(10*Hit.Density);
+	const int32 Cracks = (Hit.Weapon == EWeapon::Katana || Hit.Weapon == EWeapon::Fist) ? 0 : Count(10*Hit.Density);
 	for (int32 I = 0; I < Cracks; ++I)
 	{
 		const float A = (I + Rng.FRandRange(-.32f,.32f))*UE_TWO_PI/Cracks;

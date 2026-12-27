@@ -139,7 +139,11 @@ void AGhostEclipseArena::UpdateReflection()
 
 void AGhostEclipseArena::Contact(const FGhostHitContext& Hit)
 {
-	if (!Ground || Hit.Attacker != Player.Get()) return;
+	// Elemental fields now supply the surface response. Keep the old circular
+	// impulse available for inspecting the original mirror material in isolation.
+	static TAutoConsoleVariable<int32> LegacyWaves(TEXT("Ghost.Feedback.LegacyWaves"),0,
+		TEXT("Also show the original radial heavy-hit pulses in the Eclipse floor"));
+	if (!Ground || Hit.Attacker != Player.Get() || !LegacyWaves.GetValueOnGameThread()) return;
 	const auto* Settings = RippleSettings.Find(Hit.MoveID);
 	if (!Settings || Settings->X <= 0 || Settings->Y <= 0) return;
 	const float Radius = Settings->X, Duration = Settings->Y;

@@ -10,8 +10,9 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostCombatFeedbackComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 
 namespace GhostSwitchView
 {
@@ -122,12 +123,12 @@ void UGhostPartyComponent::ChooseSide()
 void UGhostPartyComponent::BeginTransition()
 {
 	EntrySeconds = PredictArrival();
-	Departed = Outgoing.Body->GetComponentTransform();
-	if (!Echo && Profile->Echo) Echo = UMaterialInstanceDynamic::Create(Profile->Echo, this);
-	if (Echo) Echo->SetVectorParameterValue(TEXT("Tint"), bMage ?
-		FLinearColor(.09f, .51f, 1.f) : FLinearColor(.62f, .19f, 1.f));
+	// The fighter has already changed, so the outgoing tint uses the previous role.
+	Outgoing.Start(*Hero, !bMage, Exit.GetSafeNormal2D(UE_SMALL_NUMBER,-Hero->GetActorRightVector()*Side));
+	if (auto* Feedback = Hero->FindComponentByClass<UGhostCombatFeedbackComponent>())
+		Feedback->Transition(Hero->GetActorLocation(),true);
 	Incoming.Capture(*Hero);
-	Incoming.Body->SetWorldLocation(Departed.GetLocation() + Entrance);
+	Incoming.Body->SetWorldLocation(Outgoing.Pose.Body->GetComponentLocation() + Entrance);
 	Incoming.Body->SetHiddenInGame(true, true);
 	bArriving = true;
 	Hero->GetMesh()->SetHiddenInGame(true, true);
@@ -150,7 +151,7 @@ void UGhostPartyComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
 	if (Age >= .45f || Age < 0.f)
 	{
 		EndArrival();
-		Outgoing.Hide();
+		Outgoing.Clear();
 		SetComponentTickEnabled(false);
 		return;
 	}
@@ -165,19 +166,7 @@ void UGhostPartyComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
 		const FVector Offset = Entrance * (1.f - T);
 		Incoming.Body->AddWorldOffset(Offset * GhostSwitchView::Clearance(*Hero, Origin, Origin + Offset, 32.f));
 	}
-	const float Leave = .46f * FMath::SmoothStep(Lead, EntrySeconds, Age) + .54f * FMath::SmoothStep(EntrySeconds, .31f, Age);
-	const FVector Out = Departed.GetLocation() + Hero->GetActorLocation() - Hero->GetMesh()->GetComponentLocation();
-	const float Space = GhostSwitchView::Clearance(*Hero, Out, Out + Exit * Leave, 32.f);
-	Outgoing.Body->SetWorldLocation(Departed.GetLocation() + Exit * (Leave * Space));
-	if (Age >= .30f && Echo)
-	{
-		if (!bFading)
-		{
-			Outgoing.Paint(Echo);
-			bFading = true;
-		}
-		Echo->SetScalarParameterValue(TEXT("Opacity"), .51f * (1.f - FMath::SmoothStep(.30f, .45f, Age)));
-	}
+	Outgoing.Sample(*Hero,Age/.45f);
 }
 
 void UGhostPartyComponent::ModifyCamera(FMinimalViewInfo& View) const

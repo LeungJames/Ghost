@@ -1,9 +1,19 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "HAL/IConsoleManager.h"
+#include "Feedback/GhostWeaponFXComponent.h"
+#include "GameFramework/Actor.h"
+#include "Materials/MaterialInterface.h"
+#include "Sound/SoundBase.h"
 
 namespace GhostFeedback
 {
 	static TAutoConsoleVariable<int32> Mode(TEXT("Ghost.Feedback.Mode"), 1, TEXT("0 reduced visuals, 1 full presentation"));
+	static TAutoConsoleVariable<int32> Blade(TEXT("Ghost.Feedback.Trails"), 1, TEXT("Weapon paths"));
+	static TAutoConsoleVariable<int32> Hits(TEXT("Ghost.Feedback.Contact"), 1, TEXT("Contact bursts"));
+	static TAutoConsoleVariable<int32> Fields(TEXT("Ghost.Feedback.Ground"), 1, TEXT("Elemental fields and ground residue"));
+	static TAutoConsoleVariable<int32> Lamps(TEXT("Ghost.Feedback.Lights"), 1, TEXT("Local FX lights"));
+	static TAutoConsoleVariable<int32> Wounds(TEXT("Ghost.Feedback.Attached"), 1, TEXT("Elemental wound layers"));
+	static TAutoConsoleVariable<int32> Layers(TEXT("Ghost.Feedback.Audio"), 1, TEXT("Additional elemental sound layers"));
 	static TAutoConsoleVariable<float> Camera(TEXT("Ghost.Feedback.CameraScale"), 1.f, TEXT("Camera travel and zoom, 0-2"));
 	static TAutoConsoleVariable<float> Shake(TEXT("Ghost.Feedback.ShakeScale"), 1.f, TEXT("Camera shake, 0-2"));
 	static TAutoConsoleVariable<int32> Screen(TEXT("Ghost.Feedback.ScreenFX"), 1, TEXT("Impact post processing"));
@@ -15,6 +25,41 @@ namespace GhostFeedback
 	static float Read(const TAutoConsoleVariable<float>& Var, float Reduced)
 	{
 		return FMath::Clamp(Var.GetValueOnGameThread(),0.f,2.f) * (Mode.GetValueOnGameThread() ? 1.f : Reduced);
+	}
+
+	bool Full() { return Mode.GetValueOnGameThread() != 0; }
+	bool Trails() { return Blade.GetValueOnGameThread() != 0; }
+	bool Contact() { return Hits.GetValueOnGameThread() != 0; }
+	bool Ground() { return Fields.GetValueOnGameThread() != 0; }
+	bool Lights() { return Lamps.GetValueOnGameThread() != 0; }
+	bool Attached() { return Wounds.GetValueOnGameThread() != 0; }
+	bool Audio() { return Layers.GetValueOnGameThread() != 0; }
+
+	UMaterialInterface* Glass()
+	{
+		// Mesh material slots own the reference from BeginPlay to world teardown.
+		static TWeakObjectPtr<UMaterialInterface> Material;
+		if (!Material.IsValid())
+			Material = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_GhostPrism.M_GhostPrism"));
+		return Material.Get();
+	}
+
+	void PrepareSounds(TMap<FName,TObjectPtr<USoundBase>>& Bank)
+	{
+		for (const TCHAR* Name : {TEXT("IceFan"), TEXT("IceBreak"), TEXT("Tornado"), TEXT("Land"),
+			TEXT("Storm"), TEXT("RiftCut"), TEXT("RiftBurst"), TEXT("MorphIce"), TEXT("MorphFire"),
+			TEXT("MorphVoid"), TEXT("Wind")})
+		{
+			const FString Path = FString::Printf(TEXT("/Game/Combat/Audio/S_FX_%s.S_FX_%s"),Name,Name);
+			Bank.Add(FName(Name), LoadObject<USoundBase>(nullptr,*Path));
+		}
+	}
+
+	void Sound(AActor* Owner, FName ID, FVector At, float Volume, float Pitch)
+	{
+		if (!IsValid(Owner) || !Audio()) return;
+		if (auto* FX = Owner->FindComponentByClass<UGhostWeaponFXComponent>())
+			FX->Play(FX->ElementSounds.FindRef(ID),Volume * (Full() ? 1.f : .64f),Pitch,&At);
 	}
 
 	float CameraScale() { return Read(Camera,.36f); }

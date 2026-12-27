@@ -5,8 +5,8 @@
 #include "GhostHitFlashComponent.generated.h"
 
 struct FGhostResolvedHit;
-class UGhostCombatComponent;
-class UGhostImpactProfile;
+class UProceduralMeshComponent;
+struct FGhostWound;
 
 UCLASS(ClassGroup=Combat)
 class UGhostHitFlashComponent final : public UActorComponent
@@ -14,7 +14,8 @@ class UGhostHitFlashComponent final : public UActorComponent
 	GENERATED_BODY()
 public:
 	UGhostHitFlashComponent();
-	void Flash(const FGhostResolvedHit& Hit, const UGhostImpactProfile& Profile, UMaterialInterface* Silhouette);
+	void Flash(const FGhostResolvedHit& Hit, float Opacity = 1.f);
+	void ClearExecution();
 
 protected:
 	virtual void BeginPlay() override;
@@ -23,10 +24,11 @@ protected:
 private:
 	UFUNCTION() void Restore();
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Overlay;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> Base;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> Ink;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> Glow;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> Prism;
 	UPROPERTY(Transient) TMap<TObjectPtr<UMeshComponent>,TObjectPtr<UMaterialInterface>> Saved;
-	FLinearColor Tint;
-	float Duration = 0.f, Peak = 0.f;
-	double Started = 0.;
-	void Paint(float Age);
+	TSharedPtr<FGhostWound> Wound;
+	void Paint(double Now);
 };

@@ -10,6 +10,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "Feedback/GhostCombatTime.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Ghost/Ghost.h"
 #include "Characters/GhostCharacter.h"
 #include "GhostCombatCameraModifier.h"
@@ -32,6 +33,9 @@ void UGhostCombatFeedbackComponent::BeginPlay()
 	Super::BeginPlay();
 	if (AGhostCharacter* Character = Cast<AGhostCharacter>(GetOwner()))
 	{
+		if (GetNetMode() != NM_DedicatedServer) DodgeEcho.Prepare(*Character);
+		if (auto* Combat = Character->FindComponentByClass<UGhostCombatComponent>())
+			Combat->OnPerfectDodge.AddUniqueDynamic(this,&UGhostCombatFeedbackComponent::ConfirmDodge);
 		Character->ReceiveControllerChangedDelegate.AddDynamic(this, &UGhostCombatFeedbackComponent::OnControllerChanged);
 		OnControllerChanged(Character, nullptr, Character->GetController());
 	}
@@ -75,13 +79,26 @@ void UGhostCombatFeedbackComponent::OnControllerChanged(APawn* Pawn, AController
 
 	// The plugin creates its output camera lazily on its first tick. Switch only once it is ready.
 	AddTickPrerequisiteComponent(Camera);
+	bWaitingForRig = true;
 	SetComponentTickEnabled(true);
 }
 
 void UGhostCombatFeedbackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	SetComponentTickEnabled(false);
+	if (EvadedAt >= 0.)
+	{
+		const float Age = float(GetWorld()->GetAudioTimeSeconds()-EvadedAt);
+		if (Age < .8f && Age >= 0.f) DodgeEcho.Sample(*CastChecked<AGhostCharacter>(GetOwner()),Age/.8f);
+		else
+		{
+			DodgeEcho.Clear();
+			EvadedAt = -1.;
+		}
+	}
+	SetComponentTickEnabled(EvadedAt >= 0.);
+	if (!bWaitingForRig) return;
+	bWaitingForRig = false;
 	if (IsValid(Camera) && Camera->HasCameraSystem() && Camera->GetOutputCameraComponent())
 	{
 		CastChecked<AGhostCharacter>(GetOwner())->GetFollowCamera()->Deactivate();
@@ -140,9 +157,22 @@ void UGhostCombatFeedbackComponent::PlayPerfectDodge(const FGhostPerfectDodgeSet
 	auto* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
 	if (!Player || !Player->IsLocalPlayerController()) return;
 
+	// Capture before the dodge sheaths the blade or starts moving the capsule.
+	if (auto* Hero = Cast<AGhostCharacter>(GetOwner())) DodgeEcho.Pose.Capture(*Hero);
 	if (auto* Combat = Pawn->FindComponentByClass<UGhostCombatComponent>())
 		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Dodge(*Combat, Settings);
 	PulseFOV(Settings.FOVBoost, Settings.FOVSeconds);
+}
+
+void UGhostCombatFeedbackComponent::ConfirmDodge()
+{
+	auto* Hero = Cast<AGhostCharacter>(GetOwner());
+	if (!Hero || !Hero->IsLocallyControlled() || !DodgeEcho.Pose.Body) return;
+	const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
+	EvadedAt = GetWorld()->GetAudioTimeSeconds();
+	DodgeEcho.Start(*Hero,Party && Party->IsMage(),Hero->GetActorRightVector()-.42*Hero->GetActorForwardVector());
+	if (IsValid(Presentation)) Presentation->Dodge(Hero->GetActorLocation());
+	SetComponentTickEnabled(true);
 }
 
 void UGhostCombatFeedbackComponent::PulseFOV(float Degrees, float Seconds, float PeakFraction)
@@ -170,6 +200,32 @@ void UGhostCombatFeedbackComponent::PulseFOV(float Degrees, float Seconds, float
 	}
 }
 
+void UGhostCombatFeedbackComponent::PerfectContact(FVector Point, float Degrees)
+{
+	if (IsValid(Presentation)) Presentation->PerfectContact(Point, Degrees);
+	else PulseFOV(-Degrees, .2f, .24f);
+}
+
+void UGhostCombatFeedbackComponent::Transition(FVector Point, bool bParty)
+{
+	if (IsValid(Presentation)) Presentation->Transition(Point, bParty);
+}
+
+void UGhostCombatFeedbackComponent::VoidTension(FVector Point, float Strength)
+{
+	if (IsValid(Presentation)) Presentation->VoidTension(Point, Strength);
+}
+
+void UGhostCombatFeedbackComponent::VoidBurst(FVector Point)
+{
+	if (IsValid(Presentation)) Presentation->Release(Point, true);
+}
+
+void UGhostCombatFeedbackComponent::Storm(FVector Point)
+{
+	if (IsValid(Presentation)) Presentation->Release(Point, false);
+}
+
 void UGhostCombatFeedbackComponent::EndSlowMotion()
 {
 	if (auto* World = GetWorld())
@@ -185,6 +241,8 @@ void UGhostCombatFeedbackComponent::RemoveFOVPulse()
 
 void UGhostCombatFeedbackComponent::ResetFeedback()
 {
+	DodgeEcho.Clear();
+	EvadedAt = -1.;
 	if (IsValid(Presentation)) Presentation->ResetPresentation();
 	EndSlowMotion();
 	RemoveFOVPulse();
@@ -217,7 +275,8 @@ void UGhostCombatFeedbackComponent::ReleaseCamera()
 
 void UGhostCombatFeedbackComponent::ReleaseRig()
 {
-	SetComponentTickEnabled(false);
+	bWaitingForRig = false;
+	SetComponentTickEnabled(EvadedAt >= 0.);
 	if (IsValid(Camera))
 	{
 		RemoveTickPrerequisiteComponent(Camera);
@@ -235,6 +294,8 @@ void UGhostCombatFeedbackComponent::EndPlay(const EEndPlayReason::Type EndPlayRe
 {
 	if (APawn* Pawn = Cast<APawn>(GetOwner()))
 	{
+		if (auto* Combat = Pawn->FindComponentByClass<UGhostCombatComponent>())
+			Combat->OnPerfectDodge.RemoveDynamic(this,&UGhostCombatFeedbackComponent::ConfirmDodge);
 		Pawn->ReceiveControllerChangedDelegate.RemoveDynamic(this, &UGhostCombatFeedbackComponent::OnControllerChanged);
 	}
 	ReleaseCamera();

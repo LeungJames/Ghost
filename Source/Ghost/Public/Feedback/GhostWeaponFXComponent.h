@@ -26,6 +26,13 @@ public:
 	void ResetPerfectDodge();
 	void Reset();
 	void Impact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile);
+	// Spatial events shared by combat and the authored execution timeline.
+	void IceFan(FVector Origin, FVector Direction, bool bHeavy = true);
+	void Storm(FVector Origin, bool bFull = true);
+	void GravityField(FVector Origin, float Radius);
+	void ClearElements();
+	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f, const FVector* At = nullptr);
+	UPROPERTY(Transient) TMap<FName, TObjectPtr<USoundBase>> ElementSounds;
 	void Gunshot(const FGhostHitWindow& Shot, FVector Start, FVector End, const FHitResult* Scenery, bool bVolley);
 	void Draw(bool bDraw);
 	void AirChanged(bool bAir);
@@ -37,6 +44,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<ACharacter> OwnerCharacter;
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
+	UPROPERTY(Transient) TObjectPtr<class UPointLightComponent> ElementLight;
 	UPROPERTY(Transient) TArray<TObjectPtr<UPoseableMeshComponent>> Poses;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PoseMaterials;
 	TSharedPtr<GhostWeaponVisuals::FState> Visuals;
@@ -53,11 +61,12 @@ private:
 	bool bSwingSound = false, bEcho = false, bHasGeometry = false;
 	TArray<TWeakObjectPtr<class UAudioComponent>> Voices;
 	double LastSound = -1.;
-	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f, const FVector* At = nullptr);
 	void PlayImpact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile);
 	bool CapturePose(int32 Slot, const FLinearColor& Tint);
 	void SpawnEcho();
 	void UpdatePerfectEcho();
 	void DrawSurface();
+	void UpdateElements();
+	void Burn(FVector Origin, FVector Direction, bool bTornado);
 	void SampleMotion(float Delta);
 };

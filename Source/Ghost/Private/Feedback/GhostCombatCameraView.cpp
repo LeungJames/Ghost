@@ -6,6 +6,7 @@
 #include "Characters/GhostBossCharacter.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
@@ -45,6 +46,7 @@ namespace GhostCombatView
 void UGhostCombatCameraModifier::UpdateFraming(double Now, float BossVisibility)
 {
 	FOffset Target;
+	float TargetDim = 0.f;
 	const auto* Set = Combat->CurrentSet();
 	const auto* Move = Set && !Combat->CurrentMove().IsNone() ? Set->Find(Combat->CurrentMove()) : nullptr;
 	if (Move)
@@ -54,6 +56,9 @@ void UGhostCombatCameraModifier::UpdateFraming(double Now, float BossVisibility)
 		const float Progress = FMath::Clamp((Frame-Move->StartFrame)/FMath::Max(1.f,End-Move->StartFrame),0.f,1.f);
 		const float Windup = FMath::SmoothStep(0.f,1.f,Progress);
 		const auto* Profile = Move->Hits.IsEmpty() ? nullptr : Move->Hits[0].Presentation.Get();
+		if (Move->Action == EGhostAction::Charge) TargetDim = Windup*(Move->ID == TEXT("Mage.Charge") ? .39f : .19f);
+		if (Frame < End && Move->ID == TEXT("Mage.Storm")) TargetDim = .44f;
+		if (Frame < End && Move->ID == TEXT("Katana.Ground.Heavy")) TargetDim = Windup*.27f;
 		const bool bDiving = Move->Action == EGhostAction::DiveStart || Move->Action == EGhostAction::DiveLoop
 			|| (Move->Action == EGhostAction::Shoot && Move->VerticalSpeed < 0.f);
 		if (Move->Action == EGhostAction::Charge || (Profile && Profile->Cue.bCharged && Frame < End))
@@ -134,26 +139,108 @@ void UGhostCombatCameraModifier::UpdateFraming(double Now, float BossVisibility)
 	const float Delta = LastView < 0. ? 0.f : float(Now - LastView);
 	LastView = Now;
 	const float Blend = 1.f - FMath::Exp(-19.f * Delta);
+	Dim = FMath::Lerp(Dim,TargetDim,Blend);
+	const float Pull = Tension * (1.f - FMath::SmoothStep(.05f,.17f,float(Now-TensionAt)));
+	Target.Travel.X += Pull * 13.f;
+	Target.Lens -= Pull * 3.f;
+	// Leave headroom as the full tornado develops. Recovery is independent
+	// of the hit shake and may immediately yield to the next stronger beat.
+	if (Now-VortexAt < 1.34 && Impact.Kind < EBeat::Storm)
+	{
+		const float Lift = 1.f-FMath::SmoothStep(.88f,1.34f,float(Now-VortexAt));
+		Target.Travel.X -= Lift*36.f;
+		Target.Lens += Lift*7.f;
+		Target.Tilt.Pitch += Lift*5.7f;
+	}
 	Framing.Travel = FMath::Lerp(Framing.Travel, Target.Travel, Blend);
 	Framing.Tilt = FMath::Lerp(Framing.Tilt, Target.Tilt, Blend);
 	Framing.Lens = FMath::Lerp(Framing.Lens, Target.Lens, Blend);
 }
 
-void UGhostCombatCameraModifier::Composite(double Now, FVector2D Center, float Aspect)
+void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& View, float Aspect)
 {
 	Mono = Blur = 0.f;
 	if (!Screen || !GhostFeedback::ScreenFX()) return;
-	Mono = 1.f - FMath::SmoothStep(.053f,.205f,float(Now-InkAt));
-	Blur = BlurPower * GhostCombatView::Pulse(float(Now-BlurAt)/.178f, .2f);
+	FVector Point = Focus;
+	FLinearColor Tint = Accent;
+	float Squeeze = 0.f, Recovery = -1.f, Shade = Dim;
+	const float Guard = float(Now-GuardAt)*60.f;
+	const float Evade = float(Now-DodgeAt);
+	const float Change = float(Now-SwitchedAt);
+	const float Burst = float(Now-BurstAt);
+	const float Storm = float(Now-StormAt);
+	const float Pull = Tension * (1.f - FMath::SmoothStep(.05f,.17f,float(Now-TensionAt)));
+	FLinearColor Crack = FLinearColor::Black;
+	if (Burst < .46f)
+	{
+		Point = MagicCenter;
+		Tint = FLinearColor(.68f,.55f,1.f);
+		Crack = FLinearColor(Burst*4.1f, 1.f-FMath::SmoothStep(.095f,.33f,Burst),
+			.6f*(1.f-FMath::SmoothStep(.025f,.066f,Burst)));
+		Blur = .56f*(1.f-FMath::SmoothStep(.02f,.15f,Burst));
+		Shade = .38f*GhostCombatView::Pulse(Burst/.46f,.23f);
+	}
+	else if (Guard < 13.f)
+	{
+		Point = GuardPoint;
+		Tint = FLinearColor(.93f,.96f,1.f);
+		Mono = 1.f - FMath::SmoothStep(8.f,13.f,Guard);
+		Recovery = -.25f + 2.f*FMath::SmoothStep(4.f,13.f,Guard);
+		const float Press = FMath::SmoothStep(0.f,2.f,Guard)*(1.f-FMath::SmoothStep(5.f,10.f,Guard));
+		Squeeze = Press*.119f;
+		Shade = .19f*(1.f-FMath::SmoothStep(5.f,12.f,Guard))+.43f*Press;
+		Blur = .18f*Press;
+	}
+	else if (Evade < .65f)
+	{
+		const float Sweep = 1.f-FMath::SmoothStep(.09f,.65f,Evade);
+		Point = DodgePoint;
+		Mono = .82f*Sweep;
+		Recovery = .27f;
+		Blur = .75f*Sweep;
+		Shade = .35f*Sweep;
+		Squeeze = .028f*Sweep;
+	}
+	else if (Storm < .28f)
+	{
+		Point = MagicCenter;
+		Shade = .26f*(1.f-FMath::SmoothStep(.03f,.28f,Storm));
+		Blur = .37f*(1.f-FMath::SmoothStep(0.f,.13f,Storm));
+	}
+	else if (Change < (bHandoff ? .29f : .17f))
+	{
+		const float Fade = 1.f-FMath::SmoothStep(.032f,bHandoff ? .29f : .17f,Change);
+		Point = SwapPoint;
+		Shade = (bHandoff ? .19f : .14f) * Fade;
+		Squeeze = (bHandoff ? .037f : .022f) * Fade;
+	}
+	else if (Pull > .001f)
+	{
+		Point = MagicCenter;
+		Squeeze = .041f*Pull;
+		Shade = .32f*Pull;
+		Mono = .54f*Pull;
+		Recovery = .21f;
+	}
+	else
+	{
+		Mono = .42f*(1.f - FMath::SmoothStep(.043f,.176f,float(Now-InkAt)));
+		Blur = BlurPower * GhostCombatView::Pulse(float(Now-BlurAt)/.178f, .2f);
+	}
 	const float Wound = 1.f - FMath::SmoothStep(.025f,.215f,float(Now-WoundAt));
-	if (Mono + Blur + Wound <= .001f) return;
+	if (Mono + Blur + Wound + Squeeze + Shade + Crack.B + Crack.G <= .001f) return;
+	if (Dim > .001f && Mono+Blur+Squeeze < .001f) Point = Hero->GetActorLocation();
+	const FVector2D UV = GhostCombatView::Project(View,Aspect,Point);
+	const FVector2D Center(FMath::Clamp(UV.X,0.,1.),FMath::Clamp(UV.Y,0.,1.));
 #if !UE_BUILD_SHIPPING
 	if (Mono > .01f && FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
 		UE_LOG(LogTemp,Display,TEXT("GHOST_INK frame=%llu mono=%.2f zoom=%.2f"), GFrameCounter, Mono, Applied.Lens);
 #endif
 	Screen->SetVectorParameterValue(TEXT("Effect"), FLinearColor(Mono, Blur, Wound));
 	Screen->SetVectorParameterValue(TEXT("Focus"), FLinearColor(Center.X, Center.Y, Aspect));
-	Screen->SetVectorParameterValue(TEXT("Accent"), Accent);
+	Screen->SetVectorParameterValue(TEXT("Accent"), Tint);
+	Screen->SetVectorParameterValue(TEXT("Lens"), FLinearColor(Squeeze,Recovery,Shade));
+	Screen->SetVectorParameterValue(TEXT("Fracture"), Crack);
 	// Cached blends are reset on every camera evaluation, including the first
 	// clean frame. Do not change a volume or persist settings on the hero.
 	FPostProcessSettings Layer;
@@ -164,8 +251,20 @@ void UGhostCombatCameraModifier::Composite(double Now, FVector2D Center, float A
 bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& View)
 {
 	using namespace GhostCombatView;
-	if (!IsValid(CameraOwner) || !Hero.IsValid() || !Combat.IsValid() || CameraOwner->GetViewTarget() != Hero.Get())
+	if (!IsValid(CameraOwner) || !Hero.IsValid() || !Combat.IsValid())
 		return false;
+	const auto* Health = Hero->FindComponentByClass<UGhostHealthComponent>();
+	if (CameraOwner->GetViewTarget() != Hero.Get() || (Health && Health->IsDead()))
+	{
+		ResetPresentation();
+		return false;
+	}
+	if (auto* Execution = Hero->FindComponentByClass<UGhostExecutionComponent>(); Execution && Execution->IsExecuting())
+	{
+		ResetPresentation();
+		Execution->ModifyCamera(View);
+		return false;
+	}
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	int32 W = 0, H = 0;
 	if (const auto* PC = CameraOwner->GetOwningPlayerController()) PC->GetViewportSize(W,H);
@@ -195,7 +294,7 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		Applied.Tilt = Framing.Tilt * FramingWeight + Impact.Peak.Tilt * Weight;
 		Applied.Lens = Framing.Lens * FramingWeight + Impact.Peak.Lens * Weight;
 		if (Impact.bRebound) Applied.Travel.X -= 13.f * Pulse((T-.34f)/.66f,.42f);
-		if (Impact.Kind >= EBeat::Break)
+		if (Impact.Kind == EBeat::Break || Impact.Kind == EBeat::Kill)
 		{
 			const float Pull = Pulse((T-.25f)/.75f,.55f);
 			Applied.Travel.X -= Pull*43.f;
@@ -240,7 +339,6 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	View.Rotation += Applied.Tilt;
 	View.FOV = FMath::Clamp(View.FOV + Applied.Lens,1.f,179.f);
 	if (auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>()) Party->ModifyCamera(View);
-	if (auto* Execution = Hero->FindComponentByClass<UGhostExecutionComponent>()) Execution->ModifyCamera(View);
-	Composite(Now,Project(View,Aspect,Focus),Aspect);
+	Composite(Now,View,Aspect);
 	return false;
 }

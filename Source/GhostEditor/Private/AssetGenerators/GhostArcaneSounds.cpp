@@ -12,7 +12,8 @@ namespace GhostCombatAssets { bool Save(UObject* Asset); }
 namespace GhostArcaneSounds
 {
 constexpr int32 Rate = 48000;
-enum class ESound { Switch, Assist, Cast, Hit, Gravity, Enemy, Finisher };
+enum class ESound { Switch, Assist, Cast, Hit, Gravity, Enemy, Finisher,
+	IceFan, IceBreak, Tornado, Land, Storm, RiftCut, RiftBurst, MorphIce, MorphFire, MorphVoid, Wind };
 
 struct FEffect
 {
@@ -37,6 +38,65 @@ static float Sample(ESound Type, float T, float Low, float Mid, float Air)
 {
 	switch (Type)
 	{
+	case ESound::IceFan:
+	case ESound::IceBreak:
+	case ESound::RiftBurst:
+	{
+		const bool bPrism = Type == ESound::RiftBurst;
+		const bool bSmall = Type == ESound::IceBreak;
+		float X = (Air*.75f + Mid*.66f)*FMath::Exp(-72*T);
+		if (!bSmall) X += (Sweep(T,236,bPrism?39:65,48)*.81f+Low*2.3f)*FMath::Exp(-T*(bPrism?6:14));
+		// Successive splinters have shorter attacks and become sparser with distance.
+		for (int32 I=0; I < (bPrism?22:bSmall?7:12); ++I)
+		{
+			const float A = T - .007f*I - (bPrism?.0037f:.0024f)*I*I;
+			if (A < 0.f) break;
+			const float Hz = (bPrism?610.f:bSmall?1620.f:1130.f) + (I*2113)%3467;
+			const float Edge = (.46f*Air+.8f*Mid)*FMath::Exp(-124*A);
+			X += (Edge+.27f*Ring(A,Hz,23)+.12f*Ring(A,Hz*1.31f,bPrism?9:19))/(1+.25f*I);
+		}
+		return X;
+	}
+	case ESound::Storm:
+	case ESound::Tornado:
+	case ESound::Land:
+	{
+		const bool bStorm = Type == ESound::Storm;
+		const bool bSpiral = Type == ESound::Tornado;
+		const float Gust = bSpiral ? .74f+.26f*Sweep(T,9,2,4) : 1.f;
+		float X = (.82f*Sweep(T,bStorm?487:201,49,54)+Air*(bStorm?.84f:.31f))*FMath::Exp(-22*T);
+		X += (Low*2.96f+Mid*.57f)*Gust*FMath::Exp(-T*(bSpiral?1.6f:3.4f));
+		for (int32 I=1; I<=14; ++I)
+		{
+			const float A = T - (.013f*I+.0051f*I*I);
+			if (A < 0.f) break;
+			X += (bStorm?1.3f:.53f)*(Air*.53f+Mid+Low*1.4f)*FMath::Exp(-(I%3 ? 91:36)*A)/(1+.2f*I);
+		}
+		return X;
+	}
+	case ESound::RiftCut:
+	{
+		float X = (.26f*Ring(T,119,3)+.43f*Low)*FMath::Exp(-4*T);
+		for (int32 I=0; I<5; ++I)
+		{
+			const float A = T-I*.022f;
+			if (A<0.f) break;
+			X += (.48f*Sweep(A,2703-171*I,190,65)+.69f*Mid+.51f*Air)*FMath::Exp(-69*A);
+		}
+		return X;
+	}
+	case ESound::Wind:
+	case ESound::MorphFire:
+	case ESound::MorphIce:
+	case ESound::MorphVoid:
+	{
+		const float Swish = (Low*1.6f+Mid*.75f+Air*.16f)*FMath::Exp(-8*T);
+		if (Type==ESound::Wind)
+			return Swish + (Low*1.75f+.42f*Mid)*FMath::Exp(-26*FMath::Square(T-.24f));
+		if (Type==ESound::MorphIce) return Swish+.3f*Ring(T,2213,16)+.24f*Ring(T,4684,21);
+		if (Type==ESound::MorphVoid) return Swish+.5f*Sweep(T,1250,93,17)*FMath::Exp(-10*T)+.18f*Ring(T,105,12);
+		return Swish+(Mid+Low*1.72f)*FMath::Exp(-92*FMath::Square(T-.105f))+.57f*Ring(T,103,18);
+	}
 	case ESound::Switch:
 	{
 		// Two opposite air passes, synchronized with arrival and departure of the meshes.
@@ -178,4 +238,26 @@ static bool Build()
 bool BuildGhostArcaneSounds()
 {
 	return GhostArcaneSounds::Build();
+}
+
+bool BuildGhostElementSounds()
+{
+	using namespace GhostArcaneSounds;
+	const FString Directory = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("GeneratedAudio"));
+	IFileManager::Get().MakeDirectory(*Directory,true);
+	const FEffect Effects[] = {
+		{TEXT("S_FX_IceFan"),ESound::IceFan,.61f,.76f},
+		{TEXT("S_FX_IceBreak"),ESound::IceBreak,.37f,.62f},
+		{TEXT("S_FX_Tornado"),ESound::Tornado,1.53f,.74f},
+		{TEXT("S_FX_Land"),ESound::Land,1.32f,.7f},
+		{TEXT("S_FX_Storm"),ESound::Storm,1.47f,.79f},
+		{TEXT("S_FX_RiftCut"),ESound::RiftCut,.71f,.7f},
+		{TEXT("S_FX_RiftBurst"),ESound::RiftBurst,2.25f,.86f},
+		{TEXT("S_FX_MorphIce"),ESound::MorphIce,.38f,.66f},
+		{TEXT("S_FX_MorphFire"),ESound::MorphFire,.42f,.69f},
+		{TEXT("S_FX_MorphVoid"),ESound::MorphVoid,.39f,.65f},
+		{TEXT("S_FX_Wind"),ESound::Wind,.74f,.66f}
+	};
+	for (const auto& FX : Effects) if (!Install(FX,Directory)) return false;
+	return true;
 }

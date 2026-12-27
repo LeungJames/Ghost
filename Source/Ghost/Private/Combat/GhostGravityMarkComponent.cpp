@@ -5,7 +5,6 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "ProceduralMeshComponent.h"
 
 UGhostGravityMarkComponent::UGhostGravityMarkComponent()
 {
@@ -19,6 +18,7 @@ void UGhostGravityMarkComponent::Mark(UGhostCombatComponent& Source)
 	SourceReset = Source.ResetSerial;
 	Expires = GetWorld()->GetTimeSeconds()+3.;
 	SetComponentTickEnabled(true);
+	DrawMark();
 }
 
 bool UGhostGravityMarkComponent::MarkedBy(const UGhostCombatComponent& Source) const
@@ -28,7 +28,7 @@ bool UGhostGravityMarkComponent::MarkedBy(const UGhostCombatComponent& Source) c
 
 void UGhostGravityMarkComponent::Clear()
 {
-	if (Ring) Ring->SetVisibility(false);
+	HideMark();
 	Caster.Reset();
 	Pull = FVector::ZeroVector;
 	Expires = 0.;
@@ -87,6 +87,7 @@ bool UGhostGravityMarkComponent::Burst(UGhostCombatComponent& Source, const FGho
 		Query.AddIgnoredActor(Source.Character);
 		if (Source.GetWorld()->LineTraceTestByChannel(Center,Enemy->GetActorLocation(),ECC_Visibility,Query)) continue;
 		Mark->Expires = 0.;
+		Mark->HideMark();
 		if (Enemy->Health->IsDead()) continue;
 
 		FGhostHitContext C = Contact;

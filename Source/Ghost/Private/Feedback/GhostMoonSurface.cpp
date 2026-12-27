@@ -2,7 +2,7 @@
 
 namespace GhostMoonVisuals
 {
-static const FLinearColor Shadow(.037f,.007f,.126f);
+static const FLinearColor Shadow(.005f,.001f,.023f);
 static const FLinearColor Violet(.325f,.058f,1.f);
 static const FLinearColor Lilac(.64f,.34f,1.f);
 static const FLinearColor Silver(.895f,.88f,1.f);
@@ -11,7 +11,6 @@ void FView::Trail(const FBlade& Blade) const
 {
 	const auto& Path = Blade.Samples;
 	if (Path.Num() < 2) return;
-	const bool bFull = Density >= .75f;
 	// Each tip leaves a separate wake. Both strands stay attached to the actual cutting edge
 	// when the blade spins or turns edge-on. The darker band keeps the silver core legible.
 	for (int32 End = 0; End < 2; ++End)
@@ -20,22 +19,24 @@ void FView::Trail(const FBlade& Blade) const
 		{
 			const auto& S = Path[I];
 			const float T = float(Now-S.Start)/S.Life();
-			const float Alpha = FMath::Square(1.f-T)*(S.bRecall ? 1.f : .68f)*(bFull ? 1.f : .72f);
+			const float Alpha = (1.f-T*T)*(S.bRecall ? 1.f : .81f);
 			const FVector P = S.Tip[End];
 			const FVector D = (P - S.Center).GetSafeNormal();
-			const float Width = (S.bRecall ? 31.f : 23.f)*(1.f-.65f*T);
-			Ink.Point(P-D*Width,Shadow,0);
-			Ink.Point(P-D*(.48f*Width),Shadow,Alpha*.58f);
-			Ink.Point(P-D*2.,Violet,Alpha*.64f);
+			const float Width = (S.bRecall ? 22.f : 15.f)*(1.f-.78f*T);
+			Ink.Point(P-D*Width,Violet,0);
+			Ink.Point(P-D*(.62f*Width),Shadow,Alpha*.91f);
+			Ink.Point(P-D*2.,Shadow,Alpha);
 			Ink.Point(P+D*4.,Violet,0);
-			Light.Point(P-D*(S.bRecall ? 12. : 7.),Violet,0);
+			Light.Point(P-D*(S.bRecall ? 7. : 4.),Violet,0);
 			Light.Point(P-D*2.,Violet,Alpha*.35f);
 			Light.Point(P,Silver,Alpha*.68f);
-			Light.Point(P+D*2.5,Lilac,0);
+			Light.Point(P+D*1.8,Lilac,0);
+			Light.Point(P+D*4.,Violet,Alpha*.10f);
+			Light.Point(P+D*11.,Lilac,0);
 			if (I && Path[I-1].Stroke == S.Stroke)
 			{
 				Ink.Bridge(4);
-				Light.Bridge(4);
+				Light.Bridge(6);
 			}
 		}
 	}
@@ -51,6 +52,10 @@ void FView::Trail(const FBlade& Blade) const
 		const FVector B = bNext ? Path[I+1].Center : S.Center;
 		const FVector Side = Eye.Cross(B-A).GetSafeNormal(UE_SMALL_NUMBER,Up);
 		const float Fade = 1.f-float(Now-S.Start)/S.Life();
+		Ink.Point(S.Center-Side*13.,Violet,0);
+		Ink.Point(S.Center-Side*8.,Shadow,Fade*.88f);
+		Ink.Point(S.Center,Shadow,Fade);
+		if (bPrev) Ink.Bridge(3);
 		Light.Point(S.Center-Side*9.,Violet,0);
 		Light.Point(S.Center-Side*2.,Violet,Fade*.35f);
 		Light.Point(S.Center,Silver,Fade*.65f);
@@ -128,67 +133,48 @@ void FView::Tether(FVector Origin, FVector Tip, int32 Side, bool bRecall) const
 void FView::Contact(const FContact& Hit) const
 {
 	const float Age = float(Now-Hit.Start);
-	const bool bLarge = Hit.bBurst;
-	const FVector P = Hit.Point + Eye*7.;
-	const int32 Count = FMath::RoundToInt(Density*(bLarge ? 31.f : 11.f));
-	FRandomStream Random(Hit.Seed);
-	if (bLarge && Age < Converge)
-	{
-		// A brief implosion precedes the outward shock. The simulation never applies
-		// a second hit. The release and its Niagara flash share this time boundary.
-		const float T = Age/Converge;
-		const float Collapse = 1.f-T*T;
-		const float Core = 14.f+Collapse*32.f;
-		Ink.Halo(P,Right*Core,Up*Core,Shadow,.94f);
-		Light.Ring(P,Right,Up,8.f+Collapse*65.f,5,Violet,Lilac,.45f);
-		Light.Star(P,Right*49,Up*4,Silver,.57f+.4f*T);
-		for (int32 I = 0; I < Count; ++I)
-		{
-			const FVector D = Right.RotateAngleAxis(I*137.51f+T*88.f,Eye);
-			const FVector Tangent = Eye.Cross(D);
-			const FVector Point = P+D*(Random.FRandRange(54.f,136.f)*Collapse);
-			Light.Star(Point,(Tangent*.53-D)*Random.FRandRange(8.f,22.f),Tangent*3,
-				I%3 ? Lilac : Silver,.77f);
-		}
-		return;
-	}
-
-	const float Delay = bLarge ? Converge : 0.f;
-	const float T = (Age-Delay)/(Hit.Life()-Delay);
-	const float Fade = FMath::Square(1.f-T);
+	const float T = Age/Hit.Life();
+	const float Fade = 1.f-FMath::SmoothStep(.07f,1.f,T);
 	const float Wave = 1.f-FMath::Square(1.f-T);
-	const float Size = bLarge ? 1.6f : 1.f;
-	const float Flash = 1.f-FMath::SmoothStep(.04f,.63f,T);
-	const FVector Oblique = Right.RotateAngleAxis(Hit.Seed%2 ? 36.f : -43.f,Eye);
-	const FVector Across = Eye.Cross(Oblique);
+	const float Flash = 1.f-FMath::SmoothStep(0.f,.081f,Age);
+	const FVector P = Hit.Point+Hit.Normal*(Hit.bGround ? .5 : 5.);
+	const FVector Projected = FVector::VectorPlaneProject(Hit.Along,Hit.Normal);
+	const FVector Along = Projected.SizeSquared() > .04 ? (Projected+Hit.Along*.34).GetSafeNormal()
+		: Right.RotateAngleAxis(Hit.Seed%2 ? 31.f : -37.f,Hit.Normal);
+	const FVector Across = Along.Cross(Hit.Normal).GetSafeNormal(UE_SMALL_NUMBER,Up);
+	const float Span = Hit.bGround ? 172.f : Hit.bHeavy ? 129.f : 79.f;
+	const float Size = Hit.bHeavy ? 1.41f : 1.f;
+	// A small, rapidly closing shear follows the resolved sweep direction. A
+	// cross-cut on landing lies on the actual floor even when no enemy was hit.
+	for (int32 I=0; I<(Hit.bHeavy ? 2 : 1); ++I)
+	{
+		const float Tilt = Hit.bGround ? (I ? -37.f : 45.f) : I ? -66.f : 0.f;
+		const FVector A = Along.RotateAngleAxis(Tilt,Hit.Normal);
+		const FVector N = Across.RotateAngleAxis(Tilt,Hit.Normal);
+		const FVector Mid = P + (Hit.bGround ? Along*26. : N*(I ? -5. : 5.));
+		const float Bend = Hit.bGround ? 5.f : I ? -24.f : 18.f;
+		const FRift Cut{Mid,A,N,Span*(I ? .89f : 1.f),Bend,Size*(I ? 3.6f : 5.2f)};
+		Rift(Cut,Hit.Seed+I,FMath::Min(1.f,.55f+Age*18.f),Fade,Fade,Flash);
+	}
 	if (Flash > 0.f)
 	{
-		Ink.Halo(P,Right*41*Size,Up*41*Size,Shadow,Flash*.86f);
-		Light.Halo(P,Right*32*Size,Up*32*Size,Violet,Flash*.48f);
-		Light.Star(P,Oblique*(89.f*Size),Across*5.,Silver,Flash*.93f);
-		Light.Star(P,Across*(57.f*Size),Oblique*4.,Lilac,Flash*.96f);
-		Light.Star(P,Across*16*Size,Oblique*14*Size,Silver,Flash);
+		Light.Star(P,Along*(Span*.83),Across*6.,Silver,Flash*.89f);
+		Light.Star(P,Across*(32.f*Size),Along*3.,Lilac,Flash*.74f);
 	}
-	if (bLarge)
-	{
-		const float R = 15.f+Wave*152.f;
-		Light.Ring(P,Right,Up,R*.77f,11,Violet,Silver,Fade*.74f);
-		Light.Ring(P,FVector::ForwardVector,FVector::RightVector,R,23,Violet,Lilac,Fade*.88f);
-		if (Density >= .75f)
-			Light.Ring(P,Oblique,.57*Across,R*.92f,6,Violet,Lilac,Fade*.48f);
-	}
-	for (int32 I = 0; I < Count; ++I)
+	const int32 Count = FMath::RoundToInt(Density*(Hit.bHeavy ? 32.f : 11.f));
+	FRandomStream Random(Hit.Seed);
+	for (int32 I=0; I<Count; ++I)
 	{
 		const FVector Direction = Random.VRand();
-		const FVector D = (Direction+Oblique*(I%3 == 0 ? .42 : -.14)).GetSafeNormal();
+		const FVector D = (Direction+(Hit.bGround ? Hit.Normal*.83 : Along*.62)).GetSafeNormal();
 		const FVector N = Eye.Cross(D).GetSafeNormal(UE_SMALL_NUMBER,Up);
-		const FVector Point = P + D*((.06f+Wave)*Size*Random.FRandRange(26.f,93.f))
-			- FVector::UpVector*(T*T*19.);
+		const FVector Point = P+D*((.06f+Wave)*Size*Random.FRandRange(26.f,93.f))
+			-FVector::UpVector*(T*T*(Hit.bGround ? 67. : 33.));
 		const float Length = Random.FRandRange(5.f,17.f)*Size*(1.f-T);
-		const FVector Long = D*Length;
-		const FVector Short = N*FMath::Min(Length*.33f,3.1f);
-		if (Density >= .75f && I%2) Ink.Star(Point,Long*1.6,Short*1.8,Shadow,Fade*.92f);
-		Light.Star(Point,Long,Short,(I%3 || !bLarge) ? Lilac : Silver,Fade*.85f);
+		if (Hit.bHeavy && I%3 == 1)
+			Prism(Point,D,Length*.75f,T*470.f+I,Fade);
+		else
+			Light.Star(Point,D*Length,N*FMath::Min(Length*.33f,3.1f),I%3 ? Lilac : Silver,Fade*.85f);
 	}
 }
 }

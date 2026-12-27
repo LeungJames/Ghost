@@ -60,6 +60,16 @@ struct GHOST_API FGhostResolvedHit
 
 namespace GhostFeedback
 {
+	GHOST_API bool Full();
+	GHOST_API bool Trails();
+	GHOST_API bool Contact();
+	GHOST_API bool Ground();
+	GHOST_API bool Lights();
+	GHOST_API bool Attached();
+	GHOST_API bool Audio();
+	GHOST_API UMaterialInterface* Glass();
+	GHOST_API void PrepareSounds(TMap<FName,TObjectPtr<USoundBase>>& Bank);
+	GHOST_API void Sound(AActor* Owner, FName ID, FVector At, float Volume, float Pitch = 1.f);
 	GHOST_API float CameraScale();
 	GHOST_API float ShakeScale();
 	GHOST_API bool ScreenFX();

@@ -53,7 +53,7 @@ private:
 	void Rumble(float Gain, float Seconds, bool bBass, float Side);
 	void ContactRumble(const FGhostResolvedHit& Hit);
 	void FireRumble(FName Bone, bool bVolley);
-	double ClashAt = -1., CueAt = -1.;
+	double ClashAt = -1., SparksAt = -1., CueAt = -1.;
 	FName CueMove;
 	FVector Center, Direction, BreakPoint;
 	bool bAssist = false, bFistClash = false, bFistCue = false, bShatter = false;

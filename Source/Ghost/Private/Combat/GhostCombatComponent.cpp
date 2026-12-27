@@ -526,9 +526,9 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		const auto& Settings = Tuning ? *Tuning : Hit.Impact->BoneImpact;
 		if (Victim->BoneImpact) Victim->BoneImpact->PlayImpact(Contact, Settings, false, &Resolved);
 		if (BoneImpact) BoneImpact->PlayImpact(Contact, Settings, true, &Resolved);
-		if (auto* Flash = Other->FindComponentByClass<UGhostHitFlashComponent>())
-			Flash->Flash(Resolved, *Hit.Impact, CurrentSet()->Style.Silhouette);
 	}
+	if (auto* Flash = Other->FindComponentByClass<UGhostHitFlashComponent>())
+		Flash->Flash(Resolved,Hit.Impact ? Hit.Impact->FlashOpacity : 1.f);
 	if (FX) FX->Impact(Resolved, Hit.Impact);
 	OnContact.Broadcast(Contact);
 	OnNativeContact.Broadcast(Contact);

@@ -13,6 +13,8 @@
 #include "Engine/World.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostCombatTime.h"
+#include "Feedback/GhostHitFlashComponent.h"
+#include "Feedback/GhostWeaponFXComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "Misc/PackageName.h"
@@ -213,6 +215,8 @@ void UGhostExecutionComponent::Strike()
 	// Normal damage resolution would start a second death montage and interrupt this pair.
 	Victim->Health->TakeHit(Damage);
 	if (!bExecuting || !Other.Body.IsValid() || !IsValid(Victim)) return;
+	if (auto* Flash = Target->FindComponentByClass<UGhostHitFlashComponent>())
+		Flash->Flash(Hit);
 	Victim->OnReceivedHit.Broadcast(Hero,Damage);
 	Combat->OnHit.Broadcast(Target,Damage);
 	if (!bExecuting || !Other.Body.IsValid() || !IsValid(Victim)) return;
@@ -248,6 +252,7 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 	else
 	{
 		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Cancel(Hero);
+		if (auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>()) FX->ClearElements();
 		// No movement component was ticking during a lift. Release interrupted actors at floor height.
 		auto Lower = [](const FParticipant& P, const FVector& Start)
 		{
@@ -267,6 +272,8 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 		if (auto* Player = Cast<AGhostCharacter>(Hero); Player && !Scene.IsMage()) Player->SetBladeDrawn(false,Combat->MoveSet->Grip);
 		if (Combat->Equipment) Combat->Equipment->Present(Combat->SelectedSet());
 	}
+	if (Target)
+		if (auto* Flash = Target->FindComponentByClass<UGhostHitFlashComponent>()) Flash->ClearExecution();
 	Release(Lead,Target,false);
 	Release(Other,Hero,bCompleted && bKilled);
 	ClearEffects();

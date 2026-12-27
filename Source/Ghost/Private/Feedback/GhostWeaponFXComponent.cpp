@@ -1,7 +1,9 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
+#include "Feedback/GhostCombatFeedbackComponent.h"
 #include "GhostWeaponVisuals.h"
 #include "Characters/GhostBossCharacter.h"
+#include "Characters/GhostCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/App.h"
 #include "Materials/MaterialInterface.h"
@@ -34,6 +36,7 @@ void UGhostWeaponFXComponent::BeginPlay()
 	Super::BeginPlay();
 	OwnerCharacter = CastChecked<ACharacter>(GetOwner());
 	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
+	if (OwnerCharacter->IsA<AGhostCharacter>()) GhostFeedback::PrepareSounds(ElementSounds);
 	if (OwnerCharacter->GetNetMode() != NM_DedicatedServer && FApp::CanEverRender())
 		Visuals = MakeShared<GhostWeaponVisuals::FState>();
 }
@@ -75,7 +78,10 @@ void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Trav
 	bSwingSound = Perfect != nullptr;
 	const auto* Cue = Move.Hits.IsEmpty() || !Move.Hits[0].Presentation ? nullptr : &Move.Hits[0].Presentation->Cue;
 	EchoTint = Cue ? GhostWeaponVisuals::Hue(Cue->Weapon) : Combat->CurrentSet()->Style.Tint;
-	bEcho = !Perfect && (Swing.bEcho || Travel > Combat->CurrentSet()->Style.EchoThreshold || (Cue && Cue->bCounter));
+	// A handoff already has an eroding pose. Keep the incoming fighter readable.
+	bEcho = GhostFeedback::Trails() && !Perfect && !(Cue && Cue->bCounter) &&
+		(Swing.bEcho || Travel > Combat->CurrentSet()->Style.EchoThreshold) &&
+		!Move.ID.ToString().Contains(TEXT(".Assist"));
 	if (Visuals)
 	{
 		Visuals->EndStroke();
@@ -91,8 +97,12 @@ void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Trav
 	{
 		ResetPerfectDodge();
 		Play(Swing.Sound, 1.f, Swing.Pitch * .72f);
-		PerfectEchoAt = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, Perfect->EchoDelay);
-		PerfectEchoLifetime = Perfect->EchoLifetime;
+		// Player feedback owns the pre-dash wind erosion. Keep a fallback for actors without it.
+		if (!GetOwner()->FindComponentByClass<UGhostCombatFeedbackComponent>())
+		{
+			PerfectEchoAt = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, Perfect->EchoDelay);
+			PerfectEchoLifetime = Perfect->EchoLifetime;
+		}
 	}
 	if (bEcho) SpawnEcho();
 }
@@ -120,6 +130,19 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	const FVector Right = OwnerCharacter->GetActorRightVector();
 	const FVector Center = OwnerCharacter->GetActorLocation();
 	V.bPhaseTwo = Boss && Boss->IsSecondPhase();
+	auto HeatLimb = [&](FName Bone, float Strength)
+	{
+		auto& Heat = V.Heat;
+		const FVector At = Mesh->GetSocketLocation(Bone);
+		const double Now = GetWorld()->GetAudioTimeSeconds();
+		const double Dt = Now - Heat.LastSample;
+		const bool bContinue = Bone == Heat.Bone && Dt > UE_SMALL_NUMBER && Dt < .12;
+		Heat.Drift = bContinue ? ((Heat.Point-At)*(.047/Dt)).GetClampedToMaxSize(64.) : FVector::ZeroVector;
+		Heat.Point = At;
+		Heat.Bone = Bone;
+		Heat.Strength = Strength;
+		Heat.LastSample = Now;
+	};
 	if (Move.Action == EGhostAction::Charge)
 	{
 		const auto* Release = Set.Find(Move.FollowUp);
@@ -127,11 +150,22 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		{
 			V.Charge = FMath::Clamp((To - Move.StartFrame) / FMath::Max(1, Move.EndFrame - Move.StartFrame), 0.f, 1.f);
 			V.Fist = Mesh->GetSocketLocation(Release->Hits[0].Bone);
+			HeatLimb(Release->Hits[0].Bone, .48f + V.Charge);
 		}
 		return;
 	}
 	if (Move.Action == EGhostAction::Shoot || Set.OrbitProfile) return;
 	const float FPS = Move.FPS()*Move.Rate;
+	if (Move.ID == TEXT("Katana.Ground.Heavy") && !Move.Hits.IsEmpty())
+	{
+		const float Until = (Move.Hits[0].Start-To)/FPS;
+		V.Pull = Until > 0.f ? 1.f-FMath::SmoothStep(0.f,.42f,Until) : 0.f;
+		V.PullAt = Center + Forward*98 - FVector::UpVector*(OwnerCharacter->GetSimpleCollisionHalfHeight()-5);
+	}
+	if (Move.ID == TEXT("Fist.Breaker") && !Move.Hits.IsEmpty() && To < Move.Hits[0].Start-2)
+		HeatLimb(Move.Hits[0].Bone, 1.26f);
+	if (Move.ID == TEXT("Fist.Dive") || Move.ID == TEXT("Fist.Loop")) HeatLimb(TEXT("foot_r"), 1.3f);
+	if (Move.ID == TEXT("Fist.Rise")) HeatLimb(TEXT("hand_l"), 1.08f);
 	int32 Index = INDEX_NONE;
 	V.Warning = 0.f;
 	for (int32 I = 0; I < Move.Hits.Num(); ++I)
@@ -147,9 +181,9 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 			// A ground strike must move dust even if everyone dodged or it hit multiple pawns.
 			V.LastShock = I;
 			auto& Shock = Push<10>(V.Bursts);
-			const FVector Offset = H.OriginOffset.IsZero() ? FVector(48,0,0) : H.OriginOffset;
-			Shock.Origin = Center + OwnerCharacter->GetActorQuat().RotateVector(Offset);
-			Shock.Origin.Z = Center.Z - OwnerCharacter->GetSimpleCollisionHalfHeight() + 3.f;
+			const FVector Offset = H.OriginOffset.IsZero() ? FVector(48,0,6) : H.OriginOffset;
+			Shock.Origin = Center - FVector::UpVector*OwnerCharacter->GetSimpleCollisionHalfHeight()
+				+ OwnerCharacter->GetActorQuat().RotateVector(Offset);
 			Shock.Axis = Forward;
 			Shock.Normal = FVector::UpVector;
 			Shock.Weapon = H.Presentation ? H.Presentation->Cue.Weapon :
@@ -160,6 +194,11 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 			Shock.Density = V.bPhaseTwo ? 1.3f : 1.f;
 			Shock.bGround = true;
 			Shock.Seed = ++V.Seed;
+			if (Move.Action == EGhostAction::DiveLand && !Boss)
+			{
+				if (Shock.Weapon == EWeapon::Katana) IceFan(Shock.Origin, Forward);
+				if (Shock.Weapon == EWeapon::Fist) Burn(Shock.Origin, Forward, false);
+			}
 		}
 		if (To >= Begin && From <= H.End + 2.f) Index = I;
 	}
@@ -169,11 +208,12 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 		V.BladeBase = Blade.TransformPosition(Set.BladeBase);
 		V.BladeTip = Blade.TransformPosition(Set.BladeTip);
 	}
-	const bool bLoop = Move.Action == EGhostAction::DiveLoop && Drawn && Swing.Start >= 0;
+	const bool bLoop = (Move.Action == EGhostAction::DiveLoop && Drawn && Swing.Start >= 0)
+		|| (Drawn && (Move.ID == TEXT("Katana.Air.DiveStart") || Move.ID == TEXT("Katana.Air.Rise")));
 	if (!Move.Hits.IsValidIndex(Index) && !bLoop) return;
 	const auto* Hit = bLoop ? nullptr : &Move.Hits[Index];
 	const bool bLimb = Hit && Hit->Shape == EGhostHitShape::Fist;
-	if (!bLimb && (!Drawn || (!Boss && Swing.Start < 0))) return;
+	if (!bLimb && !bLoop && (!Drawn || (!Boss && Swing.Start < 0))) return;
 	const auto* Cue = Hit && Hit->Presentation ? &Hit->Presentation->Cue : nullptr;
 	const EWeapon Weapon = Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
 	if (Weapon == EWeapon::Enemy) return;
@@ -183,33 +223,25 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	const FName Bone = bLimb ? Hit->Bone : FName(TEXT("hand_r"));
 	const FTransform Hand = UGhostBoneImpactComponent::UnshakenHand(Mesh, Bone);
 	const FTransform Blade = Set.Grip * Hand;
-	const FVector Base = bLimb ? Hand.GetLocation() - FVector::UpVector * (bFoot ? 12 : 8) : Blade.TransformPosition(Set.BladeBase);
-	const FVector Tip = bLimb ? Hand.GetLocation() + FVector::UpVector * (bFoot ? 12 : 8) : Blade.TransformPosition(Set.BladeTip);
-	const float Duration = bLimb ? .115f : FMath::Clamp(Swing.TrailSeconds * 1.32f, .11f, .26f);
+	const bool bWide = bHeavy || bFoot || Move.Action == EGhostAction::Launcher || Move.ID == TEXT("Fist.Hook");
+	const float LimbRadius = bWide ? 17.f : 9.f;
+	const FVector Base = bLimb ? Hand.GetLocation() - FVector::UpVector*LimbRadius : Blade.TransformPosition(Set.BladeBase);
+	const FVector Tip = bLimb ? Hand.GetLocation() + FVector::UpVector*LimbRadius : Blade.TransformPosition(Set.BladeTip);
+	const float Duration = bLimb ? (bWide ? .17f : .105f) : FMath::Clamp(Swing.TrailSeconds * 1.18f, .11f, .24f);
+	if (bLimb && Weapon == EWeapon::Fist) HeatLimb(Bone, bWide ? 1.38f : 1.f);
 	if (V.Window != Index && Hit)
 	{
 		V.Window = Index;
 		++V.Stroke;
-		auto& Cut = Push<3>(V.Cuts);
-		Cut.Seed = ++V.Seed;
-		Cut.Weapon = Weapon;
-		Cut.Life = bRapid ? .125f : bHeavy ? .245f : .172f;
-		Cut.Density = V.bPhaseTwo ? 1.32f : bRapid ? .65f : 1.f;
-		const float Power = FMath::Clamp(Hit->PresentationScale, .66f, 1.35f);
-		if (bLimb)
+		// Fist and foot trails use the actual limb samples, including on turns and reversals.
+		if (!bLimb)
 		{
-			const bool bLeft = Bone == TEXT("hand_l") || Bone == TEXT("foot_l") ||
-				Bone == TEXT("calf_l") || Bone == TEXT("lowerarm_l");
-			const float Tilt = (Cue && Cue->bLaunch) || Move.Action == EGhostAction::Launcher ? 79.f : bFoot ? 24.f : 7.f;
-			Cut.Origin = Center + (Hand.GetLocation() - Center)*.26;
-			Cut.Forward = Forward;
-			Cut.Side = (bLeft ? Right : -Right).RotateAngleAxis(Tilt, Forward);
-			Cut.Radius = (bFoot ? 132.f : bHeavy ? 113.f : 82.f) * Power;
-			Cut.Width = bHeavy || bFoot ? 62.f : 33.f;
-			Cut.Spread = bFoot ? 3.45f : bHeavy ? 2.26f : 1.37f;
-		}
-		else
-		{
+			auto& Cut = Push<3>(V.Cuts);
+			Cut.Seed = ++V.Seed;
+			Cut.Weapon = Weapon;
+			Cut.Life = bRapid ? .125f : bHeavy ? .218f : .15f;
+			Cut.Density = V.bPhaseTwo ? 1.32f : bRapid ? .65f : 1.f;
+			const float Power = FMath::Clamp(Hit->PresentationScale, .66f, 1.35f);
 			const float Alternating = (Index&1) ? -1.f : 1.f;
 			const float Tilt = (bRapid && !Boss) ? Alternating * (23.f + (Index%3)*17.f) :
 				Hit->Shape == EGhostHitShape::Impact ? -82.f : Swing.ArcTilt;
@@ -218,7 +250,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 			Cut.Origin = Center + FVector::UpVector * (Boss ? 26.f : 13.f);
 			const float Reach = (Boss ? 265.f : bHeavy ? 202.f : 165.f) * Swing.ReachScale;
 			Cut.Radius = FMath::Clamp(Reach*Power, bHeavy ? 234.f : 120.f, Boss ? 358.f : 305.f);
-			Cut.Width = Swing.Width * (Boss ? 1.65f : bRapid ? 1.02f : 1.5f);
+			Cut.Width = Swing.Width * (Boss ? 1.65f : bHeavy ? .69f : .42f);
 			Cut.Spread = bHeavy ? 3.91f : bRapid ? 3.38f : 3.68f;
 		}
 	}
@@ -329,12 +361,19 @@ void UGhostWeaponFXComponent::PlayImpact(const FGhostResolvedHit& Hit, const UGh
 void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile)
 {
 	using namespace GhostWeaponVisuals;
-	PlayImpact(Hit, Profile);
+	const auto& C = Hit.Contact;
+	if (C.MoveID != TEXT("Orbit.Burst")) PlayImpact(Hit, Profile);
 	if (!Visuals) return;
+	if (Hit.bFirstInWindow)
+	{
+		if (C.MoveID == TEXT("Katana.Ground.Light04") || C.MoveID == TEXT("Katana.Ground.Heavy"))
+			IceFan(C.ImpactPoint, C.AttackDirection, C.MoveID == TEXT("Katana.Ground.Heavy"));
+		if (C.MoveID == TEXT("Fist.Breaker")) Burn(C.ImpactPoint, C.AttackDirection, true);
+	}
+	if (!GhostFeedback::Contact()) return;
 	// The moon blades own their violet contact layer. Keep the generic armor shatter.
 	if (Hit.Cue.Weapon == EGhostWeaponFeel::Orbit && !Hit.bBrokePoise && !Hit.bKilled &&
 		!Hit.Cue.bSlam && !Hit.Cue.bCounter && Hit.Cue.Stop > 0.f) return;
-	const auto& C = Hit.Contact;
 	const auto& Cue = Hit.Cue;
 	auto& B = Push<10>(Visuals->Bursts);
 	B.Weapon = Cue.Weapon;
@@ -440,6 +479,7 @@ void UGhostWeaponFXComponent::Reset()
 	for (auto& Voice : Voices) if (Voice.IsValid()) Voice->Stop();
 	Voices.Reset();
 	LastSound = -1.;
+	ClearElements();
 	if (Visuals) *Visuals = GhostWeaponVisuals::FState{};
 	if (Surface) Surface->ClearAllMeshSections();
 	bHasGeometry = false;
@@ -463,10 +503,11 @@ void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActor
 		if (!Poses[I] || !Poses[I]->IsVisible()) continue;
 		const float Fade = 1 - (EchoAges[I] += Delta) / .19f;
 		if (Fade <= 0) Poses[I]->SetVisibility(false);
-		else PoseMaterials[I]->SetScalarParameterValue(TEXT("Opacity"), .28f * Fade);
+		else PoseMaterials[I]->SetScalarParameterValue(TEXT("Opacity"), .17f * Fade);
 	}
 	if (!Visuals) return;
+	UpdateElements();
 	SampleMotion(Delta);
-	if (Visuals->IsVisible() || bHasGeometry) DrawSurface();
+	if (Visuals->IsVisible() || bHasGeometry || Combat->CurrentMove() == TEXT("Mage.Rise")) DrawSurface();
 	Visuals->Age(Delta, Combat->IsFrozen() ? Delta * .22f : Delta);
 }

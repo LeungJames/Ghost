@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "ProceduralMeshComponent.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 
 namespace GhostSlash
 {
@@ -68,8 +69,28 @@ namespace GhostSlash
 		}
 		void Apply(UProceduralMeshComponent* Mesh, int32 Layer)
 		{
-			if (Indices.IsEmpty()) Mesh->ClearMeshSection(Layer);
-			else Mesh->CreateMeshSection(Layer, V, Indices, {}, {}, C, {}, false);
+			if (Indices.IsEmpty())
+			{
+				const auto* Section = Mesh->GetProcMeshSection(Layer);
+				if (Section && !Section->ProcVertexBuffer.IsEmpty()) Mesh->ClearMeshSection(Layer);
+				return;
+			}
+			TArray<FVector> Normals;
+			if (Mesh->GetMaterial(Layer) == GhostFeedback::Glass())
+			{
+				// Crystal faces use independent vertices. Keep shared ribbon seams smooth.
+				Normals.AddZeroed(V.Num());
+				for (int32 I = 0; I + 2 < Indices.Num(); I += 3)
+				{
+					const int32 A = Indices[I], B = Indices[I+1], D = Indices[I+2];
+					const FVector N = (V[D]-V[A]).Cross(V[B]-V[A]);
+					Normals[A] += N;
+					Normals[B] += N;
+					Normals[D] += N;
+				}
+				for (auto& N : Normals) N = N.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
+			}
+			Mesh->CreateMeshSection(Layer, V, Indices, Normals, {}, C, {}, false);
 		}
 	};
 }

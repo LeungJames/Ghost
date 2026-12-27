@@ -6,6 +6,11 @@
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialExpressionAdd.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionWorldPosition.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/PackageName.h"
 #include "NiagaraSystem.h"
 #include "Stateless/NiagaraStatelessDistribution.h"
@@ -229,4 +234,129 @@ bool Upgrade()
 	}
 	return Write(Hero,false) && Write(Enemy,false);
 }
+}
+
+bool BuildGhostElementSounds();
+
+namespace GhostEffectsAssets
+{
+static UMaterial* ElementSurface(const TCHAR* Name)
+{
+	const FString Path = FString(TEXT("/Game/Combat/FX/Materials/")) + Name;
+	const bool bExists = FPackageName::DoesPackageExist(Path);
+	auto* M = bExists ? Load<UMaterial>(Path) :
+		NewObject<UMaterial>(CreatePackage(*Path),Name,RF_Public|RF_Standalone|RF_Transactional);
+	if (!M) return nullptr;
+	M->PreEditChange(nullptr);
+	M->GetExpressionCollection().Empty();
+	M->SetShadingModel(MSM_Unlit);
+	M->BlendMode = BLEND_Translucent;
+	M->TranslucencyPass = MTP_BeforeDOF;
+	return M;
+}
+
+static bool Prism()
+{
+	auto* M = ElementSurface(TEXT("M_GhostPrism"));
+	if (!M) return false;
+	M->TwoSided = true;
+	M->RefractionMethod = RM_IndexOfRefraction;
+	auto* Out = M->GetEditorOnlyData();
+	auto* Color = Node<UMaterialExpressionVertexColor>(M,-780,-175);
+	auto* Mul = Node<UMaterialExpressionMultiply>(M,-250,-180);
+	Mul->A.Connect(0,Color);
+	Mul->ConstB = 1.25f;
+	Out->EmissiveColor.Connect(0,Mul);
+	Out->Opacity.Connect(4,Color);
+	// Taper the optical displacement all the way to zero on a fading edge.
+	auto* Power = Node<UMaterialExpressionScalarParameter>(M,-820,180);
+	Power->ParameterName = TEXT("RefractionStrength");
+	Power->DefaultValue = .021f;
+	auto* Offset = Node<UMaterialExpressionMultiply>(M,-550,185);
+	Offset->A.Connect(4,Color);
+	Offset->B.Connect(0,Power);
+	auto* Index = Node<UMaterialExpressionAdd>(M,-240,205);
+	Index->A.Connect(0,Offset);
+	Index->ConstB = 1.f;
+	Out->Refraction.Connect(0,Index);
+	M->PostEditChange();
+	return Write(M,false);
+}
+
+static bool Wound()
+{
+	auto* M = ElementSurface(TEXT("M_GhostWound"));
+	if (!M) return false;
+	M->SetMaterialUsage(MATUSAGE_SkeletalMesh);
+	auto* Fn = Node<UMaterialExpressionCustom>(M,-485,0);
+	Fn->Description = TEXT("Bone-local fracture mask");
+	Fn->OutputType = CMOT_Float4;
+	Fn->Inputs.Reset();
+	auto Pin = [Fn](FName Name, UMaterialExpression* Expr)
+	{
+		auto& Input = Fn->Inputs.AddDefaulted_GetRef();
+		Input.InputName = Name;
+		Input.Input.Connect(0,Expr);
+	};
+	Pin(TEXT("WorldPos"), Node<UMaterialExpressionWorldPosition>(M,-970,-400));
+	auto Param = [&](FName Name, int32 Y)
+	{
+		auto* N = Node<UMaterialExpressionVectorParameter>(M,-970,Y);
+		N->ParameterName = Name;
+		Pin(Name,N);
+	};
+	Param(TEXT("Center"),-220);
+	Param(TEXT("Along"),-35);
+	Param(TEXT("Across"),155);
+	Param(TEXT("Tint"),360);
+	Param(TEXT("Shape"),575);
+	Fn->Code = TEXT(R"(
+float3 delta = float3(WorldPos) - Center;
+float3 p = float3(dot(delta,Along),dot(delta,Across),dot(delta,cross(Along,Across)));
+float radius = max(Shape.x,.001);
+float density = Shape.y;
+float kind = Shape.z;
+float dist = length(p * float3(.78,1,1.12));
+float2 q = p.xy + p.z * float2(.57,-.41);
+float vein = abs(frac((q.y + 2.3*sin(q.x*.37) + .52*sin(q.x*1.37))*.079) - .5);
+float ridge = abs(frac((dot(q,float2(.74,.58)) + 1.2*cos(q.y*.91))*.113) - .5);
+float n = sin(q.x*.49+cos(q.y*.31))*cos(q.y*.6-q.x*.19);
+float mask = (1 - smoothstep(.48,1,dist/radius+n*.1))*density;
+float edges = 1-smoothstep(.01,.096,min(vein,ridge));
+float slash = 1-smoothstep(.32,2.75,abs(p.y+n*.4));
+float3 color = Tint * (.48+.24*n+edges*1.22) + slash*.75;
+float alpha = mask * (.54+.28*edges+.26*slash);
+if(kind>2.5) {
+    float seam = abs(p.y+.006*p.x*p.x);
+    float rim = 1-smoothstep(.13,1.14,abs(seam-1.45));
+    color = float3(.01,.002,.032)+rim*(Tint*2+.63);
+    alpha = mask*(1-smoothstep(2,4,seam));
+} else if(kind>.5) {
+    float crack = pow(edges,2);
+    color = float3(.021,.006,.022)+crack*(Tint*2.9+.13)+Tint*.1*(1+n);
+    alpha = mask*(.48+.52*crack);
+}
+return float4(color,alpha);
+)");
+	Fn->RebuildOutputs();
+	auto Mask = [&](bool bAlpha, int32 Y)
+	{
+		auto* Part = Node<UMaterialExpressionComponentMask>(M,-215,Y);
+		Part->Input.Connect(0,Fn);
+		Part->R = Part->G = Part->B = !bAlpha;
+		Part->A = bAlpha;
+		return Part;
+	};
+	M->GetEditorOnlyData()->EmissiveColor.Connect(0,Mask(false,-120));
+	M->GetEditorOnlyData()->Opacity.Connect(0,Mask(true,110));
+	M->PostEditChange();
+	return Write(M,false);
+}
+
+static FAutoConsoleCommand ElementCommand(TEXT("Ghost.BuildElementFX"),
+	TEXT("Build combat refraction, wound masks and elemental audio"),FConsoleCommandDelegate::CreateLambda([]()
+	{
+		const bool Ok = Prism() && Wound() && BuildGhostElementSounds();
+		UE_LOG(LogTemp, Display, TEXT("Ghost.BuildElementFX %s"),Ok ? TEXT("PASS") : TEXT("FAIL"));
+	}));
 }

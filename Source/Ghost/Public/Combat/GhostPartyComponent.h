@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Feedback/GhostWindEcho.h"
 #include "GhostPartyComponent.generated.h"
 
 class AController;
@@ -10,30 +11,12 @@ class APawn;
 class UGhostCombatComponent;
 class UGhostMoveSetDataAsset;
 class UGhostPartyProfile;
-class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UNiagaraComponent;
 class UNiagaraSystem;
-class UPoseableMeshComponent;
-class UStaticMeshComponent;
 class USoundBase;
 struct FGhostHitContext;
 struct FMinimalViewInfo;
-
-/** Pose and equipment snapshots have no gameplay collision, tick or independent animation. */
-USTRUCT()
-struct FGhostSwitchPose
-{
-	GENERATED_BODY()
-
-	UPROPERTY(Transient) TObjectPtr<UPoseableMeshComponent> Body;
-	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Parts;
-	TArray<TWeakObjectPtr<UStaticMeshComponent>> Sources;
-	void Capture(AGhostCharacter& Hero);
-	void Follow(AGhostCharacter& Hero);
-	void Paint(UMaterialInterface* Material);
-	void Hide();
-};
 
 UCLASS(ClassGroup=Combat, meta=(BlueprintSpawnableComponent))
 class GHOST_API UGhostPartyComponent : public UActorComponent
@@ -44,6 +27,7 @@ public:
 	UFUNCTION(BlueprintPure) bool IsMage() const { return bMage; }
 	UFUNCTION(BlueprintPure) float Cooldown() const;
 	UFUNCTION(BlueprintPure) bool IsSwitching() const;
+	bool IsHandingOff() const { return bChanging; }
 	UFUNCTION(BlueprintPure) float AssistAge() const;
 	UFUNCTION(BlueprintCallable) bool TrySwitch();
 	UFUNCTION(BlueprintCallable) void ResetParty();
@@ -63,14 +47,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> Swordsman;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> OriginalSkin;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> MageSkin;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Echo;
-	UPROPERTY(Transient) FGhostSwitchPose Outgoing;
+	UPROPERTY(Transient) FGhostWindEcho Outgoing;
 	UPROPERTY(Transient) FGhostSwitchPose Incoming;
 	TArray<TWeakObjectPtr<UNiagaraComponent>> Bursts;
 	TArray<TWeakObjectPtr<class UAudioComponent>> Sounds;
 	double SwitchedAt = -1000., ReadyAt = 0., AssistedAt = -1000.;
-	bool bMage = false, bChanging = false, bArriving = false, bFading = false;
-	FTransform Departed = FTransform::Identity;
+	bool bMage = false, bChanging = false, bArriving = false;
 	FVector Entrance = FVector::ZeroVector, Exit = FVector::ZeroVector;
 	FVector Facing = FVector::ForwardVector;
 	float Side = 1.f, EntrySeconds = .18f;
