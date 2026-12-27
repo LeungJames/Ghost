@@ -136,6 +136,17 @@ void AGhostCharacter::Tick(float DeltaSeconds)
 	{
 		return;
 	}
+	if (const auto* PC = Cast<APlayerController>(GetController()))
+	{
+		const float Axis = PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX);
+		if (FMath::Abs(Axis) < .25f) bTargetStickHeld = false;
+		if (!bTargetStickHeld && FMath::Abs(Axis) >= .7f)
+		{
+			bTargetStickHeld = true;
+			if (Axis > 0.f) NextTarget();
+			else PreviousTarget();
+		}
+	}
 	if (Combat->IsBusy() || Targeting->GetLockedTarget())
 	{
 		TurnAngle = TurnDelay = TurnDuration = 0;
@@ -226,7 +237,7 @@ void AGhostCharacter::Look(const FInputActionValue& Value)
 	FVector2D LookAxisVector = Value.Get<FVector2D>();
 
 	// route the input
-	DoLook(LookAxisVector.X, LookAxisVector.Y);
+	DoLook(bTargetStickHeld && Targeting->GetLockedTarget() ? 0.f : LookAxisVector.X, LookAxisVector.Y);
 }
 
 void AGhostCharacter::StopMoveInput()
@@ -311,6 +322,8 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Shoot, ETriggerEvent::Canceled, this, &AGhostCharacter::ShootReleased);
 	}
 	Bind(TEXT("IA_SwitchFighter"), &AGhostCharacter::SwitchFighter);
+	Bind(TEXT("IA_TargetNext"), &AGhostCharacter::NextTarget);
+	Bind(TEXT("IA_TargetPrevious"), &AGhostCharacter::PreviousTarget);
 	Bind(TEXT("IA_Lock"), &AGhostCharacter::ToggleLock);
 	Bind(TEXT("IA_CycleWeapon"), &AGhostCharacter::CycleWeapon);
 	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
@@ -333,6 +346,8 @@ void AGhostCharacter::SampleMoveInput()
 
 void AGhostCharacter::ShootPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Shoot); }
 void AGhostCharacter::ShootReleased() { Combat->ReleaseShoot(); }
+void AGhostCharacter::NextTarget() { if (Targeting->GetLockedTarget()) Targeting->CycleTarget(1); }
+void AGhostCharacter::PreviousTarget() { if (Targeting->GetLockedTarget()) Targeting->CycleTarget(-1); }
 void AGhostCharacter::ToggleLock() { Targeting->ToggleLock(); }
 void AGhostCharacter::SwitchFighter()
 {

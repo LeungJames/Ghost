@@ -4,6 +4,8 @@
 #include "GameFramework/HUD.h"
 #include "GhostGymHUD.generated.h"
 
+class AGhostGymGameMode;
+
 UCLASS()
 class GHOST_API AGhostGymHUD : public AHUD
 {
@@ -15,6 +17,7 @@ public:
 protected:
 	void DrawLock(const APawn& Player, float Unit);
 	void DrawClash(const APawn& Player, float Unit);
+	void DrawParty(const APawn& Player, float Unit, float Left, float Top);
 };
 
 UCLASS()
@@ -38,6 +41,7 @@ private:
 		void Update(float Ratio, double Now, float Delta);
 	};
 	void ResetDisplay();
+	void DrawFormation(const AGhostGymGameMode& Gym, const APawn& Hero, float Unit);
 
 	EMode Mode = EMode::Full;
 	FMeter PlayerMeter, EnemyMeter;

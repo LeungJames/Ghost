@@ -16,6 +16,7 @@ public:
 	UGhostTargetingComponent();
 
 	UFUNCTION(BlueprintCallable) void ToggleLock();
+	UFUNCTION(BlueprintCallable) void CycleTarget(int32 Direction);
 	UFUNCTION(BlueprintCallable) void ResetLock();
 	FRotator MovementRotation() const;
 	UFUNCTION(BlueprintPure) ACharacter* GetLockedTarget() const;
@@ -29,6 +30,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	void Acquire(ACharacter* Target);
 	UPROPERTY(EditDefaultsOnly, Category=Targeting, meta=(ClampMin="1", Units="cm"))
 	float MeleeRange = 450.f;
 	UPROPERTY(EditDefaultsOnly, Category=Targeting, meta=(ClampMin="1", ClampMax="2400", Units="cm"))

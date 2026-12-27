@@ -1,6 +1,8 @@
 #include "Training/GhostGymGameMode.h"
 
 #include "Characters/GhostEnemyCharacter.h"
+#include "Characters/GhostHordeFighter.h"
+#include "Combat/GhostCombatComponent.h"
 #include "Characters/GhostBossCharacter.h"
 #include "AI/NavigationSystemBase.h"
 #include "ActorFactories/ActorFactory.h"
@@ -85,15 +87,19 @@ static bool PopulateGrayGym(UWorld* World, UStaticMesh* Cube)
 	return true;
 }
 
-enum class EGhostGymKind { Training, Eclipse, Boss };
+enum class EGhostGymKind { Training, Eclipse, Boss, Horde };
 
 static bool BuildGym(EGhostGymKind Kind)
 {
 	const bool bEclipse = Kind != EGhostGymKind::Training;
 	const bool bBoss = Kind == EGhostGymKind::Boss;
-	const FString MapPath(bBoss ? TEXT("/Game/Combat/Maps/Lvl_EclipseBoss") : bEclipse ? TEXT("/Game/Combat/Maps/Lvl_EclipseGym") : TEXT("/Game/Combat/Maps/Lvl_CombatGym"));
+	const bool bHorde = Kind == EGhostGymKind::Horde;
+	const FString MapPath(bHorde ? TEXT("/Game/Combat/Maps/Lvl_EclipseHorde") : bBoss ? TEXT("/Game/Combat/Maps/Lvl_EclipseBoss")
+		: bEclipse ? TEXT("/Game/Combat/Maps/Lvl_EclipseGym") : TEXT("/Game/Combat/Maps/Lvl_CombatGym"));
 	const bool bExisting = FPackageName::DoesPackageExist(MapPath);
-	if (bExisting && !(bEclipse && !bBoss && IsRunningCommandlet() && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildEclipse"))))
+	const bool bRebuild = IsRunningCommandlet() && ((Kind == EGhostGymKind::Eclipse && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildEclipse")))
+		|| (bHorde && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildHorde"))));
+	if (bExisting && !bRebuild)
 	{
 		UE_LOG(LogTemp, Display, TEXT("Keeping existing %s"), *MapPath);
 		return true;
@@ -120,20 +126,38 @@ static bool BuildGym(EGhostGymKind Kind)
 		return false;
 	}
 	ON_SCOPE_EXIT { World->DestroyWorld(false); };
-	World->GetWorldSettings()->DefaultGameMode = bEclipse ? AGhostEclipseGameMode::StaticClass() : AGhostGymGameMode::StaticClass();
+	World->GetWorldSettings()->DefaultGameMode = bHorde ? AGhostHordeGameMode::StaticClass()
+		: bEclipse ? AGhostEclipseGameMode::StaticClass() : AGhostGymGameMode::StaticClass();
 	if (!(bEclipse ? GhostEclipseAssets::Populate(World, Cube) : PopulateGrayGym(World, Cube))) return false;
 
 	const FVector PlayerPosition(bBoss ? -350 : 0, 0, 100);
-	const FVector EnemyPosition = bBoss ? FVector(350, 0, 165) : FVector(165, 0, 100);
 	auto* Start = World->SpawnActor<APlayerStart>(PlayerPosition, FRotator::ZeroRotator);
-	const auto EnemyClass = bBoss ? AGhostBossCharacter::StaticClass() : AGhostEnemyCharacter::StaticClass();
-	auto* Opponent = World->SpawnActor<AGhostEnemyCharacter>(EnemyClass, EnemyPosition, FRotator(0, 180, 0));
-	if (!Start || !Opponent)
+	if (!Start) return false;
+	TArray<FVector> Spawns{PlayerPosition};
+	auto Place = [&](UClass* Type, FVector Position, const TCHAR* Label)
 	{
-		UE_LOG(LogTemp, Error, TEXT("Could not place gym fighters"));
-		return false;
+		const FRotator Facing(0,(PlayerPosition-Position).Rotation().Yaw,0);
+		auto* Enemy = World->SpawnActor<AGhostEnemyCharacter>(Type, Position, Facing);
+		if (!Enemy || (bHorde && !Enemy->Combat->MoveSet))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Could not place %s or load its moves"), Label);
+			return false;
+		}
+		Enemy->SetActorLabel(Label);
+		Spawns.Add(Enemy->GetActorLocation() - FVector::UpVector * Enemy->GetSimpleCollisionHalfHeight());
+		return true;
+	};
+	if (bHorde)
+	{
+		if (!Place(AGhostHordeFighter::StaticClass(), FVector(315,-180,100), TEXT("Vanguard West"))
+			|| !Place(AGhostHordeFighter::StaticClass(), FVector(350,195,100), TEXT("Vanguard East"))
+			|| !Place(AGhostRangedEnemyCharacter::StaticClass(), FVector(890,35,100), TEXT("Ember Caster"))) return false;
 	}
-	Opponent->SetActorLabel(bBoss ? TEXT("Warden") : TEXT("Sparring Partner"));
+	else if (bBoss)
+	{
+		if (!Place(AGhostBossCharacter::StaticClass(), FVector(350,0,165), TEXT("Warden"))) return false;
+	}
+	else if (!Place(AGhostEnemyCharacter::StaticClass(), FVector(165,0,100), TEXT("Sparring Partner"))) return false;
 
 	auto* Bounds = World->SpawnActor<ANavMeshBoundsVolume>();
 	auto* Brush = NewObject<UCubeBuilder>();
@@ -151,11 +175,13 @@ static bool BuildGym(EGhostGymKind Kind)
 	FNavigationSystem::Build(*World);
 	FNavLocation Projected;
 	const FVector QueryExtent(50, 50, 150);
-	if (!Navigation->ProjectPointToNavigation(PlayerPosition, Projected, QueryExtent)
-		|| !Navigation->ProjectPointToNavigation(EnemyPosition - FVector::UpVector * Opponent->GetSimpleCollisionHalfHeight(), Projected, QueryExtent))
+	for (const FVector& Spawn : Spawns)
 	{
-		UE_LOG(LogTemp, Error, TEXT("Combat gym navigation build missed a spawn point"));
-		return false;
+		if (!Navigation->ProjectPointToNavigation(Spawn, Projected, QueryExtent))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Combat gym navigation build missed spawn %s"), *Spawn.ToString());
+			return false;
+		}
 	}
 
 	const FString Filename = FPackageName::LongPackageNameToFilename(MapPath, FPackageName::GetMapPackageExtension());
@@ -168,7 +194,7 @@ static bool BuildGym(EGhostGymKind Kind)
 		return false;
 	}
 	if (!bExisting) FAssetRegistryModule::AssetCreated(World);
-	UE_LOG(LogTemp, Display, TEXT("Saved %s with navigation at both spawns"), *MapPath);
+	UE_LOG(LogTemp, Display, TEXT("Saved %s with navigation at %d spawns"), *MapPath, Spawns.Num());
 	return true;
 }
 
@@ -176,3 +202,6 @@ static bool BuildGym(EGhostGymKind Kind)
 bool BuildGhostGymAssets() { return BuildGym(EGhostGymKind::Training); }
 bool BuildGhostEclipseAssets() { return BuildGym(EGhostGymKind::Eclipse); }
 bool BuildGhostBossGym() { return BuildGym(EGhostGymKind::Boss); }
+namespace GhostCombatAssets { bool CreateInputs(); }
+bool BuildGhostHordeMoves();
+bool BuildGhostHorde() { return GhostCombatAssets::CreateInputs() && BuildGhostHordeMoves() && BuildGym(EGhostGymKind::Horde); }

@@ -1,5 +1,8 @@
 #include "Training/GhostGymGameMode.h"
+#include "AI/GhostHordeDirector.h"
+#include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCombatProjectile.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Characters/GhostBossCharacter.h"
 #include "Training/GhostGymHUD.h"
@@ -7,6 +10,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -34,14 +38,28 @@ void AGhostGymGameMode::BeginPlay()
 		Volume->Settings.bOverride_MotionBlurAmount = true;
 		Volume->Settings.MotionBlurAmount = 0.f;
 	}
-	Enemy = Cast<AGhostEnemyCharacter>(UGameplayStatics::GetActorOfClass(this, AGhostEnemyCharacter::StaticClass()));
-	if (ensure(Enemy.IsValid()))
+	TArray<AGhostEnemyCharacter*> Opening;
+	if (Director)
 	{
-		if (Enemy->IsA<AGhostBossCharacter>()) OpeningView = FRotator(-8,-10,0);
-		if (auto* PC = GetWorld()->GetFirstPlayerController()) PC->SetControlRotation(OpeningView);
-		EnemyStartTransform = Enemy->GetActorTransform();
-		Enemy->Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostGymGameMode::OnFighterHealthChanged);
+		for (TActorIterator<AGhostHordeFighter> It(GetWorld()); It; ++It) Opening.Add(*It);
+		Opening.Sort([](const AGhostEnemyCharacter& A, const AGhostEnemyCharacter& B){
+			return A.GetFName().LexicalLess(B.GetFName());
+		});
+		OpeningView = FRotator(-13,0,0);
 	}
+	else if (auto* Enemy = Cast<AGhostEnemyCharacter>(UGameplayStatics::GetActorOfClass(this, AGhostEnemyCharacter::StaticClass())))
+	{
+		Opening.Add(Enemy);
+		if (Enemy->IsA<AGhostBossCharacter>()) OpeningView = FRotator(-8,-10,0);
+	}
+	if (!ensure(!Opening.IsEmpty())) return;
+	for (auto* Fighter : Opening)
+	{
+		StartingPositions.Add(Fighter->GetActorTransform());
+		RegisterFighter(*Fighter);
+	}
+	if (auto* PC = GetWorld()->GetFirstPlayerController()) PC->SetControlRotation(OpeningView);
+	if (Director) Director->ResetFormation();
 }
 
 void AGhostGymGameMode::SetPlayerDefaults(APawn* PlayerPawn)
@@ -56,61 +74,158 @@ void AGhostGymGameMode::SetPlayerDefaults(APawn* PlayerPawn)
 
 void AGhostGymGameMode::OnFighterHealthChanged(float Current, float Maximum)
 {
-	if (Current <= 0.f && !GetWorldTimerManager().IsTimerActive(ResetTimer))
+	if (Current > 0.f) return;
+	if (Director)
 	{
-		GetWorldTimerManager().SetTimer(ResetTimer, this, &AGhostGymGameMode::ResetGym, 1.5f, false);
+		for (const auto& Enemy : Enemies)
+			if (IsValid(Enemy) && Enemy->Health->IsDead() && Enemy->GetActorEnableCollision())
+			{
+				Enemy->SetActorEnableCollision(false);
+				Enemy->GetCharacterMovement()->DisableMovement();
+			}
 	}
+	const auto* Hero = UGameplayStatics::GetPlayerCharacter(this,0);
+	const auto* Health = Hero ? Hero->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+	const bool bHeroAlive = Health && !Health->IsDead();
+	if (bHeroAlive && AliveCount() > 0) return;
+	const bool bNext = bHeroAlive && IsHorde() && Wave == 1;
+	if (GetWorldTimerManager().IsTimerActive(ResetTimer) && bIntermission == bNext) return;
+	bIntermission = bNext;
+	if (Director)
+	{
+		Director->Suspend(true);
+		AGhostCombatProjectile::Clear(*GetWorld());
+	}
+	GetWorldTimerManager().SetTimer(ResetTimer, this, &AGhostGymGameMode::FinishRound, bNext ? 2.f : 1.5f, false);
+}
+
+void AGhostGymGameMode::FinishRound()
+{
+	if (bExecuting)
+	{
+		GetWorldTimerManager().SetTimer(ResetTimer,this,&AGhostGymGameMode::FinishRound,.1f,false);
+		return;
+	}
+	if (bIntermission) Reinforce();
+	else ResetGym();
+}
+
+int32 AGhostGymGameMode::AliveCount() const
+{
+	int32 Count = 0;
+	for (const auto& Enemy : Enemies)
+		if (IsValid(Enemy) && !Enemy->Health->IsDead()) ++Count;
+	return Count;
 }
 
 AGhostEnemyCharacter* AGhostGymGameMode::GetEnemy() const
 {
-	return Enemy.Get();
+	for (const auto& Enemy : Enemies)
+		if (IsValid(Enemy) && !Enemy->Health->IsDead()) return Enemy.Get();
+	return !Enemies.IsEmpty() && IsValid(Enemies[0]) ? Enemies[0].Get() : nullptr;
+}
+
+bool AGhostGymGameMode::IsPassive() const
+{
+	const auto* Enemy = GetEnemy();
+	return Enemy && Enemy->IsPassive();
 }
 
 void AGhostGymGameMode::ToggleEnemy()
 {
-	if (Enemy.IsValid())
+	const bool bPassive = !IsPassive();
+	if (Director && bPassive) AGhostCombatProjectile::Clear(*GetWorld());
+	for (const auto& Enemy : Enemies)
+		if (IsValid(Enemy)) Enemy->SetPassive(bPassive);
+	if (Director) Director->Suspend(bPassive || bExecuting || bIntermission);
+}
+
+void AGhostGymGameMode::SetExecuting(bool bValue)
+{
+	if (bExecuting == bValue) return;
+	bExecuting = bValue;
+	if (Director) Director->Suspend(bValue || IsPassive() || bIntermission);
+	if (!bValue) return;
+	AGhostCombatProjectile::Clear(*GetWorld());
+	for (const auto& Enemy : Enemies)
 	{
-		Enemy->SetPassive(!Enemy->IsPassive());
+		if (!IsValid(Enemy)) continue;
+		const auto* Set = Enemy->Combat->CurrentSet();
+		const auto* Move = Set ? Set->Find(Enemy->Combat->CurrentMove()) : nullptr;
+		if (Move && !Move->Hits.IsEmpty()) Enemy->Combat->InterruptMove();
 	}
+}
+
+void AGhostGymGameMode::Restore(ACharacter* Fighter, const FTransform& Start)
+{
+	if (!IsValid(Fighter)) return;
+	if (auto* Health = Fighter->FindComponentByClass<UGhostHealthComponent>()) Health->ResetHealth();
+	if (auto* Combat = Fighter->FindComponentByClass<UGhostCombatComponent>()) Combat->ResetCombat();
+	Fighter->StopJumping();
+	Fighter->ConsumeMovementInputVector();
+	auto* Movement = Fighter->GetCharacterMovement();
+	Movement->ClearAccumulatedForces();
+	Movement->StopMovementImmediately();
+	Fighter->SetActorLocationAndRotation(Start.GetLocation(), Start.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	Fighter->SetActorEnableCollision(true);
+	Fighter->SetActorHiddenInGame(false);
+	Movement->SetMovementMode(MOVE_Walking);
+	if (AController* Controller = Fighter->GetController())
+		Controller->SetControlRotation(Fighter->IsPlayerControlled() ? OpeningView : Start.Rotator());
+	if (auto* Enemy = Cast<AGhostEnemyCharacter>(Fighter)) Enemy->ResetAI();
+}
+
+void AGhostGymGameMode::Reinforce()
+{
+	const auto* Hero = UGameplayStatics::GetPlayerCharacter(this,0);
+	if (!Hero) { ResetGym(); return; }
+	const bool bPassive = IsPassive();
+	Wave = 2;
+	bIntermission = false;
+	// Keep the new formation inside the arena, even after a finisher against a wall.
+	// Face the inward fan towards the hero, with a clear approach for each caster.
+	FVector Origin = Hero->GetActorLocation();
+	Origin.Z = StartingPositions[0].GetLocation().Z;
+	const float Bearing = Origin.SizeSquared2D() > FMath::Square(950.) ? (-Origin).Rotation().Yaw : Hero->GetControlRotation().Yaw;
+	int32 Melee = 0, Ranged = 0;
+	const auto SpawnPoint = [&](bool bRanged)
+	{
+		const float Angle = bRanged ? (Ranged++ ? 25.f : -25.f) : (Melee++ - 1)*50.f;
+		const FRotator Facing(0, Bearing + Angle, 0);
+		const FVector Position = Origin + Facing.Vector() * (bRanged ? 925.f : 415.f);
+		return FTransform(FRotator(0,Facing.Yaw + 180,0), Position);
+	};
+	for (const auto& Enemy : Enemies)
+		Restore(Enemy.Get(), SpawnPoint(Enemy->IsA<AGhostRangedEnemyCharacter>()));
+	for (bool bRanged : {false, true})
+	{
+		auto* Type = bRanged ? AGhostRangedEnemyCharacter::StaticClass() : AGhostHordeFighter::StaticClass();
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (auto* Fighter = GetWorld()->SpawnActor<AGhostHordeFighter>(Type, SpawnPoint(bRanged), Params))
+		{
+			RegisterFighter(*Fighter);
+			Fighter->SetPassive(bPassive);
+		}
+	}
+	Director->ResetFormation();
 }
 
 void AGhostGymGameMode::ResetGym()
 {
 	GetWorldTimerManager().ClearTimer(ResetTimer);
-	auto Restore = [this](ACharacter* Fighter, const FTransform& Start)
-	{
-		if (!Fighter)
-		{
-			return;
-		}
-		if (auto* Health = Fighter->FindComponentByClass<UGhostHealthComponent>())
-		{
-			Health->ResetHealth();
-		}
-		if (auto* Combat = Fighter->FindComponentByClass<UGhostCombatComponent>())
-		{
-			Combat->ResetCombat();
-		}
-
-		Fighter->StopJumping();
-		Fighter->ConsumeMovementInputVector();
-		auto* Movement = Fighter->GetCharacterMovement();
-		Movement->ClearAccumulatedForces();
-		Movement->StopMovementImmediately();
-		Movement->SetMovementMode(MOVE_Walking);
-		Fighter->SetActorLocationAndRotation(Start.GetLocation(), Start.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
-		if (AController* Controller = Fighter->GetController())
-		{
-			Controller->SetControlRotation(Fighter->IsPlayerControlled() ? OpeningView : Start.Rotator());
-		}
-	};
+	bExecuting = bIntermission = false;
+	Wave = 1;
+	if (Director) AGhostCombatProjectile::Clear(*GetWorld());
+	// Release a possible execution partner before removing the second-wave actors.
 	Restore(UGameplayStatics::GetPlayerCharacter(this, 0), PlayerStartTransform);
-	Restore(Enemy.Get(), EnemyStartTransform);
-	if (Enemy.IsValid())
+	while (Enemies.Num() > StartingPositions.Num())
 	{
-		Enemy->ResetAI();
+		auto* Extra = Enemies.Pop().Get();
+		if (IsValid(Extra)) Extra->Destroy();
 	}
+	for (int32 I=0; I<Enemies.Num(); ++I) Restore(Enemies[I], StartingPositions[I]);
+	if (Director) Director->ResetFormation();
 	OnGymReset.Broadcast();
 }
 
@@ -147,11 +262,20 @@ void AGhostEclipseGameMode::SetPlayerDefaults(APawn* PlayerPawn)
 	GhostEclipse::TintArmor(Cast<ACharacter>(PlayerPawn), FLinearColor(.56f,.67f,.76f), FLinearColor(.024f,.031f,.043f));
 }
 
-void AGhostEclipseGameMode::BeginPlay()
+void AGhostGymGameMode::RegisterFighter(AGhostEnemyCharacter& Fighter)
 {
-	Super::BeginPlay();
-	if (Cast<AGhostBossCharacter>(GetEnemy()))
-		GhostEclipse::TintArmor(GetEnemy(), FLinearColor(.045f,.054f,.073f), FLinearColor(.34f,.034f,.016f));
+	Enemies.Add(&Fighter);
+	Fighter.Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostGymGameMode::OnFighterHealthChanged);
+	if (!IsEclipse()) return;
+	if (Fighter.IsA<AGhostRangedEnemyCharacter>())
+		GhostEclipse::TintArmor(&Fighter, FLinearColor(.045f,.023f,.071f), FLinearColor(.41f,.062f,.011f));
+	else if (Fighter.IsA<AGhostBossCharacter>())
+		GhostEclipse::TintArmor(&Fighter, FLinearColor(.045f,.054f,.073f), FLinearColor(.34f,.034f,.016f));
 	else
-		GhostEclipse::TintArmor(GetEnemy(), FLinearColor(.086f,.095f,.11f), FLinearColor(.51f,.014f,.024f));
+		GhostEclipse::TintArmor(&Fighter, FLinearColor(.086f,.095f,.11f), FLinearColor(.51f,.014f,.024f));
+}
+
+AGhostHordeGameMode::AGhostHordeGameMode()
+{
+	Director = CreateDefaultSubobject<UGhostHordeDirector>(TEXT("HordeDirector"));
 }

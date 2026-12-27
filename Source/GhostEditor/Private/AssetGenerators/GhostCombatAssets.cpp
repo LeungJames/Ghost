@@ -67,6 +67,8 @@ bool CreateInputs()
 		&& Map(TEXT("IA_CycleWeapon"), EKeys::Q, EKeys::Gamepad_LeftShoulder)
 		&& Map(TEXT("IA_Shoot"), EKeys::F, EKeys::Gamepad_RightTrigger)
 		&& Map(TEXT("IA_Shoot"), EKeys::ThumbMouseButton, EKeys::Gamepad_RightTrigger)
+		&& Map(TEXT("IA_TargetNext"), EKeys::MouseScrollUp, EKeys::MouseScrollUp)
+		&& Map(TEXT("IA_TargetPrevious"), EKeys::MouseScrollDown, EKeys::MouseScrollDown)
 		&& Map(TEXT("IA_Lock"), EKeys::MiddleMouseButton, EKeys::Gamepad_RightThumbstick)
 		&& (!bChanged || Save(Context));
 }

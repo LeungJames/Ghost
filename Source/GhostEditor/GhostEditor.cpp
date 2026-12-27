@@ -27,6 +27,8 @@ bool BuildGhostParty();
 
 bool BuildGhostAssists();
 
+bool BuildGhostHorde();
+
 class FGhostEditorModule final : public IModuleInterface
 {
 public:
@@ -55,6 +57,12 @@ public:
 			{
 				const bool Ok = BuildGhostAssists();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildAssists %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BuildHordeCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildHorde"),
+			TEXT("Install the Eclipse horde encounter and its combatants."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostHorde();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildHorde %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		PresentationCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatPresentation"),
 			TEXT("Install missing presentation assets and per-window cues without replacing tuned profiles."),
@@ -131,6 +139,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> BuildHordeCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildAssistsCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildPartyCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildMageCommand;

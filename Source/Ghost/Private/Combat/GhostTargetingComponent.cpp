@@ -1,10 +1,12 @@
 #include "Combat/GhostTargetingComponent.h"
 
 #include "Characters/GhostCharacter.h"
+#include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -102,9 +104,17 @@ void UGhostTargetingComponent::ToggleLock()
 	}
 	auto* Player = Cast<ACharacter>(GetOwner());
 	if (!Player || !Player->IsLocallyControlled()) return;
-	Locked = SelectTarget(FVector::ZeroVector, true, nullptr);
-	if (!Locked.IsValid()) return;
+	Acquire(SelectTarget(FVector::ZeroVector, true, nullptr));
+}
+
+void UGhostTargetingComponent::Acquire(ACharacter* Target)
+{
+	if (!Target) return;
+	auto* Player = CastChecked<ACharacter>(GetOwner());
+	Locked = Target;
+	OccludedFor = 0.f;
 	if (auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>()) Combat->ResetDirection();
+	if (IsComponentTickEnabled()) return;
 	Boom = Player->FindComponentByClass<USpringArmComponent>();
 	if (Boom.IsValid())
 	{
@@ -113,6 +123,42 @@ void UGhostTargetingComponent::ToggleLock()
 		Boom->AddTickPrerequisiteComponent(this);
 	}
 	SetComponentTickEnabled(true);
+}
+
+void UGhostTargetingComponent::CycleTarget(int32 Direction)
+{
+	auto* Player = Cast<ACharacter>(GetOwner());
+	if (!GhostTargeting::Alive(Player) || !Player->IsLocallyControlled()) return;
+	const auto* Current = GetLockedTarget();
+	const FVector Origin = Player->GetActorLocation();
+	const double Base = Current ? (Current->GetActorLocation()-Origin).Rotation().Yaw : 0.;
+	ACharacter* Best = nullptr;
+	double BestAngle = 361., BestDistance = TNumericLimits<double>::Max();
+	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		auto* Other = *It;
+		if (Other == Current || Other->IsHidden() || !GhostTargeting::Alive(Other)) continue;
+		const FVector Offset = Other->GetActorLocation() - Origin;
+		const double Distance = Offset.SizeSquared();
+		if (Distance > FMath::Square(LockRange) || !GhostTargeting::Visible(*Player,*Other)) continue;
+		// Yaw increases towards screen-right. Wrap at 360 so pressing one direction
+		// repeatedly visits the whole formation. No current target means nearest.
+		double Angle = 0.;
+		if (Current)
+		{
+			Angle = FRotator::ClampAxis((Offset.Rotation().Yaw-Base)*(Direction < 0 ? -1. : 1.));
+			if (Angle < UE_KINDA_SMALL_NUMBER)
+			{
+				const double Existing = FVector::DistSquared(Origin,Current->GetActorLocation());
+				Angle = ((Direction < 0) == (Distance < Existing)) ? 0. : 360.;
+			}
+		}
+		if (Angle > BestAngle || (Angle == BestAngle && Distance >= BestDistance)) continue;
+		BestAngle = Angle;
+		BestDistance = Distance;
+		Best = Other;
+	}
+	Acquire(Best);
 }
 
 void UGhostTargetingComponent::ResetLock()
@@ -135,6 +181,7 @@ void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActo
 	Super::TickComponent(Delta, Type, Tick);
 	auto* Player = Cast<ACharacter>(GetOwner());
 	auto* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+	if (PC && !GhostTargeting::Alive(Locked.Get())) CycleTarget(0);
 	auto* Enemy = GetLockedTarget();
 	if (!PC || !PC->IsLocalController() || !GhostTargeting::Alive(Player) || !Enemy)
 	{

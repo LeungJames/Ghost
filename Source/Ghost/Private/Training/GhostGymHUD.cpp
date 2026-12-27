@@ -1,4 +1,10 @@
 #include "Training/GhostGymHUD.h"
+#include "AI/GhostHordeDirector.h"
+#include "Characters/GhostHordeFighter.h"
+#include "Combat/GhostPartyComponent.h"
+#if __has_include("Combat/GhostExecutionComponent.h")
+#include "Combat/GhostExecutionComponent.h"
+#endif
 #include "Combat/GhostCombatComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
@@ -45,6 +51,57 @@ void AGhostGymHUD::DrawLock(const APawn& Player, float Unit)
 			DrawLine(Point.X+X*4*Unit, Point.Y+Y*10*Unit, Point.X+X*10*Unit, Point.Y+Y*4*Unit,
 				FLinearColor(.65f,1.f,1.f), 1.6f*Unit);
 		}
+}
+
+void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float Top)
+{
+	const auto* Party = Player.FindComponentByClass<UGhostPartyComponent>();
+	if (!Party) return;
+	const float Center = Canvas->SizeX * .5f / Unit;
+	const FLinearColor Ice(.48f,.89f,1.f), Violet(.84f,.58f,1.f), Amber(1.f,.79f,.28f);
+	const FLinearColor Ink(.005f,.009f,.017f,.75f);
+	UFont* Font = UEngine::GetMediumFont();
+	float W = 0.f, H = 0.f;
+	GetTextSize(TEXT("Mg"), W,H,Font);
+	const float FontHeight = FMath::Max(1.f,H);
+	auto Label = [&](const FString& Text, float X, float Y, float Size, FLinearColor Color, float Align = 0.f)
+	{
+		const float Scale = Size * Unit / FontHeight;
+		GetTextSize(Text, W,H,Font,Scale);
+		const float PX = X*Unit - W*Align, PY = Y*Unit - H*.5f;
+		DrawText(Text,Ink.CopyWithNewOpacity(Color.A),PX+Unit,PY+Unit,Font,Scale);
+		DrawText(Text,Color,PX,PY,Font,Scale);
+	};
+	const bool bMage = Party->IsMage();
+	const float Wait = Party->Cooldown();
+	const FLinearColor Active = bMage ? Violet : Ice;
+	const FLinearColor Standby = bMage ? Ice : Violet;
+	DrawRect(Ink,Left*Unit,Top*Unit,326.f*Unit,23.f*Unit);
+	DrawRect(Active,Left*Unit,Top*Unit,3.f*Unit,23.f*Unit);
+	Label(bMage ? TEXT("MAGE") : TEXT("SWORDSMAN"),Left+10,Top+11,15,Active);
+	Label(TEXT("E / RB"),Left+120,Top+11,13,FLinearColor::White);
+	Label(bMage ? TEXT("SWORDSMAN") : TEXT("MAGE"),Left+168,Top+11,14,Standby);
+	const FString Ready = Party->IsSwitching() ? FString(TEXT("...")) :
+		Wait > .01f ? FString::Printf(TEXT("%.1fs"),Wait) : FString(TEXT("READY"));
+	Label(Ready,Left+318,Top+11,13,Wait > .01f ? FLinearColor::White : Standby,1);
+	const float Age = Party->AssistAge();
+	if (Age >= 0.f && Age < 1.f)
+	{
+		const float Fade = 1.f - FMath::SmoothStep(.64f,1.f,Age);
+		Label(TEXT("PERFECT ASSIST"),Center,76.f,21.f,Amber.CopyWithNewOpacity(Fade),.5f);
+	}
+#if __has_include("Combat/GhostExecutionComponent.h")
+	const auto* Execution = Player.FindComponentByClass<UGhostExecutionComponent>();
+	if (Execution && !Execution->IsExecuting())
+		if (auto* Victim = Execution->Candidate())
+		{
+			const FVector Mark = Project(UGhostTargetingComponent::AimPoint(*Victim));
+			const float X = Mark.Z > 0. ? FMath::Clamp(float(Mark.X)/Unit,87.f,Center*2-87.f) : Center;
+			const float Y = Mark.Z > 0. ? FMath::Clamp(float(Mark.Y)/Unit+42.f,152.f,Canvas->SizeY/Unit-145.f) : 152.f;
+			DrawRect(Ink,(X-76)*Unit,(Y-12)*Unit,152*Unit,24*Unit);
+			Label(TEXT("C / LT   EXECUTE"),X,Y,16,Amber,.5f);
+		}
+#endif
 }
 
 void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
@@ -139,6 +196,7 @@ void AGhostGymHUD::DrawHUD()
 
 	DrawLock(*Player, Unit);
 	DrawClash(*Player, Unit);
+	DrawParty(*Player, Unit, 32.f, 81.f);
 	const bool bPlayerDown = HealthBar(Player, *GhostHUD::WeaponLabel(*Player), Jade, false);
 	const bool bEnemyDown = HealthBar(Enemy, TEXT("BOXER"), Coral, true);
 	const TCHAR* Status = bPlayerDown || bEnemyDown ? TEXT("K.O.   /   RESETTING")
@@ -192,7 +250,9 @@ void AGhostGymHUD::ShowDebugInfo(float& YL, float& YPos)
 	};
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 	Describe(PlayerOwner ? PlayerOwner->GetPawn() : nullptr, TEXT("PLAYER"), FColor(94, 246, 203));
-	Describe(Gym ? Gym->GetEnemy() : nullptr, TEXT("ENEMY"), FColor(255, 157, 132));
+	if (Gym)
+		for (const auto& Enemy : Gym->GetEnemies())
+			if (IsValid(Enemy)) Describe(Enemy.Get(), *Enemy->GetName(), FColor(255, 157, 132));
 }
 
 void AGhostEclipseHUD::BeginPlay()
@@ -218,6 +278,68 @@ void AGhostEclipseHUD::FMeter::Update(float Ratio, double Now, float Delta)
 	if (Ratio > Value) Trail = Ratio;
 	else if (Now >= HoldUntil) Trail = FMath::FInterpConstantTo(Trail, Ratio, Delta, .8f);
 	Value = Ratio;
+}
+
+void AGhostEclipseHUD::DrawFormation(const AGhostGymGameMode& Gym, const APawn& Hero, float Unit)
+{
+	const auto* Targeting = Hero.FindComponentByClass<UGhostTargetingComponent>();
+	const auto* Locked = Targeting ? Targeting->GetLockedTarget() : nullptr;
+	const FVector2D View(Canvas->SizeX/Unit,Canvas->SizeY/Unit);
+	const FLinearColor Ink(.003f,.006f,.012f,.93f), Ice(.52f,.94f,1.f);
+	const FLinearColor Danger(1.f,.41f,.04f);
+	FVector Eye;
+	FRotator Rotation;
+	PlayerOwner->GetPlayerViewPoint(Eye,Rotation);
+	TArray<FVector2D,TInlineAllocator<5>> Markers;
+	for (const auto& Member : Gym.GetEnemies())
+	{
+		if (!IsValid(Member) || Member->Health->IsDead() || Member->IsHidden()) continue;
+		const bool bLocked = Locked == Member.Get();
+		const bool bCaster = Member->IsA<AGhostRangedEnemyCharacter>();
+		const FVector Head = Member->GetActorLocation() + FVector::UpVector*(Member->GetSimpleCollisionHalfHeight()+23.);
+		const FVector Clip = Project(Head);
+		float Progress = 0.f;
+		const bool bWinding = UGhostHordeDirector::Telegraph(*Member, Progress);
+		float X = Clip.X / Unit, Y = Clip.Y / Unit;
+		if (Clip.Z <= 0. || X < 6.f || X > View.X-6.f || Y < 0.f || Y > View.Y)
+		{
+			if (!bWinding) continue;
+			// Screen-space direction remains meaningful when the attacker is behind the camera.
+			const FVector Local = Rotation.UnrotateVector(UGhostTargetingComponent::AimPoint(*Member)-Eye);
+			FVector2D D(Local.Y, Local.X <= 0. ? FMath::Abs(Local.X)*.6 : -Local.Z);
+			if (!D.Normalize()) D = FVector2D(0,1);
+			const FVector2D Side(-D.Y,D.X);
+			const double Scale = FMath::Min((View.X*.5-34.) / FMath::Max(.001,FMath::Abs(D.X)),
+				(View.Y*.5-93.) / FMath::Max(.001,FMath::Abs(D.Y)));
+			const FVector2D Tip = View*.5 + D*Scale;
+			for (float Sign : {-1.f,1.f})
+			{
+				const FVector2D Wing = Tip-D*15.+Side*(10.*Sign);
+				DrawLine(Tip.X*Unit,Tip.Y*Unit,Wing.X*Unit,Wing.Y*Unit,Ink,7.f*Unit);
+				DrawLine(Tip.X*Unit,Tip.Y*Unit,Wing.X*Unit,Wing.Y*Unit,Danger,(2.f+Progress*3.f)*Unit);
+			}
+			continue;
+		}
+		const float Length = bLocked ? 100.f : 73.f;
+		X = FMath::Clamp(X,Length*.5f+6.f,float(View.X)-Length*.5f-6.f);
+		Y = FMath::Clamp(Y,118.f,float(View.Y)-86.f);
+		// Stagger nearby labels vertically, preserving their horizontal attachment.
+		const bool bUp = Y > View.Y*.5;
+		while (Markers.ContainsByPredicate([&](const FVector2D& P){return FMath::Abs(P.X-X)<104. && FMath::Abs(P.Y-Y)<19.;}))
+			Y += bUp ? -20.f : 20.f;
+		Markers.Add(FVector2D(X,Y));
+		const float Ratio = FMath::Clamp(Member->Health->Health / FMath::Max(Member->Health->MaxHealth,1.f),0.f,1.f);
+		const float L = X-Length*.5f;
+		const FLinearColor Fill = bCaster ? FLinearColor(1.f,.31f,.05f) : FLinearColor(.87f,.053f,.077f);
+		if (bLocked) DrawRect(Ice,(L-3)*Unit,(Y-3)*Unit,(Length+6)*Unit,11*Unit);
+		DrawRect(Ink,(L-2)*Unit,(Y-2)*Unit,(Length+4)*Unit,9*Unit);
+		DrawRect(Fill,L*Unit,Y*Unit,Length*Ratio*Unit,5*Unit);
+		if (bWinding)
+		{
+			DrawRect(Ink,(L-1)*Unit,(Y-10)*Unit,(Length+2)*Unit,5*Unit);
+			DrawRect(Danger,L*Unit,(Y-9)*Unit,Length*Progress*Unit,3*Unit);
+		}
+	}
 }
 
 void AGhostEclipseHUD::DrawHUD()
@@ -309,10 +431,17 @@ void AGhostEclipseHUD::DrawHUD()
 			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
 	};
 	Bar(PlayerMeter, Health, false);
-	Bar(EnemyMeter, Enemy->Health, true);
+	if (Gym->IsHorde())
+	{
+		Label(FString::Printf(TEXT("WAVE   %02d / 02"),Gym->GetWave()),Width-44.f,Y-8.f,bFull ? 20.f : 16.f,White,1.f);
+		Label(FString::Printf(TEXT("%02d   REMAINING"),Gym->AliveCount()),Width-44.f,Y+13.f,15.f,Rose,1.f);
+		DrawFormation(*Gym,*Player,Unit);
+	}
+	else Bar(EnemyMeter, Enemy->Health, true);
 
 	DrawLock(*Player, Unit);
 	DrawClash(*Player, Unit);
+	DrawParty(*Player, Unit, 44.f, bFull ? Y+14.f : Y+36.f);
 	if (!bFull) Label(GhostHUD::WeaponLabel(*Player), 44.f, Y + 22.f, 14.f, Ice);
 	if (Boss)
 	{
@@ -325,9 +454,9 @@ void AGhostEclipseHUD::DrawHUD()
 		Label(Boss->IsSecondPhase() ? TEXT("PHASE II") : TEXT("PHASE I"), End, PY + 19.f, 14.f, Rose, 1.f);
 		Label(Boss->Poise->IsBroken() ? TEXT("STAGGERED") : TEXT("POISE"), End-Length, PY + 19.f, 14.f, Gold);
 	}
-	const bool bDown = Health->IsDead() || Enemy->Health->IsDead();
-	const TCHAR* Status = bDown ? TEXT("K.O.   /   RESETTING")
-		: Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : Boss ? TEXT("DUEL") : TEXT("SPARRING");
+	const bool bDown = Health->IsDead() || Gym->AliveCount() == 0;
+	const TCHAR* Status = Gym->BetweenWaves() ? TEXT("NEXT WAVE") : bDown ? TEXT("K.O.   /   RESETTING")
+		: Gym->IsPassive() ? TEXT("TRAINING DUMMY") : Gym->IsHorde() ? TEXT("HORDE") : Boss ? TEXT("DUEL") : TEXT("SPARRING");
 	const float SY = bFull ? 40.f : 30.f;
 	Label(Status, Center, SY, bFull ? 16.f : 14.f, bDown ? Rose : White, .5f);
 	if (!bFull) return;
@@ -342,6 +471,8 @@ void AGhostEclipseHUD::DrawHUD()
 	if (Alpha <= 0.f) return;
 	const auto* Movement = Player->GetMovementComponent();
 	const bool bAir = Movement && Movement->IsFalling();
+	if (Gym->IsHorde())
+		Label(TEXT("WHEEL / RS LEFT + RIGHT     Cycle target"), Center, Height - 90.f, 15.f, Ice.CopyWithNewOpacity(Alpha), .5f);
 	struct FHint { const TCHAR* Key; const TCHAR* Action; };
 	const FHint Hints[] = {
 		{TEXT("LMB / X"), bAir ? TEXT("Air light") : TEXT("Light")},

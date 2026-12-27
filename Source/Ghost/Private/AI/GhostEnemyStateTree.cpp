@@ -1,5 +1,9 @@
 #include "AI/GhostEnemyStateTree.h"
 
+#include "AI/GhostHordeDirector.h"
+#include "Engine/World.h"
+#include "NavigationData.h"
+#include "Training/GhostGymGameMode.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostHealthComponent.h"
@@ -24,7 +28,8 @@ namespace GhostEnemy
 
 	static APawn* GetTarget(const AGhostEnemyCharacter& Enemy)
 	{
-		if (Enemy.IsPassive())
+		const auto* Gym = Enemy.GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+		if (Enemy.IsPassive() || (Gym && Gym->bExecuting))
 		{
 			return nullptr;
 		}
@@ -112,6 +117,22 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 		if (!GhostEnemy::FindAttack(*AI, *Enemy, Target, !bIdle).IsNone())
 		{
 			return EStatus::Succeeded;
+		}
+		const auto* Gym = AI->GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+		if (Gym && Gym->Director)
+		{
+			FVector Goal;
+			if (Data.Remaining > 0.f || !Gym->Director->Destination(*Enemy,Goal)) return EStatus::Running;
+			Data.Remaining = .18f;
+			const auto Path = AI->GetPathFollowingComponent()->GetPath();
+			if (bIdle || !Path || FVector::DistSquared2D(Goal, Path->GetEndLocation()) > FMath::Square(52.))
+			{
+				FAIMoveRequest Move(Goal);
+				Move.SetReachTestIncludesAgentRadius(false).SetReachTestIncludesGoalRadius(false);
+				Move.SetAcceptanceRadius(22.f).SetAllowPartialPath(false);
+				AI->MoveTo(Move);
+			}
+			return EStatus::Running;
 		}
 		if (bIdle && Data.Remaining <= 0.f)
 		{
