@@ -549,13 +549,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		}
 	}
 	bConfirmed = true;
-	if (Resolved.bFirstInWindow)
-	{
-		Freeze(Cue.Stop);
-		auto* Feedback = Character->FindComponentByClass<UGhostCombatFeedbackComponent>();
-		if (!Feedback) Feedback = Other->FindComponentByClass<UGhostCombatFeedbackComponent>();
-		if (Feedback) Feedback->PlayImpact(Hit.Shake, Hit.Modifier, Hit.ShakeScale);
-	}
+	if (Resolved.bFirstInWindow) Freeze(Cue.Stop);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Impact(*this, Resolved);
 	OnResolvedHit.Broadcast(Resolved);
 	Victim->OnResolvedHit.Broadcast(Resolved);

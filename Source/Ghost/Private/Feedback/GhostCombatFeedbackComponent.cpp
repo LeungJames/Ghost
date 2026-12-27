@@ -12,6 +12,8 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Ghost/Ghost.h"
 #include "Characters/GhostCharacter.h"
+#include "GhostCombatCameraModifier.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostPerfectDodgeCameraModifier.h"
 #include "Combat/Data/GhostPerfectDodgeSettings.h"
 #include "Feedback/GhostWeaponFXComponent.h"
@@ -41,10 +43,18 @@ void UGhostCombatFeedbackComponent::OnControllerChanged(APawn* Pawn, AController
 	if (auto* FX = Pawn->FindComponentByClass<UGhostWeaponFXComponent>()) FX->ResetPerfectDodge();
 	APlayerController* Player = Cast<APlayerController>(NewController);
 	AGhostCharacter* Character = Cast<AGhostCharacter>(Pawn);
-	if (!bUseGameplayCamera || !Character || !Player || !Player->IsLocalPlayerController())
+	if (!Character || !Player || !Player->IsLocalPlayerController())
 	{
 		return;
 	}
+
+	// Final-view composition also works on the spring arm fallback.
+	if (auto* Manager = Player->PlayerCameraManager.Get())
+	{
+		Presentation = Cast<UGhostCombatCameraModifier>(Manager->AddNewCameraModifier(UGhostCombatCameraModifier::StaticClass()));
+		if (Presentation) Presentation->Attach(*Character);
+	}
+	if (!bUseGameplayCamera) return;
 
 	UCameraRigAsset* BaseRig = FollowRig.LoadSynchronous();
 	if (!BaseRig || !BaseRig->RootNode)
@@ -79,12 +89,18 @@ void UGhostCombatFeedbackComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	else
 	{
 		UE_LOG(LogGhost, Warning, TEXT("Gameplay Cameras could not start. Keeping FollowCamera."));
-		ReleaseCamera();
+		ReleaseRig();
 	}
+}
+
+FString UGhostCombatFeedbackComponent::PresentationDebug() const
+{
+	return IsValid(Presentation) ? Presentation->Describe() : TEXT("Camera inactive");
 }
 
 void UGhostCombatFeedbackComponent::PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale)
 {
+	Scale *= GhostFeedback::ShakeScale();
 	if (!IsValid(Camera) || !Camera->HasCameraSystem())
 	{
 		return;
@@ -132,6 +148,12 @@ void UGhostCombatFeedbackComponent::PlayPerfectDodge(const FGhostPerfectDodgeSet
 void UGhostCombatFeedbackComponent::PulseFOV(float Degrees, float Seconds, float PeakFraction)
 {
 	RemoveFOVPulse();
+	if (IsValid(Presentation))
+	{
+		Presentation->SpecialPulse(Degrees, Seconds, PeakFraction);
+		return;
+	}
+	Degrees *= GhostFeedback::CameraScale();
 	const auto* Pawn = Cast<APawn>(GetOwner());
 	const auto* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
 	if (!Player || !Player->IsLocalPlayerController() || Seconds <= 0.f || Degrees == 0.f) return;
@@ -163,6 +185,7 @@ void UGhostCombatFeedbackComponent::RemoveFOVPulse()
 
 void UGhostCombatFeedbackComponent::ResetFeedback()
 {
+	if (IsValid(Presentation)) Presentation->ResetPresentation();
 	EndSlowMotion();
 	RemoveFOVPulse();
 	if (UWorld* World = GetWorld())
@@ -187,6 +210,13 @@ void UGhostCombatFeedbackComponent::ResetFeedback()
 void UGhostCombatFeedbackComponent::ReleaseCamera()
 {
 	ResetFeedback();
+	if (IsValid(Presentation)) Presentation->Detach();
+	Presentation = nullptr;
+	ReleaseRig();
+}
+
+void UGhostCombatFeedbackComponent::ReleaseRig()
+{
 	SetComponentTickEnabled(false);
 	if (IsValid(Camera))
 	{

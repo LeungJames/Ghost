@@ -1,5 +1,6 @@
 #include "Training/GhostGymHUD.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostHealthComponent.h"
@@ -185,6 +186,8 @@ void AGhostGymHUD::ShowDebugInfo(float& YL, float& YPos)
 		{
 			DebugCanvas->DisplayDebugManager.SetDrawColor(Color);
 			DebugCanvas->DisplayDebugManager.DrawString(FString::Printf(TEXT("%s   %s"), RoleText, *Combat->DebugString()));
+			if (const auto* Feedback = Combat->GetOwner()->FindComponentByClass<UGhostCombatFeedbackComponent>())
+				DebugCanvas->DisplayDebugManager.DrawString(Feedback->PresentationDebug());
 		}
 	};
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();

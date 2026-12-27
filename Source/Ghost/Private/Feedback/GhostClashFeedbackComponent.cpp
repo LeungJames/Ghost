@@ -117,7 +117,7 @@ void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 	Play(Profile->Ring, Center, bFistClash ? .31f : .49f);
 	if (auto* Camera = Hero->FindComponentByClass<UGhostCombatFeedbackComponent>())
 	{
-		Camera->PulseFOV(-Profile->ZoomDegrees, Profile->ZoomSeconds, .24f);
+		Camera->PulseFOV(-Profile->ZoomDegrees * 1.4f, Profile->ZoomSeconds, .24f);
 		Camera->PlayImpact(Profile->Shake, nullptr, Profile->ShakeScale * (bFistClash ? 1.35f : 1.f));
 	}
 	if (bFistClash && Profile->FistRumble > 0.f)

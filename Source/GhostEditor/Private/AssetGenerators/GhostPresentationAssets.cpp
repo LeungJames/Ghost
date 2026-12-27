@@ -127,10 +127,12 @@ namespace GhostPresentationAssets
 	}
 }
 
+bool GhostBuildScreenFX();
+
 bool BuildGhostPresentation()
 {
 	using namespace GhostPresentationAssets;
 	return Install(TEXT("Katana"),W::Katana) && Install(TEXT("Gauntlet"),W::Fist)
 		&& Install(TEXT("DualGun"),W::Gun) && Install(TEXT("Boss"),W::Boss)
-		&& Install(TEXT("UnarmedEnemy"),W::Enemy);
+		&& Install(TEXT("UnarmedEnemy"),W::Enemy) && GhostBuildScreenFX();
 }

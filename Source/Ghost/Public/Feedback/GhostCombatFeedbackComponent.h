@@ -12,6 +12,7 @@ class APawn;
 class UCameraRigAsset;
 class UCameraShakeAsset;
 class UGameplayCameraRigComponent;
+class UGhostCombatCameraModifier;
 class UGhostPerfectDodgeCameraModifier;
 struct FGhostPerfectDodgeSettings;
 
@@ -28,6 +29,7 @@ public:
 	void PulseFOV(float Degrees, float Seconds, float PeakFraction = .5f);
 	void PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings);
 	void ResetFeedback();
+	FString PresentationDebug() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -51,6 +53,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UGameplayCameraRigComponent> Camera;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UGhostCombatCameraModifier> Presentation;
+
 	FCameraShakeInstanceID ActiveShake;
 	FCameraRigInstanceID ActiveModifier;
 	FTimerHandle ModifierTimer;
@@ -64,6 +69,7 @@ private:
 	void OnControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 
 	void ReleaseCamera();
+	void ReleaseRig();
 	void BlendOutModifier();
 	void EndSlowMotion();
 	void RemoveFOVPulse();
