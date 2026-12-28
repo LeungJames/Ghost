@@ -16,6 +16,7 @@ class UGameplayCameraRigComponent;
 class UGhostCombatCameraModifier;
 class UGhostPerfectDodgeCameraModifier;
 struct FGhostPerfectDodgeSettings;
+enum class EGhostShakeTier : uint8 { Light, Heavy, Break, Execution };
 
 /** Local visual feedback. The character's spring arm remains responsible for input and collision. */
 UCLASS(ClassGroup=Camera, meta=(BlueprintSpawnableComponent))
@@ -27,6 +28,9 @@ public:
 	UGhostCombatFeedbackComponent();
 
 	void PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale);
+	bool ShakeContact(EGhostShakeTier Tier, float Strength);
+	bool IsShaking() const;
+	void BreakContact(FVector Point, AActor* Target);
 	void PulseFOV(float Degrees, float Seconds, float PeakFraction = .5f);
 	void PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings);
 	void PerfectContact(FVector Point, float Degrees);
@@ -61,6 +65,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UGhostCombatCameraModifier> Presentation;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UCameraShakeAsset>> ContactShakes;
 
 	FCameraShakeInstanceID ActiveShake;
 	FCameraRigInstanceID ActiveModifier;

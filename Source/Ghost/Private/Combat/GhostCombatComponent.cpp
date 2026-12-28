@@ -577,6 +577,17 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	if (!Victim || Victim == this || Other->IsA<AGhostCharacter>() == Character->IsA<AGhostCharacter>()) return false;
 	if (auto* Guard = Other->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->Block(Contact,Hit,Fraction,GuardResult))
 	{
+		// A stance can break without taking damage. The defender already gets
+		// OnGuardImpact, while the attacker's view needs the distinct break cue.
+		if (Guard->IsBroken())
+		{
+			const bool bAttackingPlayer = Character->IsPlayerControlled();
+			if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
+				Time->Shatter(bAttackingPlayer ? *this : *Victim);
+			if (bAttackingPlayer)
+				if (auto* Camera = Character->FindComponentByClass<UGhostCombatFeedbackComponent>())
+					Camera->BreakContact(Contact.ImpactPoint, Other);
+		}
 		// The contact is spent without awarding a hit. Detached attacks track victims separately.
 		if (!CastSerial && Trace) Trace->MarkResolved(Contact.HitIndex,Other);
 		return false;
@@ -661,6 +672,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	if (bDetached)
 	{
 		// A projectile cannot confirm or freeze an unrelated action after a swap.
+		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Impact(*this, Resolved);
 		OnResolvedHit.Broadcast(Resolved);
 		Victim->OnResolvedHit.Broadcast(Resolved);
 		OnHit.Broadcast(Other, Damage.Damage);

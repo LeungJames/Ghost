@@ -11,6 +11,7 @@ class UGhostCombatComponent;
 class UGhostGuardComponent;
 class UGhostTargetingComponent;
 class UMaterialInstanceDynamic;
+enum class EGhostShakeTier : uint8;
 struct FGhostGuardResult;
 struct FGhostResolvedHit;
 
@@ -26,6 +27,7 @@ public:
 	void ResetPresentation();
 	void SpecialPulse(float Degrees, float Seconds, float Peak);
 	void PerfectContact(FVector Point, float Degrees);
+	void BreakContact(FVector Point, AActor* Target);
 	void Dodge(FVector Origin);
 	void Transition(FVector Point, bool bParty);
 	void VoidTension(FVector Point, float Strength);
@@ -36,7 +38,7 @@ public:
 private:
 	// Only one contact owns the lens. Recoil and move framing have separate
 	// lifetimes, so a confirmed shot does not cancel its own muzzle kick.
-	enum class EBeat : uint8 { None, Light, Heavy, Block, GuardBreak, Storm, Dodge, Clash, Void, Parry, Break, Kill };
+	enum class EBeat : uint8 { None, Light, Heavy, Block, Storm, Dodge, Clash, Void, Parry, GuardBreak, Break, Kill };
 	struct FOffset
 	{
 		FVector Travel = FVector::ZeroVector;
@@ -50,7 +52,7 @@ private:
 		double Start = 0.;
 		float Frequency = 78.f;
 		float Seconds = .2f, Crest = .2f, Delay = 0.f, Shake = 0.f;
-		bool bVertical = false, bRebound = false, bParry = false;
+		bool bVertical = false, bRebound = false, bParry = false, bNativeShake = false;
 	};
 
 	TWeakObjectPtr<AGhostCharacter> Hero;
@@ -80,6 +82,8 @@ private:
 	void Fired(FName Bone, bool bVolley);
 	void GuardImpact(const FGhostGuardResult& Result);
 	void Resolved(const FGhostResolvedHit& Hit);
+	void Shake(EGhostShakeTier Tier, float Strength);
+	void CloseImpact(FVector Point, double Side);
 	float Age() const;
 	bool BeginBeat(EBeat Kind, float Duration, float Crest);
 	void UpdateFraming(double Now, float BossVisibility);

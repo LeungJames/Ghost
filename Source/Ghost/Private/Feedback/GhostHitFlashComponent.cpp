@@ -5,6 +5,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostWeaponFXComponent.h"
 #include "GameFramework/Character.h"
 #include "GhostSurfaceBatch.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -14,6 +15,15 @@
 // in world coordinates, including when another hit replaces the stain.
 struct FGhostWound
 {
+	// Six independently animated, overlapping cuts in the same overlay draw.
+	struct FCut
+	{
+		FName Bone;
+		FVector Offset, Tangent;
+		double Start;
+		float Length;
+	};
+	TArray<FCut,TInlineAllocator<6>> Cuts;
 	struct FChip
 	{
 		FVector P, Velocity;
@@ -55,7 +65,7 @@ void UGhostHitFlashComponent::BeginPlay()
 void UGhostHitFlashComponent::Flash(const FGhostResolvedHit& Hit, float Opacity)
 {
 	auto* Fighter = Cast<ACharacter>(GetOwner());
-	if (!Fighter || !Overlay || !GhostFeedback::Attached() || Opacity <= 0.f) return;
+	if (!Fighter || !Overlay) return;
 	auto* Mesh = Fighter->GetMesh();
 	const auto& C = Hit.Contact;
 	if (!Mesh || C.Victim != Fighter || C.ImpactPoint.ContainsNaN()) return;
@@ -64,6 +74,12 @@ void UGhostHitFlashComponent::Flash(const FGhostResolvedHit& Hit, float Opacity)
 	if (Bone.IsNone()) return;
 	const FTransform Anchor = Mesh->GetSocketTransform(Bone);
 	const FVector Delta = C.ImpactPoint-Anchor.GetLocation();
+	if (!Hit.bArmored || Hit.bBrokePoise || Hit.bKilled)
+	{
+		if (auto* Effects = Fighter->FindComponentByClass<UGhostWeaponFXComponent>())
+			Effects->BloodSpray(Hit,Anchor.GetLocation()+Delta.GetClampedToMaxSize(14.));
+	}
+	if (!GhostFeedback::Attached() || Opacity <= 0.f) return;
 	// Ground contacts may be well outside the victim. Leave those to world FX.
 	if (Delta.SizeSquared() > FMath::Square(68.)) return;
 	const FVector Push = C.AttackDirection.GetSafeNormal(UE_SMALL_NUMBER,Fighter->GetActorForwardVector());
@@ -102,6 +118,13 @@ void UGhostHitFlashComponent::Flash(const FGhostResolvedHit& Hit, float Opacity)
 	W.Radius = W.bStrong ? 61.f : 23.f;
 	W.Emitted = 0;
 	W.Seed = int32(Hit.AttackSerial*397u + C.HitIndex);
+	if (!Hit.bArmored || Hit.bBrokePoise || Hit.bKilled)
+	{
+		if (W.Cuts.Num() == 6) W.Cuts.RemoveAt(0);
+		const float Size = W.bDead ? 42.f : Hit.bBrokePoise ? 34.f : W.bStrong ? 28.f : Hit.Cue.bRapid ? 14.f : 20.f;
+		const FVector ScarTangent = W.Tangent.RotateAngleAxis(float(W.Seed % 37)-18.f,W.Normal);
+		W.Cuts.Add({Bone,W.Offset,ScarTangent,GetWorld()->GetTimeSeconds(),Size});
+	}
 	auto Cover = [this](UMeshComponent* Part)
 	{
 		if (!Part || Part->GetOverlayMaterial() == Overlay) return;
@@ -147,6 +170,25 @@ void UGhostHitFlashComponent::Paint(double Now)
 	Overlay->SetVectorParameterValue(TEXT("Across"),FLinearColor(FVector3f(Y)));
 	Overlay->SetVectorParameterValue(TEXT("Tint"),W.Tint*(1.f+.85f*Flash));
 	Overlay->SetVectorParameterValue(TEXT("Shape"),FLinearColor(Radius,W.Peak*Fade,float(W.Kind)));
+	const double Clock = GetWorld()->GetTimeSeconds();
+	W.Cuts.RemoveAll([Clock](const auto& Cut){return Clock-Cut.Start >= 40.;});
+	static const FName Centers[] = {TEXT("Cut0"),TEXT("Cut1"),TEXT("Cut2"),TEXT("Cut3"),TEXT("Cut4"),TEXT("Cut5")};
+	static const FName Edges[] = {TEXT("Edge0"),TEXT("Edge1"),TEXT("Edge2"),TEXT("Edge3"),TEXT("Edge4"),TEXT("Edge5")};
+	for (int32 I=0; I<6; ++I)
+	{
+		FVector Edge = FVector::ZeroVector;
+		if (W.Cuts.IsValidIndex(I))
+		{
+			const auto& Cut = W.Cuts[I];
+			const auto Socket = Mesh->GetSocketTransform(Cut.Bone);
+			const FVector At = Socket.TransformPosition(Cut.Offset);
+			const float Elapsed = float(Clock-Cut.Start);
+			const float Spread = (.61f+.39f*FMath::SmoothStep(0.f,.51f,Elapsed))*(1.f-FMath::SmoothStep(31.f,40.f,Elapsed));
+			Edge = Socket.TransformVectorNoScale(Cut.Tangent)*(Cut.Length*Spread);
+			Overlay->SetVectorParameterValue(Centers[I],FLinearColor(FVector3f(At)));
+		}
+		Overlay->SetVectorParameterValue(Edges[I],FLinearColor(FVector3f(Edge)));
+	}
 	const float Density = GhostFeedback::ParticleScale();
 	GhostSlash::FBatch Dark, Light, Glass;
 	auto Line = [](GhostSlash::FBatch& B, FVector A, FVector End, FVector Axis, FLinearColor Color, float Alpha)
@@ -227,7 +269,7 @@ void UGhostHitFlashComponent::Paint(double Now)
 		}
 		Light.Star(Q,Tip*1.7,Side*.58,C.Color,.68f*K);
 	}
-	if (T>=1.f && W.Chips.IsEmpty()) { Restore(); return; }
+	if (T>=1.f && W.Chips.IsEmpty() && W.Cuts.IsEmpty()) { Restore(); return; }
 	if (!Surface && (!Dark.V.IsEmpty() || !Light.V.IsEmpty() || !Glass.V.IsEmpty()))
 	{
 		Surface = NewObject<UProceduralMeshComponent>(Fighter,NAME_None,RF_Transient);
@@ -256,7 +298,12 @@ void UGhostHitFlashComponent::TickComponent(float Delta, ELevelTick Type, FActor
 
 void UGhostHitFlashComponent::ClearExecution()
 {
-	if (Wound && Wound->bExecution) Restore();
+	if (Wound && Wound->bExecution)
+	{
+		Wound->Chips.Reset();
+		Wound->Peak = 0.f;
+		if (Wound->Cuts.IsEmpty()) Restore();
+	}
 }
 
 void UGhostHitFlashComponent::Restore()

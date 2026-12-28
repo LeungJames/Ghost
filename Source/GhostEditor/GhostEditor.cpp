@@ -12,6 +12,9 @@ bool BuildGhostGuards();
 bool BuildGhostBoss();
 bool BuildGhostBossGym();
 bool BuildGhostCameraAssets();
+bool BuildGhostImpactAudio();
+namespace GhostEffectsAssets { bool BuildImpactMaterials(); }
+namespace GhostNocturneNiagara { bool Generate(); }
 bool BuildGhostEnemyAssets();
 bool BuildGhostGymAssets();
 bool BuildGhostCombatAssets();
@@ -39,6 +42,16 @@ class FGhostEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		ImpactCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildImpactFX"),
+			TEXT("Build combat surfaces, impact layers, camera shakes and Niagara systems."), FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Materials = GhostEffectsAssets::BuildImpactMaterials();
+				const bool Audio = BuildGhostImpactAudio();
+				const bool Camera = BuildGhostCameraAssets();
+				const bool Niagara = GhostNocturneNiagara::Generate();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildImpactFX %s (materials=%d audio=%d camera=%d Niagara=%d)"),
+					Materials && Audio && Camera && Niagara ? TEXT("PASS") : TEXT("FAIL"), Materials, Audio, Camera, Niagara);
+			}));
 		OrbitCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildOrbitBlades"),
 			TEXT("Install the arcanist's orbit blades and validate their trajectories."), FConsoleCommandDelegate::CreateLambda([]()
 			{
@@ -162,6 +175,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> ImpactCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneMixCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildExecutionsCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildHordeCommand;

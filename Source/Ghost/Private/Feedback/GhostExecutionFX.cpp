@@ -6,6 +6,7 @@
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "GameFramework/Character.h"
@@ -152,6 +153,8 @@ void UGhostExecutionComponent::EffectsAt(float Before)
 	if (!Target) return;
 	const bool bMagic = Scene.IsMage();
 	const FVector At = Target->GetMesh()->GetSocketLocation(TEXT("spine_04"));
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>())
+		Audio->ExecutionBeat((Scene.KillFrame-Frame)/FMath::Max(.01f,30.f*Scene.PlayRate*UGameplayStatics::GetGlobalTimeDilation(this)),At);
 	const bool bRender = FApp::CanEverRender() && Hero->GetNetMode() != NM_DedicatedServer;
 	auto Emit = [&](UNiagaraSystem* System, FVector Where, float Size)
 	{

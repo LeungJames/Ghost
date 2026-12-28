@@ -135,12 +135,17 @@ void UGhostWeaponFXComponent::DrawSurface()
 	for (const auto& Burst : State.Bursts)
 	{
 		if (Burst.bGround && GhostFeedback::Ground()) DrawFX.Shock(Burst);
-		if (!Burst.bGround && GhostFeedback::Contact()) DrawFX.Impact(Burst);
+		if (!Burst.bGround && GhostFeedback::Contact())
+		{
+			const int32 First = State.Light.V.Num();
+			DrawFX.Impact(Burst);
+			State.Light.SparkGain(First,Burst.bBreak ? 11.f : Burst.bHeavy ? 4.f : 3.25f);
+		}
 	}
 	if (GhostFeedback::Ground()) for (const auto& Skid : State.Skids) DrawFX.Skid(Skid);
-	State.Ink.Apply(Surface, 0);
-	State.Light.Apply(Surface, 1);
-	State.Glass.Apply(Surface, 2);
+	State.Ink.Apply(Surface, 0, 3);
+	State.Light.Apply(Surface, 1, 4);
+	State.Glass.Apply(Surface, 2, 5);
 	bHasGeometry = !State.Ink.Indices.IsEmpty() || !State.Light.Indices.IsEmpty() || !State.Glass.Indices.IsEmpty();
 }
 

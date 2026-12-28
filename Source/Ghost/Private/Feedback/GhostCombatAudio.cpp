@@ -5,6 +5,7 @@
 #include "Characters/GhostBossCharacter.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
@@ -52,6 +53,7 @@ struct FGhostFoleyMixer
 	{
 		TWeakObjectPtr<UAudioComponent> Sound;
 		float Priority;
+		bool bPressure;
 	};
 	struct FTail
 	{
@@ -99,7 +101,19 @@ struct FGhostFoleyMixer
 		Playing.RemoveAll([](const FPlaying& V){ return !V.Sound.IsValid() || !V.Sound->IsPlaying(); });
 		// Warnings and execution cues have independent channels. Retain other decisive beats
 		// even if a louder succession of ordinary hits would otherwise evict them.
-		const float Priority = Gain + (Type==Layer::Parry || Type==Layer::Fall || Type==Layer::Burst ? 2.f : 0.f);
+		const bool bPressure = Type==Layer::ImpactSub || Type==Layer::ImpactBody;
+		if (bPressure)
+		{
+			// Keep only one fundamental per attacker. A previous bass tail can
+			// otherwise cancel or double the next strike on a fast combo.
+			for (int I=Playing.Num()-1; I>=0; --I)
+			{
+				if (!Playing[I].bPressure) continue;
+				Playing[I].Sound->FadeOut(.021f,0.f);
+				Playing.RemoveAtSwap(I);
+			}
+		}
+		const float Priority = Gain + (bPressure || Type==Layer::Parry || Type==Layer::Fall || Type==Layer::Burst ? 2.f : 0.f);
 		if (Playing.Num()>=FMath::Max(1,Profile->MaxVoices))
 		{
 			int32 Quiet = 0;
@@ -110,12 +124,22 @@ struct FGhostFoleyMixer
 		}
 		if (auto* Voice = UGameplayStatics::SpawnSoundAtLocation(Source.Get(), Wave, Point, FRotator::ZeroRotator,
 			Gain, Pitch, 0.f, Profile->Attenuation.Get()))
-			Playing.Add({Voice,Priority});
+			Playing.Add({Voice,Priority,bPressure});
 #if !UE_BUILD_SHIPPING
 		if (FParse::Param(FCommandLine::Get(),TEXT("GhostAudioLog")))
 			UE_LOG(LogTemp,Display,TEXT("GHOST_SFX frame=%llu id=%s volume=%.3f pitch=%.3f pan=%.3f"),
 				GFrameCounter,*Wave->GetName(),Gain,Pitch,GhostFoley::Pan(*Source->GetWorld(),Point));
 #endif
+	}
+
+	void Impact(Layer Material, FVector Point, bool bHeavy, float Gain)
+	{
+		// The reflections are delayed in the stem itself (first return at
+		// 19 ms), so even a hitch cannot move them relative to the attack.
+		Play(Material,Point,Gain*(bHeavy ? .81f : .66f),bHeavy ? .91f : 1.f);
+		Play(bHeavy ? Layer::ImpactSub : Layer::ImpactBody,Point,Gain*(bHeavy ? .76f : .54f));
+		Play(bHeavy ? Layer::ImpactVault : Layer::ImpactRoom,Point,Gain*(bHeavy ? .47f : .28f),
+			Material==Layer::ImpactMetal ? 1.16f : .95f);
 	}
 
 	void Voice(bool bPain, bool bStrong, bool bDeath = false)
@@ -155,7 +179,7 @@ void UGhostWeaponFXComponent::PrepareFoley()
 
 float UGhostWeaponFXComponent::OriginalImpactGain() const
 {
-	return Foley && Foley->Active() ? AudioProfile->OriginalImpactGain : 1.f;
+	return Foley && Foley->Active() ? AudioProfile->OriginalImpactGain*.61f : 1.f;
 }
 
 void UGhostWeaponFXComponent::ResetFoley()
@@ -205,21 +229,20 @@ void UGhostWeaponFXComponent::SwingFoley(const FGhostMoveDefinition& Move)
 
 void UGhostWeaponFXComponent::ClashFoley(const FGhostHitContext& Contact)
 {
-	if (Foley && Foley->Active()) Foley->Play(EGhostFoley::Parry,Contact.ImpactPoint,.53f);
+	if (Foley && Foley->Active()) Foley->Impact(EGhostFoley::ImpactMetal,Contact.ImpactPoint,true,.84f);
 }
 
 void UGhostWeaponFXComponent::GuardFoley(const FGhostGuardResult& Result, float Gain)
 {
-	// The parry transient already plays once through ClashFoley. The long metallic
-	// tail and sub impact belong to the separate Combat bus.
+	// The parry already plays once through ClashFoley.
 	if (!Foley || !Foley->Active() || Result.Outcome == EGhostGuardOutcome::Parry) return;
 	using Layer = EGhostFoley;
 	const bool bBreak = Result.Outcome == EGhostGuardOutcome::Break;
 	const bool bHeavy = Result.IsHeavy() || bBreak;
 	const FVector Body = OwnerCharacter->GetActorLocation();
 	const bool bArms = Result.Style == EGhostGuardStyle::Fist;
-	Foley->Play(bArms ? Layer::Body : Layer::Plate,Result.Contact.ImpactPoint,
-		(bHeavy ? .53f : .36f)*Gain,bHeavy ? .81f : 1.07f);
+	Foley->Impact(bArms ? Layer::ImpactBone : Layer::ImpactMetal,Result.Contact.ImpactPoint,
+		bHeavy,(bBreak ? 1.12f : .82f)*Gain);
 	if (Gain < .4f) return;
 	// Cloth and footfall follow the shoulders and the retreating foot.
 	Foley->Play(Layer::Edge,Body,(bHeavy ? .22f : .13f)*Gain,.69f);
@@ -238,6 +261,8 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 	const auto& Contact = Hit.Contact;
 	// Both combatants receive OnResolvedHit. Route the whole mix once from the attacker.
 	if (!Foley || !Foley->Active() || Contact.Attacker!=OwnerCharacter || !IsValid(Contact.Victim.Get())) return;
+	// Executions use the scene's kill frame to fire the dedicated rupture.
+	if (Hit.bKilled && UGhostExecutionComponent::Occupied(OwnerCharacter)) return;
 	auto& Mix = *Foley;
 	auto* Receiver = Contact.Victim->FindComponentByClass<UGhostWeaponFXComponent>();
 	const auto& Cue = Hit.Cue;
@@ -247,6 +272,9 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 	const bool bBoss = Contact.Victim->IsA<AGhostBossCharacter>();
 	const bool bStrong = Hit.bKilled || Hit.bBrokePoise || Cue.bHeavy || Cue.bCharged ||
 		Cue.bLaunch || Cue.bCounter || Cue.bSlam || Hit.WoundStacks>0;
+	const bool bBone = bAxe || Cue.bSlam || Cue.Weapon==Weapon::Fist || Cue.Weapon==Weapon::Enemy;
+	const Layer Material = Hit.bArmored || Hit.bBrokePoise ? Layer::ImpactMetal :
+		bBone ? Layer::ImpactBone : Layer::ImpactFlesh;
 	// A cleave can touch an unmarked enemy before reaching the first open wound.
 	const uint64 Window = (uint64(Hit.AttackSerial)<<32) | uint32(Contact.HitIndex);
 	if (Hit.WoundStacks>0 && Mix.LastBurstWindow!=Window)
@@ -257,7 +285,7 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 	// The resolver chooses one accent per attack window. Keep the rest audible at their own location.
 	if (!Hit.bFirstInWindow)
 	{
-		Mix.Play(bGun ? Layer::Tissue : Layer::Body,Contact.Victim->GetActorLocation(),AudioProfile->SecondaryGain);
+		Mix.Play(Material,At,AudioProfile->SecondaryGain);
 		return;
 	}
 	const double Now = GetWorld()->GetAudioTimeSeconds();
@@ -265,15 +293,13 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 	Mix.LastAccent = Now;
 	const float Level = (.50f + .50f*Spacing) * (Cue.bRapid ? .71f : 1.f);
 	const bool bBlade = Cue.Weapon==Weapon::Katana || Cue.Weapon==Weapon::Orbit || Cue.Weapon==Weapon::Ember || Cue.Weapon==Weapon::Boss;
-	const bool bMagic = Cue.Weapon==Weapon::Mage;
+	Mix.Impact(Material,At,bStrong,Level*(Hit.bKilled || Hit.bBrokePoise ? 1.15f : 1.f));
+	// Leave a little of each weapon's original texture under the material.
 	if (bGun)
-		Mix.Play(Layer::Tissue,At,.52f*Level);
-	else
-		Mix.Play(bStrong ? Layer::Trauma : Layer::Body,At,(bMagic ? .31f : bBlade ? .51f : .69f)*Level,
-			bBoss ? .84f : 1.f);
+		Mix.Play(Layer::Tissue,At,.29f*Level);
 	if (bAxe)
 	{
-		Mix.Play(Layer::Chop,At,.64f*Level,bStrong ? .86f : 1.f);
+		Mix.Play(Layer::Chop,At,.36f*Level,bStrong ? .86f : 1.f);
 		if (Now-Mix.LastPull>.34 && !Cue.bRapid)
 		{
 			Mix.Delayed.Add({Now+(bStrong ? .23 : .15),At,Layer::Pull,.41f*Level,.94f});
@@ -281,11 +307,7 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 		}
 	}
 	else if (bBlade && !Hit.bArmored)
-		Mix.Play(bStrong ? Layer::Tear : Layer::Cut,At,.49f*Level);
-	if (Hit.bArmored || Hit.bBrokePoise)
-		Mix.Play(Layer::Plate,At,Level*(Hit.bBrokePoise ? .64f : bGun ? .21f : .4f),.88f);
-	else if (bStrong && !bGun && !bMagic && !bBlade)
-		Mix.Play(Layer::Bone,At,.45f*Level);
+		Mix.Play(bStrong ? Layer::Tear : Layer::Cut,At,.28f*Level);
 	if (Hit.Ignition>0 && Hit.bArmored)
 		Mix.Play(Layer::Tear,At,.35f*Level,1.15f);
 	if (Receiver && Receiver->Foley && Receiver->Foley->Active())

@@ -60,6 +60,15 @@ void UGhostCombatFeedbackComponent::OnControllerChanged(APawn* Pawn, AController
 	}
 	if (!bUseGameplayCamera) return;
 
+	if (ContactShakes.IsEmpty())
+	{
+		for (const TCHAR* Tier : {TEXT("Light"), TEXT("Heavy"), TEXT("Break"), TEXT("Execution")})
+		{
+			const FString Path = FString::Printf(TEXT("/Game/Combat/Camera/CS_Ghost%s.CS_Ghost%s"), Tier, Tier);
+			ContactShakes.Add(LoadObject<UCameraShakeAsset>(nullptr, *Path));
+		}
+	}
+
 	UCameraRigAsset* BaseRig = FollowRig.LoadSynchronous();
 	if (!BaseRig || !BaseRig->RootNode)
 	{
@@ -113,6 +122,26 @@ void UGhostCombatFeedbackComponent::TickComponent(float DeltaTime, ELevelTick Ti
 FString UGhostCombatFeedbackComponent::PresentationDebug() const
 {
 	return IsValid(Presentation) ? Presentation->Describe() : TEXT("Camera inactive");
+}
+
+bool UGhostCombatFeedbackComponent::ShakeContact(EGhostShakeTier Tier, float Strength)
+{
+	const int32 Slot = int32(Tier);
+	if (!ContactShakes.IsValidIndex(Slot) || !ContactShakes[Slot] || !ContactShakes[Slot]->RootNode ||
+		!IsValid(Camera) || !Camera->HasCameraSystem()) return false;
+	if (Strength <= 0.f || ShakeStrength <= 0.f || GhostFeedback::ShakeScale() <= 0.f) return true;
+	PlayImpact(ContactShakes[Slot], nullptr, Strength);
+	return ActiveShake.IsValid();
+}
+
+bool UGhostCombatFeedbackComponent::IsShaking() const
+{
+	return IsValid(Camera) && Camera->HasCameraSystem() && ActiveShake.IsValid() && Camera->IsCameraShakeAssetPlaying(ActiveShake);
+}
+
+void UGhostCombatFeedbackComponent::BreakContact(FVector Point, AActor* Target)
+{
+	if (IsValid(Presentation)) Presentation->BreakContact(Point, Target);
 }
 
 void UGhostCombatFeedbackComponent::PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale)

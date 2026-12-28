@@ -75,12 +75,13 @@ class Sound:
         self.band(peak * .28, peak * .65, duration * .56, .14, 5140, 1390)
         self.band(peak * .8, peak * .22, duration * .4, .23, 910 * scale, 175 * scale, 4.)
 
-    def write(self, peak, drive=1.):
+    def write(self, peak, drive=1., *, output=OUTPUT, reflections=True):
         # Short early room reflections, soft saturation and DC rejection.
         out = []
         dc = 0.
+        taps = [(19 * MS, .078), (32 * MS, -.055), (51 * MS, .041)] if reflections else []
         for i, dry in enumerate(self.samples):
-            for delay, gain in [(19 * MS, .078), (32 * MS, -.055), (51 * MS, .041)]:
+            for delay, gain in taps:
                 if i >= delay:
                     dry += self.samples[i - delay] * gain
             v = tanh(dry * drive)
@@ -90,7 +91,7 @@ class Sound:
         pcm = array("h", (round(v * scale) for v in out))
         if sys.byteorder != "little":
             pcm.byteswap()
-        with wave.open(str(OUTPUT / f"S_{self.name}.wav"), "wb") as file:
+        with wave.open(str(output / f"S_{self.name}.wav"), "wb") as file:
             file.setparams((1, 2, RATE, 0, "NONE", ""))
             file.writeframes(pcm.tobytes())
 

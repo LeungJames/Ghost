@@ -189,7 +189,8 @@ void UGhostClashFeedbackComponent::PlayClash(const FGhostHitContext& Contact, bo
 	Play(Profile->Ring, Center, bFistClash ? .31f : .49f);
 	if (auto* Camera = Hero->FindComponentByClass<UGhostCombatFeedbackComponent>())
 	{
-		Camera->PerfectContact(Center, Profile->ZoomDegrees);
+		if (bShatter) Camera->BreakContact(Center, nullptr);
+		else Camera->PerfectContact(Center, Profile->ZoomDegrees);
 	}
 	Rumble(FMath::Max(.86f, Profile->FistRumble), .10f, true, 0.f);
 	// The resolver can fire after this frame's component ticks.

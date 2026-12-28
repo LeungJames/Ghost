@@ -14,7 +14,9 @@ UENUM(BlueprintType)
 enum class EGhostFoley : uint8
 {
 	Body, Trauma, Bone, Cut, Tear, Burst, Tissue, Fall, Edge, AxeWind, Chop, Pull, Plate, Parry,
-	ExhaleM, HurtM, ExhaleF, HurtF, Beast, ThreatBlue, ThreatRed
+	ExhaleM, HurtM, ExhaleF, HurtF, Beast, ThreatBlue, ThreatRed,
+	ImpactMetal, ImpactBone, ImpactFlesh, ImpactBody, ImpactSub, ImpactRoom, ImpactVault,
+	ImpactDive, ImpactRupture
 };
 
 USTRUCT(BlueprintType)

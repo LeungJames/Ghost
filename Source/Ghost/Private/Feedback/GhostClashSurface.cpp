@@ -138,7 +138,7 @@ void UGhostClashFeedbackComponent::DrawSurface(float ClashAge, float CueAge)
 			Light.Star(Glint, Side*(bCue ? 12.f : 24.f), (Tip-Base)*.05, Profile->Blade, Fade);
 		}
 	}
-	Ink.Apply(Surface,0);
-	Light.Apply(Surface,1);
-	if (Surface->GetMaterial(2)) Prism.Apply(Surface,2);
+	Ink.Apply(Surface,0,3);
+	Light.Apply(Surface,1,4);
+	if (Surface->GetMaterial(2)) Prism.Apply(Surface,2,5);
 }

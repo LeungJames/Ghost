@@ -25,13 +25,13 @@ static T* FindOrCreate(const FString& Path)
 	return NewObject<T>(CreatePackage(*Path), *Name, RF_Public|RF_Standalone|RF_Transactional);
 }
 
-static USoundWave* Import(const FString& Name)
+static USoundWave* Import(const FString& Name, bool bImpact = false)
 {
 	const FString Path = TEXT("/Game/Combat/Audio/") + Name;
 	if (FPackageName::DoesPackageExist(Path))
 		return LoadObject<USoundWave>(nullptr,*(Path+TEXT(".")+Name));
 	const FString File = FPaths::ConvertRelativePathToFull(
-		FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("V6/Audio/Waves"), Name+TEXT(".wav")));
+		FPaths::Combine(FPaths::ProjectSavedDir(), bImpact ? TEXT("GeneratedAudio") : TEXT("V6/Audio/Waves"), Name+TEXT(".wav")));
 	if (!FPaths::FileExists(File)) return nullptr;
 	auto* Factory = NewObject<USoundFactory>();
 	Factory->SuppressImportDialogs();
@@ -39,6 +39,7 @@ static USoundWave* Import(const FString& Name)
 	auto* Wave = Cast<USoundWave>(Factory->ImportObject(USoundWave::StaticClass(), CreatePackage(*Path),
 		FName(*Name), RF_Public|RF_Standalone|RF_Transactional, File, nullptr, bCancelled));
 	if (!Wave || bCancelled || Wave->NumChannels!=1 || Wave->Duration<=0.f) return nullptr;
+	if (bImpact) return Wave; // Set routing before the first save.
 	return GhostCombatAssets::Save(Wave) ? Wave : nullptr;
 }
 
@@ -160,6 +161,7 @@ static USoundMix* MakeMix(const FString& Path, const TArray<FSoundClassAdjuster>
 
 static bool IsFoley(const FString& Name)
 {
+	if (Name.StartsWith(TEXT("S_Impact"))) return true;
 	static const TCHAR* Prefixes[] = {
 		TEXT("S_Body"),TEXT("S_Trauma"),TEXT("S_Bone"),TEXT("S_Cut"),TEXT("S_Tear"),TEXT("S_Burst"),
 		TEXT("S_Tissue"),TEXT("S_Fall"),TEXT("S_Edge"),TEXT("S_AxeWind"),TEXT("S_Chop"),TEXT("S_Pull"),
@@ -167,6 +169,14 @@ static bool IsFoley(const FString& Name)
 	for (const TCHAR* Prefix : Prefixes)
 		if (Name.StartsWith(Prefix)) return true;
 	return false;
+}
+
+// Leave pressure on the combat master. Pitching it down with the dry sound
+// would move the body below the audible range of most speakers.
+static bool IsPressure(const FString& Name)
+{
+	return Name == TEXT("S_ImpactBody") || Name == TEXT("S_ImpactSub") ||
+		Name == TEXT("S_ImpactDive") || Name == TEXT("S_ImpactRupture");
 }
 
 static bool IsAmbience(const FString& Name)
@@ -239,7 +249,8 @@ bool Build()
 		if (!Wave) continue;
 		USoundClass* Target = Combat;
 		USoundSubmix* Route = CombatBus;
-		if (IsAmbience(Name)) { Target = Ambience; Route = AmbienceBus; }
+		if (IsPressure(Name)) { Target = Master; Route = MasterBus; }
+		else if (IsAmbience(Name)) { Target = Ambience; Route = AmbienceBus; }
 		else if (IsFoley(Name)) { Target = Foley; Route = FoleyBus; }
 		bool bChanged = false;
 		if (Wave->SoundClassObject.Get() != Target) { Wave->SoundClassObject = Target; bChanged = true; }
@@ -270,10 +281,63 @@ bool Build()
 }
 }
 
+bool BuildGhostImpactAudio()
+{
+	using Layer = EGhostFoley;
+	auto* Profile = LoadObject<UGhostCombatAudioProfile>(nullptr,TEXT("/Game/Combat/Data/DA_CombatAudio.DA_CombatAudio"));
+	if (!Profile || !Profile->MasterClass || !Profile->MasterBus || !Profile->FoleyClass ||
+		!Profile->FoleyBus || !Profile->Attenuation) return false;
+	bool bChanged = false;
+	for (Layer Type : {Layer::ImpactMetal, Layer::ImpactBone, Layer::ImpactFlesh, Layer::ImpactBody,
+		Layer::ImpactSub, Layer::ImpactRoom, Layer::ImpactVault, Layer::ImpactDive, Layer::ImpactRupture})
+	{
+		const bool bTransient = Type==Layer::ImpactMetal || Type==Layer::ImpactBone || Type==Layer::ImpactFlesh;
+		const FString Stem = TEXT("S_")+StaticEnum<Layer>()->GetNameStringByValue(int64(Type));
+		auto& Family = Profile->Layers.FindOrAdd(Type);
+		if (Family.Variations.IsEmpty()) Family.PitchSpread = bTransient ? .061f : .013f;
+		for (int I=1; I<=(bTransient ? 2 : 1); ++I)
+		{
+			const FString Name = bTransient ? FString::Printf(TEXT("%s%02d"),*Stem,I) : Stem;
+			auto* Wave = GhostFoleyAssets::Import(Name,true);
+			if (!Wave)
+			{
+				UE_LOG(LogTemp,Error,TEXT("Missing %s. Run python Tools/Audio/impact.py"),*Name);
+				return false;
+			}
+			const bool bPressure = GhostCombatBus::IsPressure(Name);
+			auto* Class = bPressure ? Profile->MasterClass.Get() : Profile->FoleyClass.Get();
+			auto* Route = bPressure ? Profile->MasterBus.Get() : Profile->FoleyBus.Get();
+			if (Wave->SoundClassObject.Get()!=Class || Wave->SoundSubmixObject.Get()!=Route ||
+				Wave->AttenuationSettings.Get()!=Profile->Attenuation.Get() || !Wave->bEnableBaseSubmix)
+			{
+				Wave->SoundClassObject = Class;
+				Wave->SoundSubmixObject = Route;
+				Wave->AttenuationSettings = Profile->Attenuation;
+				Wave->bEnableBaseSubmix = true;
+				if (!GhostCombatAssets::Save(Wave)) return false;
+			}
+			if (!Family.Variations.Contains(Wave))
+			{
+				Family.Variations.Add(Wave);
+				bChanged = true;
+			}
+		}
+	}
+	return !bChanged || GhostCombatAssets::Save(Profile);
+}
+
 bool BuildGhostCombatAudio()
 {
-	return GhostFoleyAssets::Generate() && GhostCombatBus::Build();
+	return GhostFoleyAssets::Generate() && GhostCombatBus::Build() && BuildGhostImpactAudio();
 }
+
+static FAutoConsoleCommand GhostBuildImpactAudio(TEXT("Ghost.BuildImpactAudio"),
+	TEXT("Import dry material transients, pressure, room tails and execution accents"),
+	FConsoleCommandDelegate::CreateLambda([]
+	{
+		const bool bSuccess = BuildGhostImpactAudio();
+		UE_LOG(LogTemp,Display,TEXT("Ghost.BuildImpactAudio %s"),bSuccess ? TEXT("PASS") : TEXT("FAIL"));
+	}));
 
 static FAutoConsoleCommand GhostBuildCombatAudio(TEXT("Ghost.BuildCombatAudio"),
 	TEXT("Import combat material and voice layers and create the shared mix profile"),

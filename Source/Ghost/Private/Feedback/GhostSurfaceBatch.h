@@ -13,6 +13,16 @@ namespace GhostSlash
 		TArray<FVector> V;
 		TArray<FColor> C;
 		TArray<int32> Indices;
+		// UV0 carries a linear HDR multiplier. Zero retains the original glow
+		// on geometry that shares this section with several different impacts.
+		TArray<FVector2D> Emission;
+
+		void SparkGain(int32 First, float Gain)
+		{
+			if (First >= V.Num()) return;
+			Emission.SetNumZeroed(V.Num());
+			for (int32 I=First; I<V.Num(); ++I) Emission[I].X = Gain / 6.5f - 1.f;
+		}
 
 		void Point(FVector P, FLinearColor Color, float Opacity)
 		{
@@ -67,12 +77,13 @@ namespace GhostSlash
 				if (I) Bridge(3);
 			}
 		}
-		void Apply(UProceduralMeshComponent* Mesh, int32 Layer)
+		void Apply(UProceduralMeshComponent* Mesh, int32 Layer, int32 DepthLayer = INDEX_NONE)
 		{
 			if (Indices.IsEmpty())
 			{
 				const auto* Section = Mesh->GetProcMeshSection(Layer);
 				if (Section && !Section->ProcVertexBuffer.IsEmpty()) Mesh->ClearMeshSection(Layer);
+				if (DepthLayer != INDEX_NONE && Mesh->GetProcMeshSection(DepthLayer)) Mesh->ClearMeshSection(DepthLayer);
 				return;
 			}
 			TArray<FVector> Normals;
@@ -90,7 +101,19 @@ namespace GhostSlash
 				}
 				for (auto& N : Normals) N = N.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
 			}
-			Mesh->CreateMeshSection(Layer, V, Indices, Normals, {}, C, {}, false);
+			if (!Emission.IsEmpty()) Emission.SetNumZeroed(V.Num());
+			Mesh->CreateMeshSection(Layer, V, Indices, Normals, Emission, C, {}, false);
+			if (DepthLayer != INDEX_NONE)
+			{
+				if (GhostFeedback::Full())
+				{
+					if (!Mesh->GetMaterial(DepthLayer))
+						Mesh->SetMaterial(DepthLayer,GhostFeedback::Material(TEXT("M_GhostContactDepth")));
+					Mesh->CreateMeshSection(DepthLayer, V, Indices, Normals, {}, C, {}, false);
+				}
+				else if (Mesh->GetProcMeshSection(DepthLayer)) Mesh->ClearMeshSection(DepthLayer);
+			}
+			Emission.Reset();
 		}
 	};
 }

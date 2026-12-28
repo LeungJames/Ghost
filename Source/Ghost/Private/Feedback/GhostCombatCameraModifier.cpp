@@ -8,6 +8,7 @@
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
 #include "Feedback/GhostCombatAudioBus.h"
+#include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -94,8 +95,7 @@ void UGhostCombatCameraModifier::SpecialPulse(float Degrees, float Seconds, floa
 
 void UGhostCombatCameraModifier::PerfectContact(FVector Point, float Degrees)
 {
-	// Both genuine clashes (including poise breaks) and confirmed assists
-	// reach this point through the same resolved contact, exactly once.
+	// Non-breaking clashes and confirmed assists share a short rebound.
 	if (!BeginBeat(EBeat::Clash, .2f, .24f)) return;
 	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Audio->DuckAccent(1.f);
 	GuardAt = GetWorld()->GetAudioTimeSeconds();
@@ -106,6 +106,49 @@ void UGhostCombatCameraModifier::PerfectContact(FVector Point, float Degrees)
 	Impact.bRebound = true;
 	Impact.Shake = .74f;
 	Impact.Frequency = 85.f;
+	Shake(EGhostShakeTier::Heavy, Impact.Shake);
+}
+
+void UGhostCombatCameraModifier::Shake(EGhostShakeTier Tier, float Strength)
+{
+	if (Hero.IsValid())
+		if (auto* Camera = Hero->FindComponentByClass<UGhostCombatFeedbackComponent>())
+			Impact.bNativeShake = Camera->ShakeContact(Tier, Strength);
+}
+
+void UGhostCombatCameraModifier::CloseImpact(FVector Point, double Side)
+{
+	const bool bKill = Impact.Kind == EBeat::Kill;
+	const bool bBroken = Impact.Kind == EBeat::GuardBreak;
+	Focus = Point;
+	Impact.Delay = 0.f;
+	Impact.Crest = bKill ? .19f : .22f;
+	Impact.Seconds = bKill ? .86f : .49f;
+	Impact.Peak.Travel = FVector(bKill ? 105. : 79., Side*11., bBroken ? -23. : -12.);
+	Impact.Peak.Tilt = FRotator(bBroken ? -2.2 : 1.4, .65*Side, Side*(bKill ? 6.3 : 4.6));
+	Impact.Peak.Lens = bKill ? -18.f : -15.f;
+	Impact.bRebound = false;
+	Impact.Shake = FMath::Clamp(Impact.Shake, 1.f, 1.3f);
+	Shake(bKill ? EGhostShakeTier::Execution : EGhostShakeTier::Break, Impact.Shake);
+}
+
+void UGhostCombatCameraModifier::BreakContact(FVector Point, AActor* Target)
+{
+	if (!Hero.IsValid() || !IsValid(CameraOwner) || UGhostExecutionComponent::Occupied(Hero.Get())) return;
+	if (ContactFrame == GFrameCounter && Impact.Kind >= EBeat::GuardBreak) return;
+	if (!BeginBeat(EBeat::Break, .49f, .22f)) return;
+	ContactFrame = GFrameCounter;
+	Opponent = Target;
+	GuardPoint = Point;
+	if (!Target) GuardAt = Impact.Start; // Clash or assist.
+	else
+	{
+		InkAt = BlurAt = Impact.Start;
+		Accent = FLinearColor(1.f, .19f, .022f);
+		BlurPower = 1.f;
+	}
+	const double Y = CameraOwner->GetCameraRotation().UnrotateVector(Point - Hero->GetActorLocation()).Y;
+	CloseImpact(Point, Y < 0. ? -1. : 1.);
 }
 
 void UGhostCombatCameraModifier::GuardImpact(const FGhostGuardResult& Result)
@@ -143,19 +186,13 @@ void UGhostCombatCameraModifier::GuardImpact(const FGhostGuardResult& Result)
 		InkAt = BlurAt = WoundAt = -1.;
 		Impact.Peak.Travel.Y = Side*7.;
 		Impact.Peak.Tilt = FRotator(bHeavy ? -1.2 : -.45, Side*.82, Side*2.);
-		if (Result.bShatter)
-		{
-			// Use the existing poise-break release after a single contact flash.
-			Impact.Peak.Travel.X = 33.;
-			Impact.Shake = FMath::Max(1.f, Impact.Shake);
-		}
 	}
 	else if (bBroken)
 	{
 		WoundAt = Impact.Start;
-		Impact.Peak.Travel.Y = Side*10.;
-		Impact.Peak.Tilt = FRotator(-2.2, Side*1.8, -Side*2.65);
 	}
+	if (Result.bShatter || bBroken) CloseImpact(Result.Contact.ImpactPoint, bBroken ? -Side : Side);
+	else Shake(bHeavy || bParry ? EGhostShakeTier::Heavy : EGhostShakeTier::Light, Impact.Shake);
 }
 
 void UGhostCombatCameraModifier::Dodge(FVector Origin)
@@ -210,17 +247,26 @@ void UGhostCombatCameraModifier::Fired(FName Bone, bool bVolley)
 
 void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 {
-	if (!Hero.IsValid() || !Hit.bFirstInWindow || UGhostExecutionComponent::Occupied(Hero.Get())) return;
+	if (!Hero.IsValid()) return;
 	const auto& Cue = Hit.Cue;
 	const auto& Contact = Hit.Contact;
+	const bool bMajor = Hit.bBrokePoise || Hit.bKilled;
+	if (!Hit.bFirstInWindow && !bMajor) return;
+	if (UGhostExecutionComponent::Occupied(Hero.Get()))
+	{
+		if (Hit.bKilled && Contact.Attacker.Get() == Hero.Get())
+			Shake(EGhostShakeTier::Execution, Cue.Shake * FMath::Sqrt(Cue.Strength));
+		return;
+	}
 	const bool bReceived = Contact.Victim.Get() == Hero.Get();
-	if (!bReceived && (Contact.MoveID == TEXT("Orbit.Burst") || Contact.MoveID == TEXT("Mage.Storm"))) return;
+	if (!bMajor && !bReceived && (Contact.MoveID == TEXT("Orbit.Burst") || Contact.MoveID == TEXT("Mage.Storm"))) return;
 	const bool bGun = Cue.Weapon == EGhostWeaponFeel::Gun;
 	const bool bFist = Cue.Weapon == EGhostWeaponFeel::Fist;
 	const bool bPower = Cue.bHeavy || Cue.bCharged || Cue.bCounter || Cue.bSlam || Cue.bLaunch;
 	if (bGun && GunHitFrame == GFrameCounter && !Hit.bBrokePoise && !Hit.bKilled) return;
 	if (bGun) GunHitFrame = GFrameCounter;
 	const EBeat Kind = Hit.bKilled ? EBeat::Kill : Hit.bBrokePoise ? EBeat::Break : bPower ? EBeat::Heavy : EBeat::Light;
+	if (!Hit.bFirstInWindow && Impact.Kind >= Kind && Age() < Impact.Seconds) return;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	if (Impact.Kind == EBeat::Parry && Cue.bCounter && !bReceived) Impact = {};
 	if ((ContactFrame == GFrameCounter && Kind <= Impact.Kind) ||
@@ -230,8 +276,8 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	const float Duration = Kind >= EBeat::Break ? .47f : bPower ? .26f : bGun ? .125f : Cue.bRapid ? .109f : .17f;
 	// Physical contact can occur while the previous clash lens is recovering.
 	// The screen impulse belongs to the new hit, independent of lens priority.
-	const bool bInk = Cue.SlowSeconds > 0.f || Hit.bBrokePoise;
-	if (bInk && (Hit.bFirstInWindow || Hit.bBrokePoise))
+	const bool bInk = Cue.SlowSeconds > 0.f || bMajor;
+	if (bInk)
 	{
 		InkAt = Now;
 		if (Cue.Weapon == EGhostWeaponFeel::Briar) Accent = Cue.Tint;
@@ -262,6 +308,11 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	Impact.Frequency = bGun ? 124.f : (bFist || bReceived) ? 44.f : 94.f;
 	if (Cue.bCounter) Impact.Crest = .105f;
 	Impact.bVertical = Cue.bSlam || Cue.bLaunch;
+	if (bMajor)
+	{
+		CloseImpact(Contact.ImpactPoint, Side);
+		return;
+	}
 	if (bReceived)
 	{
 		const FVector Direction = Contact.SlashDirection.GetSafeNormal(UE_SMALL_NUMBER, Contact.AttackDirection);
@@ -329,12 +380,7 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 		Impact.Crest = .29f;
 		Impact.bRebound = false;
 	}
-	else if (Kind >= EBeat::Break && !bReceived)
-	{
-		Peak.Lens = FMath::Min(-7.f, Peak.Lens);
-		Peak.Travel.X = FMath::Max(33., Peak.Travel.X);
-		Impact.Shake = FMath::Max(1.f, Impact.Shake);
-	}
+	Shake(bPower ? EGhostShakeTier::Heavy : EGhostShakeTier::Light, Impact.Shake);
 }
 
 FString UGhostCombatCameraModifier::Describe() const

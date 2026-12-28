@@ -51,7 +51,10 @@ void UGhostWeaponFXComponent::BeginPlay()
 		}
 	}
 	if (OwnerCharacter->GetNetMode() != NM_DedicatedServer && FApp::CanEverRender())
+	{
 		Visuals = MakeShared<GhostWeaponVisuals::FState>();
+		PrepareImpactFX();
+	}
 }
 
 void UGhostWeaponFXComponent::Play(USoundBase* Sound, float Volume, float Pitch, const FVector* At)
@@ -91,6 +94,7 @@ void UGhostWeaponFXComponent::AirChanged(bool bAir)
 
 void UGhostWeaponFXComponent::Start(const FGhostMoveDefinition& Move, float Travel, const FGhostPerfectDodgeSettings* Perfect, bool bApproach)
 {
+	EndRibbon();
 	Swing = Move.Effects;
 	LastThreatWindow = INDEX_NONE;
 	bSwingSound = Perfect != nullptr;
@@ -144,6 +148,7 @@ void UGhostWeaponFXComponent::SampleApproach(float Progress, FVector Heading)
 
 void UGhostWeaponFXComponent::EndSwing()
 {
+	EndRibbon();
 	if (bApproachEcho)
 	{
 		ApproachEcho.Clear();
@@ -257,6 +262,9 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 			Shock.Density = V.bPhaseTwo ? 1.3f : 1.f;
 			Shock.bGround = true;
 			Shock.Seed = ++V.Seed;
+			const auto* GroundCue = H.Presentation ? &H.Presentation->Cue : nullptr;
+			GroundShock(Shock.Origin,Forward,H.Radius,GroundCue ? GroundCue->Tint : Hue(Shock.Weapon),
+				Shock.Size*(GroundCue ? GroundCue->Strength : 1.f));
 			if (Move.Action == EGhostAction::DiveLand && !Boss)
 			{
 				if (Shock.Weapon == EWeapon::Katana) IceFan(Shock.Origin, Forward);
@@ -273,10 +281,10 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	}
 	const bool bLoop = (Move.Action == EGhostAction::DiveLoop && Drawn && Swing.Start >= 0)
 		|| (Drawn && (Move.ID == TEXT("Katana.Air.DiveStart") || Move.ID == TEXT("Katana.Air.Rise")));
-	if (!Move.Hits.IsValidIndex(Index) && !bLoop) return;
+	if (!Move.Hits.IsValidIndex(Index) && !bLoop) { EndRibbon(); return; }
 	const auto* Hit = bLoop ? nullptr : &Move.Hits[Index];
 	const bool bLimb = Hit && Hit->Shape == EGhostHitShape::Fist;
-	if (!bLimb && !bLoop && (!Drawn || (!Boss && Swing.Start < 0))) return;
+	if (!bLimb && !bLoop && (!Drawn || (!Boss && Swing.Start < 0))) { EndRibbon(); return; }
 	const auto* Cue = Hit && Hit->Presentation ? &Hit->Presentation->Cue : nullptr;
 	const EWeapon Weapon = Hit && Hit->Ignition ? EWeapon::Ember : Set.DisplayName == TEXT("AXE") ? EWeapon::Axe : Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
 	if (Weapon == EWeapon::Enemy) return;
@@ -320,6 +328,10 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	// Interpolate the evaluated blade orientation rather than connecting the tips
 	// with a straight chord. Never bridge two limbs, different attacks or teleports.
 	if (!V.Path.IsEmpty() && FVector::DistSquared(V.Path.Last().Base, Base) > FMath::Square(150.)) ++V.Stroke;
+	if (!bLimb && (Boss || Weapon == EWeapon::Katana || Weapon == EWeapon::Ember || Weapon == EWeapon::Axe))
+		BladeSample(Base,Tip,V.Stroke,Cue && !Hit->Ignition ? Cue->Tint : Hue(Weapon),
+			(Cue ? Cue->Strength : 1.f)*(bHeavy ? 1.28f : .92f));
+	else EndRibbon();
 	if (!V.Path.IsEmpty() && V.Path.Last().Stroke == V.Stroke)
 	{
 		const GhostWeaponVisuals::FEdge Prev = V.Path.Last();
@@ -445,6 +457,8 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 		Reap(*GetWorld(), *Visuals, Hit);
 	if (Hit.bFirstInWindow)
 	{
+		if (!Hit.Cue.bSlam && (Hit.bBrokePoise || Hit.WoundStacks || Hit.bKilled))
+			GroundShock(C.ImpactPoint,C.AttackDirection,Hit.bBrokePoise ? 190.f : 156.f,Hit.Cue.Tint,Hit.Cue.Strength*1.3f);
 		if (!Hit.Ignition && (C.MoveID == TEXT("Katana.Ground.Light04") || C.MoveID == TEXT("Katana.Ground.Heavy")))
 			IceFan(C.ImpactPoint, C.AttackDirection, C.MoveID == TEXT("Katana.Ground.Heavy"));
 		if (C.MoveID == TEXT("Fist.Breaker")) Burn(C.ImpactPoint, C.AttackDirection, true);
@@ -556,6 +570,7 @@ void UGhostWeaponFXComponent::SampleMotion(float Delta)
 void UGhostWeaponFXComponent::Reset()
 {
 	EndSwing();
+	ResetImpactFX();
 	ResetPerfectDodge();
 	for (auto& Pose : Poses) if (IsValid(Pose)) Pose->SetVisibility(false);
 	for (auto& System : Systems) if (System.IsValid()) System->DeactivateImmediate();
@@ -585,6 +600,7 @@ void UGhostWeaponFXComponent::TickComponent(float Delta, ELevelTick Type, FActor
 {
 	Super::TickComponent(Delta, Type, Tick);
 	UpdateFoley();
+	if (ImpactFX) UpdateImpactFX();
 	if (!Combat || !Combat->CurrentSet()) return;
 	UpdatePerfectEcho();
 	if (bEcho && EchoCount < MaxSwingEchoes && !Combat->IsFrozen() && (EchoCooldown -= Delta) <= 0)

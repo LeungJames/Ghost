@@ -57,14 +57,14 @@ void UGhostCombatTime::Apply()
 	// so both the beat and its duck must be stretched by the same dilation.
 	const float Span = Beat == EBeat::Dodge
 		? Duration / FMath::Max(.01f, Settings->GetEffectiveTimeDilation()) : Duration;
-	Until = GetWorld()->GetAudioTimeSeconds() + Span;
+	Until = GetWorld()->GetAudioTimeSeconds() + Span + Release;
 	bApplied = true;
 	// Muffle the shared buses for the whole beat. Audio time still advances, so
 	// the same span used by the trailing pop keeps picture and mix in sync.
-	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Audio->DuckSlowMotion(Span);
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Audio->DuckSlowMotion(Span + Release);
 }
 
-void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float Scale, float Seconds)
+void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float Scale, float Seconds, float ReleaseSeconds)
 {
 	const auto* Pawn = Cast<APawn>(Hero.GetOwner());
 	if (!Pawn || !Pawn->IsLocallyControlled() || !Pawn->IsPlayerControlled() || Event < Beat) return;
@@ -72,8 +72,9 @@ void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float S
 	if (Seconds <= 0.f || Scale >= 1.f || Scale <= 0.f) return;
 	Source = &Hero;
 	Beat = Event;
-	Factor = Scale;
+	HoldRate = Factor = Scale;
 	Duration = Seconds;
+	Release = ReleaseSeconds;
 	if (!Hero.IsFrozen()) Apply();
 }
 
@@ -84,9 +85,20 @@ void UGhostCombatTime::Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDod
 
 void UGhostCombatTime::Clash(UGhostCombatComponent& Hero, bool bShatter, bool bParry)
 {
-	if (bShatter && GhostFeedback::SlowMotion()) Request(Hero, EBeat::Shatter, .35f, .2f);
+	if (bShatter) Shatter(Hero);
 	else if (bParry && GhostFeedback::SlowMotion()) Request(Hero, EBeat::Clash, .75f, .14f);
 	else Request(Hero, EBeat::Clash, 1.f, 0.f);
+}
+
+void UGhostCombatTime::Shatter(UGhostCombatComponent& Hero)
+{
+	if (GhostFeedback::SlowMotion()) Request(Hero, EBeat::Shatter, .30f, .25f);
+}
+
+void UGhostCombatTime::Assist(UGhostCombatComponent& Hero, bool bShatter)
+{
+	if (bShatter) Shatter(Hero);
+	else if (GhostFeedback::SlowMotion()) Request(Hero, EBeat::Assist, .35f, .18f);
 }
 
 void UGhostCombatTime::Counter(const UGhostCombatComponent& Hero)
@@ -97,10 +109,18 @@ void UGhostCombatTime::Counter(const UGhostCombatComponent& Hero)
 void UGhostCombatTime::Impact(UGhostCombatComponent& Hero, const FGhostResolvedHit& Hit)
 {
 	if (!GhostFeedback::SlowMotion()) return;
-	if (Hit.bKilled) Request(Hero, EBeat::Kill, Hit.Cue.SlowRate, Hit.Cue.SlowSeconds);
-	else if (Hit.bBrokePoise) Request(Hero, EBeat::Shatter, .35f, .2f);
-	else if (Hit.bFirstInWindow && Hit.Cue.SlowSeconds > 0.f)
-		Request(Hero, EBeat::Heavy, Hit.Cue.SlowRate, Hit.Cue.SlowSeconds);
+	// A later victim in a sweep may upgrade the beat, but must not restart it.
+	if (!Hit.bFirstInWindow && Beat >= (Hit.bKilled ? EBeat::Kill : EBeat::Shatter)) return;
+	const auto& Cue = Hit.Cue;
+	if (Hit.bKilled) Request(Hero, EBeat::Kill, .30f, .60f, .20f);
+	else if (Hit.bBrokePoise) Shatter(Hero);
+	else if (Hit.bFirstInWindow && (Cue.bHeavy || Cue.bCharged || Cue.bSlam || Cue.bCounter || Cue.SlowSeconds > 0.f))
+	{
+		// Some early profiles mark a heavy hit but only author local hit stop.
+		const float Minimum = Cue.bCharged ? .20f : Cue.bSlam ? .18f : Cue.bCounter ? .15f : .12f;
+		const float Seconds = FMath::Clamp(Cue.SlowSeconds, Minimum, .20f);
+		Request(Hero, EBeat::Heavy, Cue.SlowRate < 1.f ? Cue.SlowRate : .60f, Seconds);
+	}
 }
 
 void UGhostCombatTime::Tick(float Delta)
@@ -119,6 +139,17 @@ void UGhostCombatTime::Tick(float Delta)
 	{
 		if (!Source->IsFrozen()) Apply();
 	}
-	else if (GetWorld()->GetWorldSettings()->TimeDilation != Applied || GetWorld()->GetAudioTimeSeconds() + 1.e-6 >= Until)
-		Clear();
+	else
+	{
+		auto* Settings = GetWorld()->GetWorldSettings();
+		const float Left = float(Until - GetWorld()->GetAudioTimeSeconds());
+		if (Settings->TimeDilation != Applied || Left <= 1.e-6f)
+			Clear();
+		else if (Left < Release)
+		{
+			// Ease to the speed that was active before the hit, including training speed.
+			Factor = FMath::Lerp(1.f, HoldRate, FMath::SmoothStep(0.f, Release, Left));
+			Applied = Settings->SetTimeDilation(Original * Factor);
+		}
+	}
 }

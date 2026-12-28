@@ -11,6 +11,7 @@ class UPoseableMeshComponent;
 class UGhostCombatComponent;
 class UGhostCombatAudioProfile;
 struct FGhostFoleyMixer;
+struct FGhostImpactFX;
 class ACharacter;
 struct FGhostPerfectDodgeSettings;
 struct FGhostResolvedHit;
@@ -31,6 +32,7 @@ public:
 	void ResetPerfectDodge();
 	void Reset();
 	void Impact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile);
+	void BloodSpray(const FGhostResolvedHit& Hit, FVector Origin);
 	void GuardFoley(const FGhostGuardResult& Result, float Gain);
 	// Spatial events shared by combat and the authored execution timeline.
 	void IceFan(FVector Origin, FVector Direction, bool bHeavy = true);
@@ -47,6 +49,17 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 private:
+	TSharedPtr<FGhostImpactFX> ImpactFX;
+	UPROPERTY(Transient) TObjectPtr<class UNiagaraSystem> ShockFX;
+	UPROPERTY(Transient) TObjectPtr<class UNiagaraSystem> RibbonFX;
+	UPROPERTY(Transient) TObjectPtr<class UNiagaraSystem> SprayFX;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> PrintMaterial;
+	void PrepareImpactFX();
+	void ResetImpactFX();
+	void UpdateImpactFX();
+	void EndRibbon();
+	void BladeSample(FVector Base, FVector Tip, uint32 Stroke, FLinearColor Color, float Energy);
+	void GroundShock(FVector Center, FVector Direction, float Radius, FLinearColor Color, float Energy);
 	UPROPERTY(EditDefaultsOnly, Category=Audio) TObjectPtr<UGhostCombatAudioProfile> AudioProfile;
 	TSharedPtr<FGhostFoleyMixer> Foley;
 	void PrepareFoley();

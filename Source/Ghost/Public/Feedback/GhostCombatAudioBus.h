@@ -5,6 +5,7 @@
 #include "GhostCombatAudioBus.generated.h"
 
 class USoundMix;
+class UAudioComponent;
 class UGhostCombatAudioProfile;
 
 /**
@@ -26,6 +27,7 @@ public:
 	void EndSlowMotion();
 	/** Duck while a finisher plays. */
 	void DuckExecution(float Seconds);
+	void ExecutionBeat(float SecondsToKill, FVector At);
 	void EndExecution();
 	/** Short duck under a decisive hit. Repeated calls inside the same beat are ignored. */
 	void DuckAccent(float Strength = 1.f);
@@ -39,11 +41,17 @@ private:
 	void EnsureProfile();
 	void Push(TObjectPtr<USoundMix>& Slot, USoundMix* Mix);
 	void Pop(TObjectPtr<USoundMix>& Slot);
+	void FollowRate();
+	void ExecutionSilence(bool bHold);
 
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatAudioProfile> Bank;
 	UPROPERTY(Transient) TObjectPtr<USoundMix> SlowActive;
 	UPROPERTY(Transient) TObjectPtr<USoundMix> ExecutionActive;
 	UPROPERTY(Transient) TObjectPtr<USoundMix> AccentActive;
+	enum class EExecutionPhase : uint8 { Lead, Dive, Silence, Burst };
+	EExecutionPhase Phase = EExecutionPhase::Lead;
+	TWeakObjectPtr<UAudioComponent> Dive;
+	float LastPitch = 1.f;
 	double SlowUntil = 0.;
 	double ExecutionUntil = 0.;
 	double AccentUntil = 0.;

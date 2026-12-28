@@ -8,7 +8,7 @@ public class GhostEditor : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new[] {
 			"Core", "CoreUObject", "Engine", "Ghost", "InputCore", "EnhancedInput",
 			"AssetRegistry", "AssetTools", "UnrealEd", "NavigationSystem", "AIModule",
-			"Niagara", "AudioEditor", "MotionWarping",
+			"Niagara", "NiagaraCore", "NiagaraEditor", "AudioEditor", "MotionWarping",
 			"AnimGraph", "BlueprintGraph", "KismetCompiler",
 			"StateTreeModule", "GameplayStateTreeModule", "StateTreeEditorModule",
 			"StateTreeDeveloper", "GameplayCameras", "PropertyBindingUtils"

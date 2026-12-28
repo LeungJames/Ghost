@@ -1,8 +1,11 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Camera/CameraTypes.h"
+#include "Characters/GhostCharacter.h"
 #include "Engine/World.h"
+#include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/SpringArmComponent.h"
 
 bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 {
@@ -12,7 +15,7 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const float Finish = float(Scene.KillFrame);
 	const float Elapsed = Frame-Finish;
 	const float Orbit = FMath::SmoothStep(1.f,Finish,Frame);
-	const float Push = FMath::SmoothStep(-7.f,0.f,Elapsed)*(1.f-FMath::SmoothStep(2.f,14.f,Elapsed));
+	const float Push = FMath::SmoothStep(-6.f,1.f,Elapsed)*(1.f-FMath::SmoothStep(2.f,13.f,Elapsed));
 	const float Duel = Stage.bDuel && !bMagic ? 1.f : 0.f;
 	const float Bind = Duel*(1.f-FMath::SmoothStep(0.f,7.f,FMath::Abs(Frame-Scene.MatchFrame)));
 	const float Kneel = Duel*FMath::SmoothStep(2.f,17.f,Elapsed);
@@ -32,7 +35,8 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 	const FVector Travel = Stage.Forward.RotateAngleAxis(Yaw+Stage.Side*Duel*Orbit*11.f,Z);
 	// Keep the caster in the near third, including the longest staff-to-target span.
 	const float ExtraWidth = bMagic ? Separation*.56f : Separation*.37f;
-	const float Radius = (bMagic ? (bBoss ? 490.f : 397.f) : bBoss ? 418.f : 273.f) + ExtraWidth - Push*(bBoss ? 64.f : 42.f);
+	const float Dolly = bMagic ? 89.f : bBoss ? 124.f : 94.f;
+	const float Radius = (bMagic ? (bBoss ? 490.f : 397.f) : bBoss ? 418.f : 273.f) + ExtraWidth - Push*Dolly;
 	const float Lift = bMagic ? FMath::Lerp(148.f,54.f,Orbit) : FMath::Lerp(bBoss ? 68.f : 55.f,bBoss ? -32.f : 18.f,Orbit);
 	const FVector Desired = Focus - Travel*(Radius-19.f*Bind) + Z*(Lift-Kneel*16.f);
 	const float Blend = Cover*Strength;
@@ -46,10 +50,24 @@ bool UGhostExecutionComponent::ModifyCamera(FMinimalViewInfo& View) const
 		if (Wall.bStartPenetrating || Wall.Distance < 61.f) Eye = View.Location;
 		else Eye = Wall.Location + Wall.ImpactNormal*4;
 	}
-	const FQuat Aim = (Focus - Eye).Rotation().Quaternion();
-	View.Rotation = FQuat::Slerp(View.Rotation.Quaternion(),Aim,Blend).Rotator();
+	FRotator Aim = (Focus - Eye).Rotation();
+	Aim.Roll = Stage.Side * (bBoss ? 8. : 6.5) * Push;
+	// At full cover the staged look-at replaces the shoulder rotation. Carry
+	// only the rig's shake into that shot, never the player's aim or orbit.
+	if (bKilled && Elapsed < 9.f)
+	{
+		const auto* Player = Cast<AGhostCharacter>(Hero);
+		const auto* Feedback = Player ? Player->FindComponentByClass<UGhostCombatFeedbackComponent>() : nullptr;
+		if (Feedback && Feedback->IsShaking())
+		{
+			const FRotator Arm = Player->GetCameraBoom()->GetSocketRotation(USpringArmComponent::SocketName);
+			const FRotator Noise = (View.Rotation-Arm).GetNormalized();
+			Aim += FRotator(FMath::Clamp(Noise.Pitch,-4.,4.), FMath::Clamp(Noise.Yaw,-3.,3.), FMath::Clamp(Noise.Roll,-2.,2.));
+		}
+	}
+	View.Rotation = FQuat::Slerp(View.Rotation.Quaternion(),Aim.Quaternion(),Blend).Rotator();
 	View.Location = Eye;
-	View.FOV = FMath::Lerp(View.FOV,(bMagic ? 76.f : bBoss ? 71.f : 65.f) - Push*7.f - Bind*4.f,Blend);
+	View.FOV = FMath::Lerp(View.FOV,(bMagic ? 76.f : bBoss ? 71.f : 65.f) - Push*(bMagic ? 6.f : 8.f) - Bind*4.f,Blend);
 	if (GhostFeedback::ScreenFX() && Elapsed >= 0.f && Elapsed < 2.3f)
 	{
 		const float Flash = 1.f-FMath::SmoothStep(.26f,2.3f,Elapsed);

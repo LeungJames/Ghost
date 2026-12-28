@@ -101,33 +101,40 @@ bool BuildRig(const TCHAR* Name, float Fov, double Pitch, float BlendIn, float B
 	});
 }
 
-bool ConfigureImpact(UCameraShakeAsset* Shake)
+struct FImpact
 {
-	// In UE 5.8 these two native nodes do not export StaticClass from GameplayCameras.
-	UClass* EnvelopeClass = LoadClass<UShakeCameraNode>(nullptr, TEXT("/Script/GameplayCameras.EnvelopeShakeCameraNode"));
-	UClass* NoiseClass = LoadClass<UShakeCameraNode>(nullptr, TEXT("/Script/GameplayCameras.PerlinNoiseRotationShakeCameraNode"));
-	if (!EnvelopeClass || !NoiseClass)
+	float Seconds, Attack, Decay;
+	float Yaw, Pitch, Roll;
+	float YawHz, PitchHz, RollHz;
+};
+
+bool BuildImpact(const TCHAR* Name, FImpact Shape)
+{
+	return CreateAsset<UCameraShakeAsset>(Name, [Shape](UCameraShakeAsset* Shake)
 	{
-		return false;
-	}
-	auto* Envelope = static_cast<UEnvelopeShakeCameraNode*>(NewObject<UShakeCameraNode>(Shake, EnvelopeClass, NAME_None, RF_Transactional));
-	auto* Noise = static_cast<UPerlinNoiseRotationShakeCameraNode*>(NewObject<UShakeCameraNode>(Shake, NoiseClass, NAME_None, RF_Transactional));
-	Noise->Yaw.Amplitude = 0.46f;
-	Noise->Yaw.Frequency = 23.f;
-	Noise->Pitch.Amplitude = 0.75f;
-	Noise->Pitch.Frequency = 29.f;
-	Noise->Roll.Amplitude = 0.1f;
-	Noise->Roll.Frequency = 17.f;
-	Envelope->EaseInTime.Value = 0.008f;
-	Envelope->TotalTime.Value = 0.115f;
-	Envelope->EaseOutTime.Value = 0.09f;
-	Envelope->Shake = Noise;
-	Shake->RootNode = Envelope;
-	Shake->bIsSingleInstance = true;
-	Place(Shake, NAME_None, Envelope, 360, 0);
-	Place(Shake, NAME_None, Noise, 760, 0);
-	Shake->BuildCameraShake();
-	return true;
+		// In UE 5.8 these two native nodes do not export StaticClass from GameplayCameras.
+		UClass* EnvelopeClass = LoadClass<UShakeCameraNode>(nullptr, TEXT("/Script/GameplayCameras.EnvelopeShakeCameraNode"));
+		UClass* NoiseClass = LoadClass<UShakeCameraNode>(nullptr, TEXT("/Script/GameplayCameras.PerlinNoiseRotationShakeCameraNode"));
+		if (!EnvelopeClass || !NoiseClass) return false;
+		auto* Envelope = static_cast<UEnvelopeShakeCameraNode*>(NewObject<UShakeCameraNode>(Shake, EnvelopeClass, NAME_None, RF_Transactional));
+		auto* Noise = static_cast<UPerlinNoiseRotationShakeCameraNode*>(NewObject<UShakeCameraNode>(Shake, NoiseClass, NAME_None, RF_Transactional));
+		Noise->Yaw.Amplitude = Shape.Yaw;
+		Noise->Yaw.Frequency = Shape.YawHz;
+		Noise->Pitch.Amplitude = Shape.Pitch;
+		Noise->Pitch.Frequency = Shape.PitchHz;
+		Noise->Roll.Amplitude = Shape.Roll;
+		Noise->Roll.Frequency = Shape.RollHz;
+		Envelope->EaseInTime.Value = Shape.Attack;
+		Envelope->TotalTime.Value = Shape.Seconds;
+		Envelope->EaseOutTime.Value = Shape.Decay;
+		Envelope->Shake = Noise;
+		Shake->RootNode = Envelope;
+		Shake->bIsSingleInstance = true;
+		Place(Shake, NAME_None, Envelope, 360, 0);
+		Place(Shake, NAME_None, Noise, 760, 0);
+		Shake->BuildCameraShake();
+		return true;
+	});
 }
 }
 
@@ -139,5 +146,11 @@ bool BuildGhostCameraAssets()
 		&& BuildRig(TEXT("CR_GhostLaunch"), 94.f, 2.0, 0.08f, 0.22f)
 		&& BuildRig(TEXT("CR_GhostFinish"), 83.f, 0.0, 0.065f, 0.21f)
 		&& BuildRig(TEXT("CR_GhostSlam"), 87.f, -1.6, 0.045f, 0.18f)
-		&& CreateAsset<UCameraShakeAsset>(TEXT("CS_GhostImpact"), ConfigureImpact);
+		// Preserve the legacy reference for existing move sets. New contacts
+		// select a separate editable envelope according to the resolved outcome.
+		&& BuildImpact(TEXT("CS_GhostImpact"),    {.115f,.008f,.090f, .46f, .75f,.10f, 23.f,29.f,17.f})
+		&& BuildImpact(TEXT("CS_GhostLight"),     {.095f,.004f,.080f, .58f, .69f,.16f, 31.f,26.f,23.f})
+		&& BuildImpact(TEXT("CS_GhostHeavy"),     {.145f,.007f,.120f, .79f,1.53f,.38f, 18.f,24.f,13.f})
+		&& BuildImpact(TEXT("CS_GhostBreak"),     {.175f,.004f,.143f,1.22f,1.95f,.86f, 23.f,30.f,16.f})
+		&& BuildImpact(TEXT("CS_GhostExecution"), {.158f,.008f,.128f,1.40f,2.42f,1.26f,15.f,22.f,11.f});
 }

@@ -414,7 +414,9 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	if (IsValid(FocusActor)) Safe = FMath::Min(Safe,Margin(View,Aspect,*FocusActor));
 
 	Applied = Framing;
-	FRotator Shake = FRotator::ZeroRotator;
+	FRotator KickTilt = FRotator::ZeroRotator;
+	const bool bCloseImpact = Impact.Kind >= EBeat::GuardBreak;
+	const bool bKill = Impact.Kind == EBeat::Kill;
 	if (Impact.Kind != EBeat::None)
 	{
 		const float Time = FMath::Max(0.f, Age()-Impact.Delay);
@@ -433,37 +435,56 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 			Applied.Lens += 1.15f * Rebound;
 			Applied.Tilt.Roll -= .26 * Impact.Peak.Tilt.Roll * Rebound;
 		}
-		if (Impact.Kind == EBeat::Break || Impact.Kind == EBeat::Kill)
+		if (bCloseImpact)
 		{
-			const float Pull = Pulse((T-.25f)/.75f,.55f);
-			Applied.Travel.X -= Pull*43.f;
-			Applied.Lens += Pull*5.f;
+			// A single move through the contact. Frame the hit and both torsos
+			// instead of cancelling the push when the player's feet leave frame.
+			const FVector2D UV = Project(View,Aspect,Focus);
+			const float Edge = float(FMath::Max(FMath::Abs(UV.X-.5),FMath::Abs(UV.Y-.5)));
+			const float VisibleHit = 1.f-FMath::SmoothStep(.31f,.49f,Edge);
+			const float Depth = float((Base-View.Location).Dot(View.Rotation.Vector()));
+			const float Room = FMath::SmoothStep(135.f,235.f,Depth);
+			Safe = FMath::Lerp(Safe, Room*VisibleHit, FMath::SmoothStep(0.f,.3f,Weight));
+			const FVector Center = FMath::Lerp(Hero->GetActorLocation()+FVector::UpVector*28., Focus, .64);
+			const FVector Eye = View.Location + View.Rotation.RotateVector(Applied.Travel);
+			const FRotator Aim = ((Center-Eye).Rotation()-View.Rotation).GetNormalized();
+			Applied.Tilt.Pitch += FMath::Clamp(Aim.Pitch,-10.,10.) * Weight;
+			Applied.Tilt.Yaw += FMath::Clamp(Aim.Yaw,-6.,6.) * Weight;
 		}
-		const float Amplitude = Time > 0.f ? Impact.Shake * FMath::Exp(-3.8f*T) * (1.f-T) : 0.f;
-		const float Phase = Impact.Frequency * Time;
-		const float Wave = FMath::Sin(Phase + .88f), Cross = FMath::Sin(Phase*1.3f + .32f);
-		Shake = FRotator(Wave*(Impact.bVertical ? 1.8f : .87f), Cross*(Impact.bVertical ? .19f : .68f),
-			-.29f*Wave) * Amplitude;
+		if (!Impact.bNativeShake)
+		{
+			// Spring-arm fallback and non-contact spell pulses.
+			const float Amplitude = Time > 0.f ? Impact.Shake * FMath::Exp(-3.8f*T) * (1.f-T) : 0.f;
+			const float Phase = Impact.Frequency * Time;
+			const float Wave = FMath::Sin(Phase + .88f), Cross = FMath::Sin(Phase*1.3f + .32f);
+			KickTilt = FRotator(Wave*(Impact.bVertical ? 1.8f : .87f), Cross*(Impact.bVertical ? .19f : .68f),
+				-.29f*Wave) * Amplitude;
+		}
 	}
 	if (Impact.Kind < EBeat::Heavy && Now-ShotAt < .105)
 	{
 		const float Kick = Pulse(float(Now-ShotAt)/.105f, .17f);
 		Applied.Lens += ZoomKick*Kick;
 		Applied.Travel.X -= (1.f + ZoomKick*2.f)*Kick;
-		Shake += FRotator(.24f+ZoomKick*.21f, .19f*ShotSide, -.21f*ShotSide) * Kick;
+		KickTilt += FRotator(.24f+ZoomKick*.21f, .19f*ShotSide, -.21f*ShotSide) * Kick;
 	}
 
 	// Keep both subjects within the original composition. Widening the view
 	// remains safe at the edge, pushing in and panning do not.
 	const float Scale = GhostFeedback::CameraScale();
+	const double MaxTravel = bKill ? 116. : bCloseImpact ? 89. : 65.;
+	const float MaxLens = bKill ? 22.f : bCloseImpact ? 18.f : 14.f;
+	const double MaxPitch = bKill ? 12. : bCloseImpact ? 9. : 6.;
+	const double MaxYaw = bCloseImpact ? 7. : 4.;
+	const double MaxRoll = bKill ? 8. : bCloseImpact ? 5.5 : 3.;
 	Applied.Travel *= Scale * Safe;
-	Applied.Travel = Applied.Travel.GetClampedToMaxSize(65.);
+	Applied.Travel = Applied.Travel.GetClampedToMaxSize(MaxTravel);
 	Applied.Lens *= Scale * (Applied.Lens < 0.f ? Safe : 1.f);
-	Applied.Lens = FMath::Clamp(Applied.Lens,-14.f,14.f);
-	Applied.Tilt = Applied.Tilt * (Scale*Safe) + Shake * (GhostFeedback::ShakeScale()*(.35f+.65f*Safe));
-	Applied.Tilt.Pitch = FMath::Clamp(Applied.Tilt.Pitch,-6.,6.);
-	Applied.Tilt.Yaw = FMath::Clamp(Applied.Tilt.Yaw,-4.,4.);
-	Applied.Tilt.Roll = FMath::Clamp(Applied.Tilt.Roll,-3.,3.);
+	Applied.Lens = FMath::Clamp(Applied.Lens,-MaxLens,MaxLens);
+	Applied.Tilt = Applied.Tilt * (Scale*Safe) + KickTilt * (GhostFeedback::ShakeScale()*(.35f+.65f*Safe));
+	Applied.Tilt.Pitch = FMath::Clamp(Applied.Tilt.Pitch,-MaxPitch,MaxPitch);
+	Applied.Tilt.Yaw = FMath::Clamp(Applied.Tilt.Yaw,-MaxYaw,MaxYaw);
+	Applied.Tilt.Roll = FMath::Clamp(Applied.Tilt.Roll,-MaxRoll,MaxRoll);
 	if (!Applied.Travel.IsNearlyZero(.01))
 	{
 		const FVector Delta = View.Rotation.RotateVector(Applied.Travel);

@@ -205,6 +205,7 @@ void UGhostClashFeedbackComponent::DrawGuards(GhostSlash::FBatch& Ink,GhostSlash
 		if (B.bGrounded && !bParry && GhostFeedback::Ground())
 			Scuff(Ink,Light,B.Foot,B.Push,B.Slide,Age,B.bHeavy || bBreak,B.bBraced,B.Seed);
 		if (!GhostFeedback::Contact()) continue;
+		const int32 First = Light.V.Num();
 		const FVector X = FVector::VectorPlaneProject(B.Reflected,ToView).GetSafeNormal(UE_SMALL_NUMBER,Right);
 		const FVector Y = ToView.Cross(X);
 		const FVector P = B.Center+ToView*4;
@@ -227,5 +228,6 @@ void UGhostClashFeedbackComponent::DrawGuards(GhostSlash::FBatch& Ink,GhostSlash
 		if (!bBreak) Signature(Ink,Light,B.Style,P,X,Y,Age,bParry);
 		Spray(Ink,Light,P,X,ToView,B.Style,B.Outcome,B.bHeavy,Age,B.Seed,
 			FMath::RoundToInt(B.Sparks*GhostFeedback::ParticleScale()));
+		Light.SparkGain(First,bBreak ? 12.f : bParry ? 8.5f : B.bHeavy ? 4.f : 2.85f);
 	}
 }
