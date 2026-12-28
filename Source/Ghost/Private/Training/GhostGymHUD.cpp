@@ -309,7 +309,15 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 {
 	const auto* Clash = Player.FindComponentByClass<UGhostClashFeedbackComponent>();
-	const float Alpha = Clash ? Clash->LabelOpacity() : 0.f;
+	if (!Clash) return;
+	const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
+	const auto* Guard = Player.FindComponentByClass<UGhostGuardComponent>();
+	const double Real = GetWorld()->GetAudioTimeSeconds();
+	const bool bBroken = Guard && Guard->IsBroken();
+	const float ParryAge = float(Real - Clash->LastParryTime());
+	const bool bParry = !bBroken && ParryAge < .59f && Combat && !Combat->IsStunned();
+	const float Alpha = bBroken ? 1.f-FMath::SmoothStep(.56f,.96f,float(Real-Clash->LastBreakTime())) :
+		bParry ? 1.f-FMath::SmoothStep(.47f,.59f,ParryAge) : Clash->LabelOpacity();
 	if (Alpha <= 0.f) return;
 
 	const float Center = Canvas->SizeX * .5f;
@@ -327,16 +335,16 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 		DrawText(Text, Color, Left, Top, Font, Scale);
 		return W * .5f;
 	};
-	const FLinearColor Gold(1.f,.72f,.25f,Alpha);
-	const float Half = Label(TEXT("PERFECT CLASH"), 102.f, 23.f, Gold);
+	const FLinearColor Accent = bBroken ? FLinearColor(1.f,.19f,.16f,Alpha) : FLinearColor(1.f,.76f,.32f,Alpha);
+	const float Half = Label(bBroken ? TEXT("GUARD BREAK") : bParry ? TEXT("PERFECT PARRY") :
+		TEXT("PERFECT CLASH"), 102.f, 23.f, Accent);
 	for (const float Side : {-1.f, 1.f})
 	{
 		const float X = Center + Side * (Half + Unit * 11.f);
-		DrawLine(X, 102.f*Unit, X + Side*32.f*Unit, 102.f*Unit, Gold, 1.2f*Unit);
-		DrawLine(X, 102.f*Unit, X + Side*6.f*Unit, 96.f*Unit, Gold, 1.8f*Unit);
+		DrawLine(X, 102.f*Unit, X + Side*32.f*Unit, 102.f*Unit, Accent, 1.2f*Unit);
+		DrawLine(X, 102.f*Unit, X + Side*6.f*Unit, 96.f*Unit, Accent, 1.8f*Unit);
 	}
-	const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
-	if (Combat && Combat->CanCounter())
+	if (!bBroken && Combat && Combat->CanCounter())
 		Label(TEXT("Y / RMB    COUNTER"), 128.f, 16.f, FLinearColor(.8f,.95f,1.f,Alpha));
 }
 
@@ -671,6 +679,17 @@ void AGhostEclipseHUD::DrawHUD()
 			Rect(44.f, Y + Thickness + 3.f, Length, 3.f, Ink);
 			Rect(44.f, Y + Thickness + 3.f, Length * Ratio, 3.f,
 				Guard->IsBroken() ? Rose : Guard->IsGuarding() ? White : Ice);
+			if (Guard->IsBroken())
+			{
+				const auto* Clash = Player->FindComponentByClass<UGhostClashFeedbackComponent>();
+				const float T = Clash ? FMath::Clamp(float(GetWorld()->GetAudioTimeSeconds()-Clash->LastBreakTime())/.44f,0.f,1.f) : 1.f;
+				for (int32 I=0; I<14 && T<1.f; ++I)
+				{
+					const float X = 44.f + (I + (I-6.5f)*.09f*T)*Length/14.f;
+					const float Drop = T*T*(6.f+3.f*(I%5)) - T*(3.f+(I*5)%9);
+					Rect(X,Y+Thickness+3.f+Drop,Length/14.f-2.f,3.f,FLinearColor(1.f,.17f,.12f,1.f-T));
+				}
+			}
 		}
 	}
 	if (Gym->IsHorde())

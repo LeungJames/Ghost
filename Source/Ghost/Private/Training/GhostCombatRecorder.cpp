@@ -160,11 +160,12 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	const int32 Last = Edges.FindLastByPredicate([&](const auto& P){
 		if (Outcome==EGhostRead::Meet || bGuard)
 			return P.Key=="LB" && P.bEligible && P.At>=ResetAt && Now-P.At<.75;
+		if (Outcome==EGhostRead::Clash)
+			return (P.Key=="X" || P.Key=="Y") && P.At>=ResetAt && Now-P.At<.75;
 		const bool bKey = P.Key=="E" || P.Key=="SHIFT" || P.Key=="LB";
 		if (!bKey || P.At<ResetAt || Now-P.At>.75 || P.At<Attack.Start-.15) return false;
 		if (Outcome==EGhostRead::Assist) return P.Key=="E";
 		if (Outcome==EGhostRead::Dodge) return P.Key=="SHIFT";
-
 		return true;
 	});
 	const auto* Press = Last == INDEX_NONE ? nullptr : &Edges[Last];
@@ -203,8 +204,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	else if (E.bSuccess)
 	{
 		E.bTimed = E.bHasEdge;
-		E.Reason = Outcome==EGhostRead::Assist ? TEXT("完美换人") :
-			TEXT("完美弹反");
+		E.Reason = Outcome==EGhostRead::Assist ? TEXT("完美换人") : TEXT("完美弹反");
 		if (E.bTimed) E.Reason += FString::Printf(TEXT(" · 提前 %.0f ms"),E.LeadMs);
 	}
 	else if (bRed) E.Reason = TEXT("红光 · 需要完美闪避");
@@ -221,8 +221,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	{
 		E.ErrorMs = E.LimitMs-E.LeadMs;
 		E.bTimed = true;
-		E.Reason = FString::Printf(TEXT("%s过早 %.0f ms"),E.Response=="E" ? TEXT("换人") :
-			TEXT("格挡"),-E.ErrorMs);
+		E.Reason = FString::Printf(TEXT("%s过早 %.0f ms"),E.Response=="E" ? TEXT("换人") : TEXT("格挡"),-E.ErrorMs);
 	}
 	else E.Reason = TEXT("接触时防御未生效");
 	// Melee can stay live after grazing an invulnerable capsule. A subsequent

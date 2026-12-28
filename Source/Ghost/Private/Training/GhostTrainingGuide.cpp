@@ -90,7 +90,7 @@ FString UGhostTrainingComponent::Hint() const
 			if (PlayerSet) return Cue(TEXT("完美闪避   Shift / B"), Lead / Speed, PlayerSet->PerfectDodge.WindowSeconds / Speed);
 			break;
 		}
-		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("格挡或换人   LB / E") : TEXT("迎击 X / Y   格挡 LB"),
+		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("右 Shift / LB 格挡或换人") : TEXT("接触前按右 Shift / LB 弹反"),
 			Lead / Speed, FGhostThreat::InstantSeconds);
 	}
 	return bGuided ? Setup.Cue : FString();

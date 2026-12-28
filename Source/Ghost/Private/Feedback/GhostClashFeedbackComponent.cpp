@@ -168,6 +168,7 @@ void UGhostClashFeedbackComponent::PlayClash(const FGhostHitContext& Contact, bo
 	bAssist = bIsAssist;
 	auto* Player = Cast<APlayerController>(Hero->GetController());
 	if (!Player || !Player->IsLocalPlayerController() || !Profile) return;
+	LastParry = -1.;
 	ClashAt = GetWorld()->GetTimeSeconds();
 	SparksAt = GetWorld()->GetAudioTimeSeconds();
 	CueAt = -1.;
@@ -221,29 +222,33 @@ void UGhostClashFeedbackComponent::GuardImpact(const FGhostGuardResult& Result)
 		LastParry = ClashAt = -1.;
 	}
 
+	auto* Transient = Result.Tuning.ImpactSound.Get();
+	auto* Metal = Transient ? Transient : Profile->Metal.Get();
+	const float Motor = Result.Tuning.RumbleScale;
 	// One loud transient per cluster. Leave the quieter contacts in the spatial Foley mix.
 	const float Gain = bBreak || bParry ? 1.f : .2f + .8f*FMath::SmoothStep(.015f,.125f,float(Now-LastBlockSound));
 	if (bParry || bBreak)
 	{
 		if (auto* Bus = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Bus->DuckAccent(bParry ? 1.f : .75f);
-		if (bBreak || Result.bShatter) Play(Profile->Shatter,P,bBreak ? .65f : .48f,bBreak ? .74f : 1.f);
+		if (bBreak) Play(Transient ? Transient : Profile->Shatter.Get(),P,.65f,.74f);
+		else if (Result.bShatter) Play(Profile->Shatter,P,.48f);
 		if (bParry)
 		{
-			Play(Profile->Metal,P,.78f,1.08f);
+			Play(Metal,P,.78f,1.08f);
 			Play(Profile->Ring,P,.59f,1.06f);
 		}
 		Play(Profile->Thump,P,bBreak ? .73f : .8f,bHeavy || bBreak ? .78f : .94f);
-		Rumble(bParry ? 1.f : .91f,bBreak ? .16f : .115f,true,0.f);
+		Rumble(Motor*(bParry ? 1.f : .91f),bBreak ? .16f : .115f,true,0.f);
 	}
 	else
 	{
 		if (Gain > .35f)
 		{
-			Play(Profile->Metal,P,(bHeavy ? .37f : .24f)*Gain,bHeavy ? .72f : .92f);
+			Play(Metal,P,(bHeavy ? .37f : .24f)*Gain,bHeavy ? .72f : .92f);
 			if (bHeavy) Play(Profile->Thump,P,.36f*Gain,.82f);
 		}
 		if (Now-LastParry > .115)
-			Rumble(bHeavy ? .77f : .4f,bHeavy ? .106f : .047f,bHeavy,Result.bLeft ? -1.f : 1.f);
+			Rumble(Motor*(bHeavy ? .77f : .4f),bHeavy ? .106f : .047f,bHeavy,Result.bLeft ? -1.f : 1.f);
 	}
 	if (auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>()) FX->GuardFoley(Result,Gain);
 	LastBlockSound = Now;

@@ -27,6 +27,10 @@ struct GHOST_API FGhostGuardTuning
 	UPROPERTY(EditAnywhere) float Sink = 0.f;
 	UPROPERTY(EditAnywhere, meta=(ClampMin="0")) float Shake = 0.f;
 	UPROPERTY(EditAnywhere, meta=(ClampMin="0",ClampMax="64")) int32 Sparks = 0;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0",ClampMax="2")) float PoseStrength = 1.f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0",ClampMax="2")) float RumbleScale = 1.f;
+	/** Optional replacement for the metal transient (or fracture on break). */
+	UPROPERTY(EditAnywhere) TObjectPtr<USoundBase> ImpactSound = nullptr;
 };
 
 /** Synchronous snapshot of one resolved player contact, independent of damage confirmation. */

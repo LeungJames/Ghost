@@ -54,8 +54,8 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 	Duration = bBreak ? FMath::Min(1.f, Guard->BreakSeconds) : Result.Tuning.Seconds;
 	Pose = {};
 	Pose.Away = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER, -GetOwner()->GetActorForwardVector());
-	const float Power = bBreak ? 1.4f : FMath::GetMappedRangeValueClamped(
-		FVector2f(5.f, 50.f), FVector2f(.25f, 1.f), Result.Tuning.Slide);
+	const float Power = Result.Tuning.PoseStrength * (bBreak ? 1.4f : FMath::GetMappedRangeValueClamped(
+		FVector2f(5.f, 50.f), FVector2f(.25f, 1.f), Result.Tuning.Slide));
 	Pose.Lean = 12.f * Power;
 	Pose.Twist = (Result.bLeft ? -7.f : 7.f) * Power;
 	if (bBreak || Result.IsHeavy())
