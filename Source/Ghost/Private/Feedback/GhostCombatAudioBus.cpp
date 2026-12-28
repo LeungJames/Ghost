@@ -6,6 +6,17 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Sound/SoundMix.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace
+{
+	void LogBusChange(const TCHAR* Bus, const TCHAR* Action)
+	{
+		static const bool bLog = FParse::Param(FCommandLine::Get(),TEXT("GhostAudioLog"));
+		if (bLog) UE_LOG(LogGhost,Display,TEXT("GHOST_BUS frame=%llu bus=%s action=%s"),GFrameCounter,Bus,Action);
+	}
+}
 
 TStatId UGhostCombatAudioBus::GetStatId() const
 {
@@ -47,12 +58,14 @@ void UGhostCombatAudioBus::Push(TObjectPtr<USoundMix>& Slot, USoundMix* Mix)
 	Pop(Slot);
 	UGameplayStatics::PushSoundMixModifier(this,Mix);
 	Slot = Mix;
+	LogBusChange(Slot == SlowActive ? TEXT("slow") : Slot == AccentActive ? TEXT("accent") : TEXT("execution"),TEXT("start"));
 }
 
 void UGhostCombatAudioBus::Pop(TObjectPtr<USoundMix>& Slot)
 {
 	if (!Slot) return;
 	UGameplayStatics::PopSoundMixModifier(this,Slot);
+	LogBusChange(Slot == SlowActive ? TEXT("slow") : Slot == AccentActive ? TEXT("accent") : TEXT("execution"),TEXT("end"));
 	Slot = nullptr;
 }
 

@@ -158,7 +158,7 @@ void AGhostEclipseArena::AddWave(const FVector& Center, float Radius, float Dura
 {
 	if (!Ground || Radius <= 0.f || Duration <= 0.f) return;
 	if (Waves.Num() == UE_ARRAY_COUNT(Eclipse::PulseNames)) Waves.RemoveAt(0);
-	Waves.Add({Center,Radius,Duration,0});
+	Waves.Add({Center,Radius,Duration,GetWorld()->GetAudioTimeSeconds()});
 }
 
 void AGhostEclipseArena::ClearWaves()
@@ -211,7 +211,8 @@ void AGhostEclipseArena::Tick(float Dt)
 		if (Barriers[I] && Gap < 160) Barriers[I]->SetVectorParameterValue(TEXT("Fighter"),Position);
 	}
 	if (Waves.IsEmpty()) return;
-	for (auto& Wave : Waves) Wave.Age += Dt;
+	const double Clock = GetWorld()->GetAudioTimeSeconds();
+	for (auto& Wave : Waves) Wave.Age = float(Clock-Wave.Start);
 	Waves.RemoveAll([](const FWave& W){ return W.Age >= W.Duration; });
 	FLinearColor Life = FLinearColor::Black;
 	for (int32 I=0; I < UE_ARRAY_COUNT(Eclipse::PulseNames); ++I)

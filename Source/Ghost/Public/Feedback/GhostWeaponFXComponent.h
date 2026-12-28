@@ -14,6 +14,7 @@ struct FGhostFoleyMixer;
 class ACharacter;
 struct FGhostPerfectDodgeSettings;
 struct FGhostResolvedHit;
+struct FGhostGuardResult;
 namespace GhostWeaponVisuals { struct FState; }
 
 /** Samples the attacker's evaluated pose and keeps short world-space effects alive through hit stop. */
@@ -30,6 +31,7 @@ public:
 	void ResetPerfectDodge();
 	void Reset();
 	void Impact(const FGhostResolvedHit& Hit, const UGhostImpactProfile* Profile);
+	void GuardFoley(const FGhostGuardResult& Result, float Gain);
 	// Spatial events shared by combat and the authored execution timeline.
 	void IceFan(FVector Origin, FVector Direction, bool bHeavy = true);
 	void Storm(FVector Origin, bool bFull = true);

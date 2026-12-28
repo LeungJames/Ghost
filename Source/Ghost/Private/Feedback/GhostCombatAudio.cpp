@@ -1,6 +1,7 @@
 #include "Feedback/GhostCombatAudioProfile.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Characters/GhostBossCharacter.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -205,6 +206,30 @@ void UGhostWeaponFXComponent::SwingFoley(const FGhostMoveDefinition& Move)
 void UGhostWeaponFXComponent::ClashFoley(const FGhostHitContext& Contact)
 {
 	if (Foley && Foley->Active()) Foley->Play(EGhostFoley::Parry,Contact.ImpactPoint,.53f);
+}
+
+void UGhostWeaponFXComponent::GuardFoley(const FGhostGuardResult& Result, float Gain)
+{
+	// The parry transient already plays once through ClashFoley. The long metallic
+	// tail and sub impact belong to the separate Combat bus.
+	if (!Foley || !Foley->Active() || Result.Outcome == EGhostGuardOutcome::Parry) return;
+	using Layer = EGhostFoley;
+	const bool bBreak = Result.Outcome == EGhostGuardOutcome::Break;
+	const bool bHeavy = Result.IsHeavy() || bBreak;
+	const FVector Body = OwnerCharacter->GetActorLocation();
+	const bool bArms = Result.Style == EGhostGuardStyle::Fist;
+	Foley->Play(bArms ? Layer::Body : Layer::Plate,Result.Contact.ImpactPoint,
+		(bHeavy ? .53f : .36f)*Gain,bHeavy ? .81f : 1.07f);
+	if (Gain < .4f) return;
+	// Cloth and footfall follow the shoulders and the retreating foot.
+	Foley->Play(Layer::Edge,Body,(bHeavy ? .22f : .13f)*Gain,.69f);
+	if (bHeavy || Gain > .9f) Foley->Voice(false,bHeavy);
+	if (bHeavy)
+	{
+		const FVector At = Body - FVector::UpVector*OwnerCharacter->GetSimpleCollisionHalfHeight();
+		const double Step = GetWorld()->GetAudioTimeSeconds() + (bBreak ? .125 : .072);
+		Foley->Delayed.Add({Step,At,Layer::Fall,(bBreak ? .31f : .21f)*Gain,1.25f});
+	}
 }
 
 void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)

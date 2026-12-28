@@ -33,7 +33,9 @@ private:
 	struct FWave
 	{
 		FVector Center;
-		float Radius, Duration, Age = 0;
+		float Radius, Duration;
+		double Start;
+		float Age = 0;
 	};
 	TArray<FWave> Waves;
 	TWeakObjectPtr<APawn> Player;

@@ -5,6 +5,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
 #include "Feedback/GhostClashProfile.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/PlayerController.h"
@@ -80,6 +81,7 @@ void UGhostClashFeedbackComponent::DrawSurface(float ClashAge, float CueAge)
 		Surface->SetCanEverAffectNavigation(false);
 		Surface->SetMaterial(0, Profile->Ink);
 		Surface->SetMaterial(1, Profile->Glow);
+		Surface->SetMaterial(2, GhostFeedback::Glass());
 		Surface->SetTranslucentSortPriority(5);
 		Surface->RegisterComponent();
 	}
@@ -87,7 +89,15 @@ void UGhostClashFeedbackComponent::DrawSurface(float ClashAge, float CueAge)
 	const FQuat View = Player && Player->PlayerCameraManager
 		? Player->PlayerCameraManager->GetCameraRotation().Quaternion() : Hero->GetActorQuat();
 	const FVector ToView = -View.GetForwardVector(), Right = View.GetRightVector(), Up = View.GetUpVector();
-	GhostSlash::FBatch Ink, Light;
+	GhostSlash::FBatch Ink, Light, Prism;
+	if (!Bursts.IsEmpty())
+	{
+		DrawGuards(Ink,Light,Prism,ToView,Right,Up);
+		for (const auto& Burst : Bursts)
+			if (Burst.bShatter && GhostFeedback::Contact())
+				GhostClash::Shatter(Ink,Light,Burst.ShatterAt,Right,ToView,Profile->Sparks,
+					float(GetWorld()->GetAudioTimeSeconds()-Burst.Start));
+	}
 	if (ClashAge >= 0.f && GhostFeedback::Contact())
 	{
 		const FVector Axis = FVector::VectorPlaneProject(Direction,ToView).GetSafeNormal(UE_SMALL_NUMBER,Right);
@@ -130,4 +140,5 @@ void UGhostClashFeedbackComponent::DrawSurface(float ClashAge, float CueAge)
 	}
 	Ink.Apply(Surface,0);
 	Light.Apply(Surface,1);
+	if (Surface->GetMaterial(2)) Prism.Apply(Surface,2);
 }

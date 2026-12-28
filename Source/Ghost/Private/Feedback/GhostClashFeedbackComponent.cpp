@@ -2,13 +2,17 @@
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostPoiseComponent.h"
 #include "Components/AudioComponent.h"
 #include "Core/CameraShakeAsset.h"
 #include "Engine/World.h"
 #include "Feedback/GhostClashProfile.h"
+#include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
+#include "Feedback/GhostWeaponFXComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "ProceduralMeshComponent.h"
@@ -30,6 +34,8 @@ void UGhostClashFeedbackComponent::BeginPlay()
 	if (!Profile)
 		Profile = LoadObject<UGhostClashProfile>(nullptr, TEXT("/Game/Combat/Data/DA_ClashFeedback.DA_ClashFeedback"));
 	if (!Combat || !Profile) return;
+	Guard = Hero->FindComponentByClass<UGhostGuardComponent>();
+	if (Guard.IsValid()) Guard->OnGuardImpact.AddUObject(this, &UGhostClashFeedbackComponent::GuardImpact);
 	Combat->OnResolvedHit.AddUObject(this, &UGhostClashFeedbackComponent::ContactRumble);
 	Combat->OnGunFired.AddUObject(this, &UGhostClashFeedbackComponent::FireRumble);
 	Combat->OnPerfectClash.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::PerfectClash);
@@ -40,6 +46,7 @@ void UGhostClashFeedbackComponent::BeginPlay()
 
 void UGhostClashFeedbackComponent::EndPlay(EEndPlayReason::Type Reason)
 {
+	if (Guard.IsValid()) Guard->OnGuardImpact.RemoveAll(this);
 	if (IsValid(Combat))
 	{
 		Combat->OnResolvedHit.RemoveAll(this);
@@ -94,6 +101,9 @@ void UGhostClashFeedbackComponent::ControllerChanged(APawn* Pawn, AController* O
 void UGhostClashFeedbackComponent::ResetEffects()
 {
 	ClashAt = SparksAt = CueAt = -1.;
+	Bursts.Reset();
+	ParryFrame = MAX_uint64;
+	LastBlockSound = LastParry = LastBreak = -1.;
 	if (IsValid(Surface)) Surface->ClearAllMeshSections();
 	for (auto& Sound : Sounds) if (Sound.IsValid()) Sound->Stop();
 	Sounds.Reset();
@@ -112,7 +122,12 @@ void UGhostClashFeedbackComponent::Play(USoundBase* Sound, FVector Location, flo
 		UE_LOG(LogTemp, Display, TEXT("GHOST_SFX frame=%llu id=%s volume=%.3f pitch=%.3f"),
 			GFrameCounter, *Sound->GetName(), Gain, Pitch);
 #endif
-	Sounds.RemoveAll([](const auto& Item){ return !Item.IsValid(); });
+	Sounds.RemoveAll([](const auto& Item){ return !Item.IsValid() || !Item->IsPlaying(); });
+	if (Sounds.Num() >= 12)
+	{
+		Sounds[0]->FadeOut(.015f,0.f);
+		Sounds.RemoveAt(0,1,EAllowShrinking::No);
+	}
 	if (auto* Voice = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Location, FRotator::ZeroRotator, Gain, Pitch))
 		Sounds.Add(Voice);
 }
@@ -134,13 +149,23 @@ namespace GhostClash
 void UGhostClashFeedbackComponent::Assist(const FGhostHitContext& Contact)
 {
 	// Share a single contact without broadcasting a manual clash or granting a counter.
-	PerfectClash(Contact);
-	bAssist = true;
+	PlayClash(Contact,true);
 }
 
 void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 {
-	bAssist = false;
+	// A button parry also publishes the legacy gameplay signal immediately afterwards.
+	if (ParryFrame == GFrameCounter)
+	{
+		ParryFrame = MAX_uint64;
+		return;
+	}
+	PlayClash(Contact,false);
+}
+
+void UGhostClashFeedbackComponent::PlayClash(const FGhostHitContext& Contact, bool bIsAssist)
+{
+	bAssist = bIsAssist;
 	auto* Player = Cast<APlayerController>(Hero->GetController());
 	if (!Player || !Player->IsLocalPlayerController() || !Profile) return;
 	ClashAt = GetWorld()->GetTimeSeconds();
@@ -168,6 +193,84 @@ void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
 	Rumble(FMath::Max(.86f, Profile->FistRumble), .10f, true, 0.f);
 	// The resolver can fire after this frame's component ticks.
 	DrawSurface(0.f, -1.f);
+	SetComponentTickEnabled(true);
+}
+
+void UGhostClashFeedbackComponent::GuardImpact(const FGhostGuardResult& Result)
+{
+	if (Result.Outcome == EGhostGuardOutcome::None || Result.Outcome == EGhostGuardOutcome::Lethal) return;
+	if (!Hero->IsLocallyControlled() || !Hero->IsPlayerControlled() || !Profile) return;
+	const bool bParry = Result.Outcome == EGhostGuardOutcome::Parry;
+	const bool bBreak = Result.Outcome == EGhostGuardOutcome::Break;
+	const bool bHeavy = Result.IsHeavy();
+	const auto& Contact = Result.Contact;
+	const FVector P = Contact.ImpactPoint;
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	if (bParry)
+	{
+		ParryFrame = GFrameCounter;
+		ClashAt = CueAt = -1.;
+		LastParry = Now;
+		if (GhostFeedback::Ground())
+			OnRipple.Broadcast(Hero->GetActorLocation(),Profile->RippleRadius,Profile->RippleSeconds);
+	}
+
+	if (bBreak)
+	{
+		LastBreak = Now;
+		LastParry = ClashAt = -1.;
+	}
+
+	// One loud transient per cluster. Leave the quieter contacts in the spatial Foley mix.
+	const float Gain = bBreak || bParry ? 1.f : .2f + .8f*FMath::SmoothStep(.015f,.125f,float(Now-LastBlockSound));
+	if (bParry || bBreak)
+	{
+		if (auto* Bus = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Bus->DuckAccent(bParry ? 1.f : .75f);
+		if (bBreak || Result.bShatter) Play(Profile->Shatter,P,bBreak ? .65f : .48f,bBreak ? .74f : 1.f);
+		if (bParry)
+		{
+			Play(Profile->Metal,P,.78f,1.08f);
+			Play(Profile->Ring,P,.59f,1.06f);
+		}
+		Play(Profile->Thump,P,bBreak ? .73f : .8f,bHeavy || bBreak ? .78f : .94f);
+		Rumble(bParry ? 1.f : .91f,bBreak ? .16f : .115f,true,0.f);
+	}
+	else
+	{
+		if (Gain > .35f)
+		{
+			Play(Profile->Metal,P,(bHeavy ? .37f : .24f)*Gain,bHeavy ? .72f : .92f);
+			if (bHeavy) Play(Profile->Thump,P,.36f*Gain,.82f);
+		}
+		if (Now-LastParry > .115)
+			Rumble(bHeavy ? .77f : .4f,bHeavy ? .106f : .047f,bHeavy,Result.bLeft ? -1.f : 1.f);
+	}
+	if (auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>()) FX->GuardFoley(Result,Gain);
+	LastBlockSound = Now;
+
+	// Keep previous contacts alive during rapid sequences, but cap even pathological overlaps.
+	if (Bursts.Num() >= 6)
+	{
+		const int32 Oldest = Bursts.IndexOfByPredicate([](const FGuardBurst& B){ return B.Outcome == EGhostGuardOutcome::Block; });
+		Bursts.RemoveAt(Oldest == INDEX_NONE ? 0 : Oldest,1,EAllowShrinking::No);
+	}
+	auto& B = Bursts.AddDefaulted_GetRef();
+	B.Start = Now;
+	B.Outcome = Result.Outcome;
+	B.Style = Result.Style;
+	B.bHeavy = bHeavy;
+	B.Center = P;
+	B.Sparks = FMath::Clamp(Result.Tuning.Sparks,0,64);
+	B.Seed = int32(GFrameCounter & 0xffff) * 31 + Bursts.Num();
+	B.Push = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER,-Hero->GetActorForwardVector());
+	B.Normal = Contact.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER,-B.Push);
+	B.Reflected = Contact.SlashDirection.GetSafeNormal(UE_SMALL_NUMBER,B.Push).MirrorByVector(B.Normal);
+	B.Foot = Hero->GetActorLocation() - FVector::UpVector*(Hero->GetSimpleCollisionHalfHeight()-3.f);
+	B.bGrounded = Hero->GetCharacterMovement()->IsMovingOnGround();
+	B.bShatter = Result.bShatter && IsValid(Contact.Attacker.Get());
+	if (B.bShatter)
+		B.ShatterAt = Contact.Attacker->GetActorLocation() + Contact.Attacker->GetActorForwardVector()*Contact.Attacker->GetSimpleCollisionRadius();
+	DrawSurface(-1.f,-1.f);
 	SetComponentTickEnabled(true);
 }
 
@@ -206,7 +309,15 @@ void UGhostClashFeedbackComponent::TickComponent(float Delta, ELevelTick Type, F
 	const float CueAge = CueAt < 0. ? -1.f : float(Now - CueAt);
 	const bool bClash = ClashAge >= 0.f && ClashAge < (bShatter ? .46f : .32f);
 	const bool bCue = CueAge >= 0.f && CueAge < Profile->PauseCueSeconds && Combat->CurrentMove() == CueMove;
-	if (bClash || bCue) DrawSurface(bClash ? ClashAge : -1.f, bCue ? CueAge : -1.f);
+	const double AudioNow = GetWorld()->GetAudioTimeSeconds();
+	Bursts.RemoveAll([AudioNow](const FGuardBurst& B){ return AudioNow-B.Start >= .46; });
+	if (!Bursts.IsEmpty() && Guard.IsValid() && Guard->IsHolding())
+	{
+		auto& B = Bursts.Last();
+		B.bBraced |= Guard->IsBraced();
+		B.Slide = FMath::Clamp(float((Hero->GetActorLocation()-B.Foot).Dot(B.Push)),0.f,75.f);
+	}
+	if (bClash || bCue || !Bursts.IsEmpty()) DrawSurface(bClash ? ClashAge : -1.f, bCue ? CueAge : -1.f);
 	else
 	{
 		if (Surface) Surface->ClearAllMeshSections();

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Combat/Data/GhostEffects.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
 #include "GhostClashFeedbackComponent.generated.h"
 
 class AController;
@@ -13,8 +14,10 @@ class APlayerController;
 class UAudioComponent;
 class UGhostClashProfile;
 class UGhostCombatComponent;
+class UGhostGuardComponent;
 class UProceduralMeshComponent;
 class USoundBase;
+namespace GhostSlash { struct FBatch; }
 
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FGhostClashRippleEvent, const FVector&, float, float);
 
@@ -28,6 +31,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Feedback) TObjectPtr<UGhostClashProfile> Profile;
 	FGhostClashRippleEvent OnRipple;
 	float LabelOpacity() const;
+	double LastParryTime() const { return LastParry; }
+	double LastBreakTime() const { return LastBreak; }
 	void Assist(const FGhostHitContext& Contact);
 
 protected:
@@ -36,6 +41,25 @@ protected:
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
+	/** Snapshot in world space. Neither switching weapons nor the next block moves an old spark. */
+	struct FGuardBurst
+	{
+		double Start;
+		FVector Center, Normal, Reflected, Foot, Push, ShatterAt;
+		EGhostGuardOutcome Outcome;
+		EGhostGuardStyle Style;
+		int32 Seed, Sparks;
+		float Slide = 0.f;
+		bool bHeavy, bGrounded, bShatter, bBraced = false;
+	};
+	TArray<FGuardBurst> Bursts;
+	TWeakObjectPtr<UGhostGuardComponent> Guard;
+	uint64 ParryFrame = MAX_uint64;
+	double LastBlockSound = -1., LastParry = -1., LastBreak = -1.;
+	void GuardImpact(const FGhostGuardResult& Result);
+	void DrawGuards(GhostSlash::FBatch& Ink, GhostSlash::FBatch& Light, GhostSlash::FBatch& Prism,
+		const FVector& ToView, const FVector& Right, const FVector& Up);
+	void PlayClash(const FGhostHitContext& Contact, bool bIsAssist);
 	UFUNCTION() void PerfectClash(const FGhostHitContext& Contact);
 	UFUNCTION() void PauseWindow();
 	UFUNCTION() void ResetEffects();
