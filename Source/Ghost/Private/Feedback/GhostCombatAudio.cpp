@@ -8,6 +8,7 @@
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Ghost/Ghost.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
@@ -136,7 +137,16 @@ void UGhostWeaponFXComponent::PrepareFoley()
 	if (!Combat || GetNetMode()==NM_DedicatedServer) return;
 	if (!AudioProfile && FPackageName::DoesPackageExist(TEXT("/Game/Combat/Data/DA_CombatAudio")))
 		AudioProfile = LoadObject<UGhostCombatAudioProfile>(nullptr,TEXT("/Game/Combat/Data/DA_CombatAudio.DA_CombatAudio"));
-	if (!AudioProfile) return;
+	if (!AudioProfile)
+	{
+		static bool bWarned = false;
+		if (!bWarned)
+		{
+			bWarned = true;
+			UE_LOG(LogGhost,Warning,TEXT("Combat foley profile /Game/Combat/Data/DA_CombatAudio is missing; run Ghost.BuildCombatAudioBus."));
+		}
+		return;
+	}
 	Foley = MakeShared<FGhostFoleyMixer>(*OwnerCharacter,*AudioProfile);
 	Combat->OnResolvedHit.AddUObject(this,&UGhostWeaponFXComponent::HitFoley);
 	Combat->OnPerfectClash.AddUniqueDynamic(this,&UGhostWeaponFXComponent::ClashFoley);

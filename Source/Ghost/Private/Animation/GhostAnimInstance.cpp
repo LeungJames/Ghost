@@ -1,6 +1,7 @@
 #include "Animation/GhostAnimInstance.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -114,6 +115,15 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		LastTurnAngle = 0.f;
 		EquippedLoop = nullptr;
 		ActiveClip = Combat->CurrentMove();
+		return;
+	}
+	if (const auto* Guard = Character->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->IsHolding())
+	{
+		// The raised stance owns DefaultSlot. Released input reacquires the gait next tick.
+		ActiveMontage = nullptr;
+		LocomotionState = EState::Idle;
+		LastTurnAngle = 0.f;
+		EquippedLoop = nullptr;
 		return;
 	}
 	if (LocomotionState == EState::Idle) ActiveClip = TEXT("AS_Idle_Seq");

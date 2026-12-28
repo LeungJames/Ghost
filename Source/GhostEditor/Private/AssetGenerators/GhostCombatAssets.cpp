@@ -60,6 +60,9 @@ bool CreateInputs()
 	Retire(TEXT("IA_ToggleEnemy"), EKeys::Gamepad_DPad_Left);
 	Retire(TEXT("IA_Dodge"), EKeys::LeftControl);
 	Retire(TEXT("IA_Execute"), EKeys::Gamepad_LeftTrigger);
+	// Defense moves to the left bumper, ignition to the right one. Switching leaves the combat face.
+	Retire(TEXT("IA_Ignite"), EKeys::Gamepad_LeftShoulder);
+	Retire(TEXT("IA_SwitchFighter"), EKeys::Gamepad_RightShoulder);
 	auto Map = [&](const TCHAR* Name, FKey Key, FKey Pad)
 	{
 		const FString ID = Root + Name;
@@ -81,10 +84,11 @@ bool CreateInputs()
 		&& Map(TEXT("IA_ToggleEnemy"), EKeys::T, EKeys::Gamepad_Special_Left)
 		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_Special_Right)
 		&& Map(TEXT("IA_Execute"), EKeys::C, EKeys::Gamepad_DPad_Down)
-		&& Map(TEXT("IA_SwitchFighter"), EKeys::E, EKeys::Gamepad_RightShoulder)
+		&& Map(TEXT("IA_SwitchFighter"), EKeys::E, EKeys::Gamepad_DPad_Up)
 		&& Map(TEXT("IA_CycleWeapon"), EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Right)
 		&& Map(TEXT("IA_PreviousWeapon"), EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Left)
-		&& Map(TEXT("IA_Ignite"), EKeys::Q, EKeys::Gamepad_LeftShoulder)
+		&& Map(TEXT("IA_Guard"), EKeys::RightShift, EKeys::Gamepad_LeftShoulder)
+		&& Map(TEXT("IA_Ignite"), EKeys::Q, EKeys::Gamepad_RightShoulder)
 		&& Map(TEXT("IA_Launch"), EKeys::LeftControl, EKeys::Gamepad_LeftTrigger)
 		&& Map(TEXT("IA_Grapple"), EKeys::V, EKeys::Gamepad_LeftThumbstick)
 		&& Map(TEXT("IA_Grapple"), EKeys::ThumbMouseButton2, EKeys::Gamepad_LeftThumbstick)

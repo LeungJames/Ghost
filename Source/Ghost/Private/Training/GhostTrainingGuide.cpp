@@ -66,7 +66,7 @@ FString UGhostTrainingComponent::Hint() const
 	if (Bolt < 4.f)
 	{
 		const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
-		if (Party && Party->Profile) return Cue(TEXT("换人反射   E / RB"), Bolt / Speed, Party->Profile->AssistWindow);
+		if (Party && Party->Profile) return Cue(TEXT("换人反射   E / D-PAD UP"), Bolt / Speed, Party->Profile->AssistWindow);
 	}
 	const auto* Combat = Enemy.Combat.Get();
 	const auto* Set = Combat->CurrentSet();
@@ -90,7 +90,7 @@ FString UGhostTrainingComponent::Hint() const
 			if (PlayerSet) return Cue(TEXT("完美闪避   Shift / B"), Lead / Speed, PlayerSet->PerfectDodge.WindowSeconds / Speed);
 			break;
 		}
-		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("拼刀或换人   X / Y / E") : TEXT("迎击   X / Y"),
+		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("格挡或换人   LB / E") : TEXT("迎击 X / Y   格挡 LB"),
 			Lead / Speed, FGhostThreat::InstantSeconds);
 	}
 	return bGuided ? Setup.Cue : FString();

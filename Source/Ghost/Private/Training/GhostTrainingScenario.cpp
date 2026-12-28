@@ -18,20 +18,20 @@ UGhostTrainingScenario::UGhostTrainingScenario()
 		Row.Cue = Cue;
 	};
 	auto* Rival = AGhostRivalCharacter::StaticClass();
-	Define(Lesson::Clash, TEXT("瞬时拼刀"), AGhostEnemyCharacter::StaticClass(), TEXT("Enemy.Punch"), 108.f,
-		TEXT("迎向来拳，接触前 150 ms 轻击或重击"));
+	Define(Lesson::Clash, TEXT("瞬时格挡"), AGhostEnemyCharacter::StaticClass(), TEXT("Enemy.Punch"), 108.f,
+		TEXT("迎向来拳，接触前 150 ms 按 LB 格挡"));
 	Define(Lesson::Riposte, TEXT("架刀反击"), Rival, TEXT("Rival.ReturnL"), 140.f,
-		TEXT("观察反斩，拼刀后可用重击反击"));
+		TEXT("观察反斩，弹反后可用 Y 反击"));
 	Define(Lesson::Timing, TEXT("快慢拔刀"), Rival, TEXT("Rival.Delay"), 230.f,
-		TEXT("看刀鞘和肩膀，拔刀时迎击"));
+		TEXT("看刀鞘和肩膀，拔刀时按 LB 弹反"));
 	Define(Lesson::Feint, TEXT("虚招识别"), Rival, TEXT("Rival.Feint"), 230.f,
-		TEXT("不要追第一拍，侧步后再迎击"));
+		TEXT("不要追第一拍，侧步后再按 LB 格挡"));
 	Define(Lesson::Blue, TEXT("蓝光 · 镜返"), Rival, TEXT("Rival.Mirror"), 370.f,
-		TEXT("蓝光突刺，用拼刀或完美换人"));
+		TEXT("蓝光突刺，用 LB 格挡或完美换人"));
 	Define(Lesson::Red, TEXT("红光 · 落月"), Rival, TEXT("Rival.Fall"), 330.f,
 		TEXT("等到下劈前再完美闪避"));
 	Define(Lesson::Sweep, TEXT("横扫接砸地"), AGhostBossCharacter::StaticClass(), TEXT("Boss.SwingAndSlam"), 225.f,
-		TEXT("先拼刀挡横扫，再闪避砸地"));
+		TEXT("先按 LB 挡横扫，再闪避砸地"));
 	Define(Lesson::Reflect, TEXT("魔弹反射"), AGhostRangedEnemyCharacter::StaticClass(), TEXT("Enemy.Mage.Bolt"), 825.f,
 		TEXT("迎向魔弹，接触前 150 ms 换人"));
 }

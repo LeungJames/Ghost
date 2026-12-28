@@ -6,6 +6,7 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
+#include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -19,8 +20,7 @@ void UGhostCombatCameraModifier::Attach(AGhostCharacter& Character)
 		Combat->OnResolvedHit.AddUObject(this, &UGhostCombatCameraModifier::Resolved);
 		Combat->OnGunFired.AddUObject(this, &UGhostCombatCameraModifier::Fired);
 	}
-	auto* Base = LoadObject<UMaterialInterface>(nullptr,
-		TEXT("/Game/Combat/FX/Materials/M_GhostImpactFrame.M_GhostImpactFrame"));
+	auto* Base = GhostFeedback::Material(TEXT("M_GhostImpactFrame"));
 	if (Base) Screen = UMaterialInstanceDynamic::Create(Base, this);
 }
 
@@ -85,6 +85,7 @@ void UGhostCombatCameraModifier::PerfectContact(FVector Point, float Degrees)
 	// Both genuine clashes (including poise breaks) and confirmed assists
 	// reach this point through the same resolved contact, exactly once.
 	if (!BeginBeat(EBeat::Clash, .2f, .24f)) return;
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Audio->DuckAccent(1.f);
 	GuardAt = GetWorld()->GetAudioTimeSeconds();
 	GuardPoint = Point;
 	InkAt = BlurAt = SwitchedAt = DodgeAt = -1.;
@@ -187,6 +188,8 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 			GFrameCounter,*Contact.MoveID.ToString(),Contact.HitIndex,int32(bInk),int32(Hit.bBrokePoise));
 #endif
 	if (!BeginBeat(Kind, Duration, Kind >= EBeat::Break ? .115f : .20f)) return;
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>())
+		Audio->DuckAccent(Kind >= EBeat::Break ? 1.f : bPower ? .72f : .45f);
 	Opponent = bReceived ? Contact.Attacker.Get() : Contact.Victim.Get();
 	const float Power = FMath::Clamp(Cue.Strength, 0.f, 2.f);
 	const float Side = Cue.Side != 0.f ? Cue.Side : (Hit.AttackSerial + Contact.HitIndex) % 2 ? -1.f : 1.f;

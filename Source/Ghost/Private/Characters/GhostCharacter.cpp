@@ -20,6 +20,7 @@
 #include "InputActionValue.h"
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
@@ -63,6 +64,10 @@ AGhostCharacter::AGhostCharacter()
 	CreateDefaultSubobject<UGhostBriarFXComponent>(TEXT("BriarFX"));
 	CreateDefaultSubobject<UGhostEquipmentComponent>(TEXT("Equipment"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
+	Guard = CreateDefaultSubobject<UGhostGuardComponent>(TEXT("Guard"));
+	// The hero holds a stance instead of playing a guard move. A break only staggers.
+	Guard->BreakMove = NAME_None;
+	Guard->BreakSeconds = 1.f;
 	CreateDefaultSubobject<UGhostExecutionComponent>(TEXT("Execution"));
 	CreateDefaultSubobject<UGhostPartyComponent>(TEXT("Party"));
 	CreateDefaultSubobject<UGhostHealthComponent>(TEXT("Health"));
@@ -301,6 +306,8 @@ void AGhostCharacter::StopMoveInput()
 void AGhostCharacter::DoMove(float Right, float Forward)
 {
 	if (UGhostExecutionComponent::Occupied(this)) return;
+	// The stance plants the feet. Only facing follows the camera while blocking.
+	if (Guard && Guard->IsHolding()) return;
 	Combat->RecordDirection(FVector2D(Right, Forward));
 	if (GetController() != nullptr)
 	{
@@ -399,6 +406,11 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	}
 	Bind(TEXT("IA_Execute"), &AGhostCharacter::ExecuteTarget);
 	Bind(TEXT("IA_SwitchFighter"), &AGhostCharacter::SwitchFighter);
+	if (const UInputAction* Guarding = Bind(TEXT("IA_Guard"), &AGhostCharacter::GuardPressed))
+	{
+		Input->BindAction(Guarding, ETriggerEvent::Completed, this, &AGhostCharacter::GuardReleased);
+		Input->BindAction(Guarding, ETriggerEvent::Canceled, this, &AGhostCharacter::GuardReleased);
+	}
 	Bind(TEXT("IA_Ignite"), &AGhostCharacter::IgnitePressed);
 	Bind(TEXT("IA_Grapple"), &AGhostCharacter::GrapplePressed);
 	Bind(TEXT("IA_WheelUp"), &AGhostCharacter::WheelUp);
@@ -470,6 +482,8 @@ void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->SubmitCommand(
 void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Heavy); }
 void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
 void AGhostCharacter::DodgePressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Dodge); }
+void AGhostCharacter::GuardPressed() { Combat->SubmitGuard(); }
+void AGhostCharacter::GuardReleased() { Combat->ReleaseGuard(); }
 void AGhostCharacter::ToggleEnemy()
 {
 	if (FindComponentByClass<UGhostTrainingComponent>()->IsDrilling()) return;

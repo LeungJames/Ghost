@@ -1,11 +1,14 @@
 #include "Training/GhostLabPanel.h"
 #include "Training/GhostCombatRecorder.h"
 #include "Training/GhostGymGameMode.h"
+#include "Training/GhostGymHUD.h"
 #include "Training/GhostTrainingComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/PlayerController.h"
 
 UGhostLabPanel::UGhostLabPanel()
 {
@@ -60,7 +63,7 @@ int32 UGhostLabPanel::Count() const
 	{
 	case 0: return FMath::Max(1,Recorder->Recent().Num());
 	case 1: return 8;
-	case 2: return 15;
+	case 2: return 16;
 	default: return FMath::Clamp(Recorder->Inputs().Num(),1,10);
 	}
 }
@@ -87,6 +90,12 @@ void UGhostLabPanel::Adjust(int32 Direction)
 	case 12: O.bTraces = !O.bTraces; break;
 	case 13: O.bResources = !O.bResources; break;
 	case 14: Step(O.Drill,8); break;
+	case 15:
+		// The training HUD lives here so no combat key has to carry it. Both the
+		// gym HUD and the eclipse overlay own the same display mode.
+		if (auto* PC = GetWorld()->GetFirstPlayerController())
+			if (auto* Hud = Cast<AGhostGymHUD>(PC->GetHUD())) Hud->CycleMode(Direction);
+		break;
 	}
 }
 
@@ -151,6 +160,8 @@ bool UGhostLabPanel::Handle(FKey Key,EInputEvent Event)
 	else if (Press && (Key==EKeys::D || Key==EKeys::Gamepad_FaceButton_Left)) Act(true);
 	else if (Key==EKeys::Tab || Key==EKeys::Gamepad_RightShoulder || Key==EKeys::Gamepad_LeftShoulder)
 	{
+		// LB/RB also raise/ignite in combat. While the panel is open the game is
+		// paused, so the same buttons are reused as page keys by design.
 		if (Press) { Page=(Page+(Key==EKeys::Gamepad_LeftShoulder?3:1))%4; Cursor=0; }
 	}
 	else if (Key==EKeys::Up || Key==EKeys::Gamepad_DPad_Up || Key==EKeys::MouseScrollUp) Cursor=(Cursor+Count()-1)%Count();

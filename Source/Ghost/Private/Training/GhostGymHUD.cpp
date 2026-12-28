@@ -33,6 +33,8 @@
 
 namespace GhostHUD
 {
+	struct FHint { const TCHAR* Keys; const TCHAR* Action; };
+
 	static const TCHAR* LightHint(const APawn& Player, bool bAir)
 	{
 		if (!bAir) return TEXT("Light");
@@ -51,6 +53,37 @@ namespace GhostHUD
 			return Source->DisplayName.ToString() + TEXT("  /  ") + Melee->DisplayName.ToString();
 		return Melee->DisplayName.ToString();
 	}
+
+	/**
+	 * The single command strip of the training HUDs. Both the gym and the eclipse
+	 * overlay read this table so a rebound key never leaves one layout behind.
+	 */
+	static TArray<FHint> Hints(const APawn& Player)
+	{
+		const auto* Movement = Player.GetMovementComponent();
+		const bool bAir = Movement && (Movement->IsFalling() || Movement->IsFlying());
+		const auto* Team = Player.FindComponentByClass<UGhostPartyComponent>();
+		const bool bCasting = Team && Team->IsMage();
+		return {
+			{ TEXT("LMB / X"), LightHint(Player, bAir) },
+			{ TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy") },
+			// LB raises the stance. RightShift is the keyboard equivalent of that button.
+			{ TEXT("LB / R-SHIFT"), TEXT("Guard") },
+			{ TEXT("RB"), TEXT("Ignite") },
+			{ TEXT("SHIFT / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge") },
+			{ TEXT("CTRL / LT"), TEXT("Launch") },
+			{ TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot") },
+			{ TEXT("WHEEL / D-PAD"), TEXT("Swap") },
+			{ TEXT("MMB / RS"), TEXT("Lock") },
+			{ TEXT("T / VIEW"), TEXT("Toggle AI") },
+			{ TEXT("R / MENU"), TEXT("Reset") }
+		};
+	}
+}
+
+void AGhostGymHUD::CycleMode(int32 Direction)
+{
+	Mode = EMode((int32(Mode) + (Direction < 0 ? 2 : 1)) % 3);
 }
 
 void AGhostGymHUD::DrawLock(const APawn& Player, float Unit)
@@ -100,8 +133,8 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 	DrawRect(Ink,Left*Unit,Top*Unit,326.f*Unit,23.f*Unit);
 	DrawRect(Active,Left*Unit,Top*Unit,3.f*Unit,23.f*Unit);
 	Label(bMage ? TEXT("MAGE") : TEXT("SWORDSMAN"),Left+10,Top+11,15,Active);
-	Label(TEXT("E / RB"),Left+120,Top+11,13,FLinearColor::White);
-	Label(bMage ? TEXT("SWORDSMAN") : TEXT("MAGE"),Left+168,Top+11,14,Standby);
+	Label(TEXT("E / D-PAD UP"),Left+104,Top+11,12,FLinearColor::White);
+	Label(bMage ? TEXT("SWORDSMAN") : TEXT("MAGE"),Left+200,Top+11,14,Standby);
 	const FString Ready = Party->IsSwitching() ? FString(TEXT("...")) :
 		Wait > .01f ? FString::Printf(TEXT("%.1fs"),Wait) : FString(TEXT("READY"));
 	Label(Ready,Left+318,Top+11,13,Wait > .01f ? FLinearColor::White : Standby,1);
@@ -132,7 +165,7 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 			const auto* M = Combat && Combat->CurrentSet() ? Combat->CurrentSet()->Find(Combat->CurrentMove()) : nullptr;
 			const bool bBeat = M && M->BeatFrame>=0 && FMath::Abs(Combat->GetFrame()-M->BeatFrame)<.12f*M->FPS()*M->Rate;
 			const FLinearColor Fire(1.f,.129f,.025f);
-			Label(TEXT("Q / LB"),Left+177,Top+40,13,bBeat ? FLinearColor::White : Amber);
+			Label(TEXT("Q / RB"),Left+177,Top+40,13,bBeat ? FLinearColor::White : Amber);
 			for (int I=0; I<3; ++I)
 			{
 				const float X = (Left+232+I*31)*Unit;
@@ -323,6 +356,8 @@ void AGhostGymHUD::DrawHUD()
 		Lab->Paint(*Canvas);
 		if (Lab->Open()) return;
 	}
+	if (Mode == EMode::Hidden) return;
+	const bool bFull = Mode == EMode::Full;
 	// Keep the bars at the edges of wide viewports and the command strip centered.
 	const float Unit = FMath::Min(Canvas->SizeX / 1280.f, Canvas->SizeY / 720.f);
 	const float Width = Canvas->SizeX / Unit;
@@ -330,7 +365,6 @@ void AGhostGymHUD::DrawHUD()
 	const FLinearColor Panel(.008f, .014f, .023f, .88f);
 	const FLinearColor Jade(.13f, .89f, .7f);
 	const FLinearColor Coral(1.f, .27f, .15f);
-	const FLinearColor Muted(.64f, .72f, .8f);
 	UFont* Font = UEngine::GetMediumFont();
 	float SampleWidth = 0.f, SampleHeight = 0.f;
 	GetTextSize(TEXT("Mg"), SampleWidth, SampleHeight, Font);
@@ -369,9 +403,12 @@ void AGhostGymHUD::DrawHUD()
 	};
 
 	if (UGhostExecutionComponent::Occupied(Player)) return;
-	DrawLock(*Player, Unit);
-	DrawClash(*Player, Unit);
-	DrawParty(*Player, Unit, 32.f, 81.f);
+	if (bFull)
+	{
+		DrawLock(*Player, Unit);
+		DrawClash(*Player, Unit);
+		DrawParty(*Player, Unit, 32.f, 81.f);
+	}
 	const bool bPlayerDown = HealthBar(Player, *GhostHUD::WeaponLabel(*Player), Jade, false);
 	const auto* Practice = Player->FindComponentByClass<UGhostTrainingComponent>();
 	const TCHAR* Opponent = Enemy->IsA<AGhostRivalCharacter>() ? TEXT("WANING MOON") :
@@ -383,32 +420,23 @@ void AGhostGymHUD::DrawHUD()
 		: (Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING"));
 	Rect(Width * .5f - 102.f, 24.f, 204.f, 34.f, Panel);
 	Label(Status, Width * .5f, 41.f, FLinearColor::White, .5f);
+	if (!bFull) return;
 
-	struct FHint { const TCHAR* Keys; const TCHAR* Action; };
-	const auto* Movement = Player->GetMovementComponent();
-	const bool bInAir = Movement && (Movement->IsFalling() || Movement->IsFlying());
-	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
-	const bool bCasting = Team && Team->IsMage();
-	const FHint Hints[] = {
-		{ TEXT("LMB / X"), GhostHUD::LightHint(*Player, bInAir) },
-		{ TEXT("RMB / Y"), bInAir ? TEXT("Dive") : TEXT("Heavy") },
-		{ TEXT("SHIFT / B"), bInAir ? TEXT("Air dodge") : TEXT("Dodge") },
-		{ TEXT("SPACE / A"), TEXT("Jump") },
-		{ TEXT("T / VIEW"), TEXT("Toggle AI") }, { TEXT("R / MENU"), TEXT("Reset") }
-	};
-	const float Left = Width * .5f - 480.f;
-	Rect(Width * .5f - 403.f, Height - 115.f, 806.f, 30.f, Panel);
-	Label(bCasting ? TEXT("WHEEL   Swap      CTRL / LT   Launch      F / RT   Missile      MMB / RS   Lock") : TEXT("WHEEL   Swap      CTRL / LT   Launch      F / RT   Shoot      MMB / RS   Lock"), Width * .5f, Height - 100.f, Jade, .5f);
-	Rect(Left, Height - 78.f, 960.f, 54.f, Panel);
-	for (int32 I = 0; I < UE_ARRAY_COUNT(Hints); ++I)
+	// The same strip as the eclipse overlay, so one key table drives both layouts.
+	const TArray<GhostHUD::FHint> Hints = GhostHUD::Hints(*Player);
+	constexpr float Cell = 108.f;
+	const float Strip = Cell * Hints.Num();
+	const float Left = Width * .5f - Strip * .5f;
+	Rect(Left, Height - 72.f, Strip, 48.f, Panel);
+	for (int32 I = 0; I < Hints.Num(); ++I)
 	{
-		const float X = Left + I * 160.f;
+		const float X = Left + I * Cell;
 		if (I > 0)
 		{
-			Rect(X, Height - 69.f, 1.f, 36.f, FLinearColor(.14f, .18f, .22f));
+			Rect(X, Height - 61.f, 1.f, 26.f, FLinearColor(.29f, .35f, .41f));
 		}
-		Label(Hints[I].Keys, X + 80.f, Height - 61.f, I < 4 ? Jade : Muted, .5f);
-		Label(Hints[I].Action, X + 80.f, Height - 41.f, FLinearColor::White, .5f);
+		Label(Hints[I].Keys, X + Cell * .5f, Height - 57.f, Jade, .5f);
+		Label(Hints[I].Action, X + Cell * .5f, Height - 39.f, FLinearColor::White, .5f);
 	}
 }
 
@@ -452,6 +480,12 @@ void AGhostEclipseHUD::ResetDisplay()
 	HintStart = GetWorld()->GetTimeSeconds();
 	PlayerMeter = {};
 	EnemyMeter = {};
+}
+
+void AGhostEclipseHUD::CycleMode(int32 Direction)
+{
+	Super::CycleMode(Direction);
+	HintStart = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
 }
 
 void AGhostEclipseHUD::FMeter::Update(float Ratio, double Now, float Delta)
@@ -552,11 +586,6 @@ void AGhostEclipseHUD::DrawHUD()
 	if (LastUpdateFrame != GFrameCounter)
 	{
 		LastUpdateFrame = GFrameCounter;
-		if (PlayerOwner->WasInputKeyJustPressed(EKeys::H) || PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_DPad_Up))
-		{
-			Mode = Mode == EMode::Full ? EMode::Compact : Mode == EMode::Compact ? EMode::Hidden : EMode::Full;
-			HintStart = Now;
-		}
 		auto Ratio = [](const UGhostHealthComponent* Stats)
 		{
 			return FMath::Clamp(Stats->Health / FMath::Max(1.f, Stats->MaxHealth), 0.f, 1.f);
@@ -633,6 +662,17 @@ void AGhostEclipseHUD::DrawHUD()
 			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
 	};
 	Bar(PlayerMeter, Health, false);
+	// The hero's own stance. It only appears once a block has spent posture.
+	if (const auto* Guard = Player->FindComponentByClass<UGhostGuardComponent>())
+	{
+		const float Ratio = Guard->GetRatio();
+		if (Ratio < 1.f || Guard->IsGuarding())
+		{
+			Rect(44.f, Y + Thickness + 3.f, Length, 3.f, Ink);
+			Rect(44.f, Y + Thickness + 3.f, Length * Ratio, 3.f,
+				Guard->IsBroken() ? Rose : Guard->IsGuarding() ? White : Ice);
+		}
+	}
 	if (Gym->IsHorde())
 	{
 		Label(FString::Printf(TEXT("WAVE   %02d / 02"),Gym->GetWave()),Width-44.f,Y-8.f,bFull ? 20.f : 16.f,White,1.f);
@@ -686,35 +726,18 @@ void AGhostEclipseHUD::DrawHUD()
 
 	const float Alpha = 1.f - FMath::SmoothStep(4.5f, 5.5f, float(Now - HintStart));
 	if (Alpha <= 0.f) return;
-	const auto* Movement = Player->GetMovementComponent();
-	const bool bAir = Movement && Movement->IsFalling();
 	if (Gym->IsHorde())
 		Label(TEXT("ALT + WHEEL / RS LEFT + RIGHT     Cycle target"), Center, Height - 90.f, 15.f, Ice.CopyWithNewOpacity(Alpha), .5f);
-	struct FHint { const TCHAR* Key; const TCHAR* Action; };
-	const auto* Team = Player->FindComponentByClass<UGhostPartyComponent>();
-	const bool bCasting = Team && Team->IsMage();
-	const FHint Hints[] = {
-		{TEXT("LMB / X"), GhostHUD::LightHint(*Player, bAir)},
-		{TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy")},
-		{TEXT("SHIFT / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge")},
-		{TEXT("SPACE / A"), TEXT("Jump")},
-		{TEXT("WHEEL / D-PAD"), TEXT("Swap")},
-		{TEXT("CTRL / LT"), TEXT("Launch")},
-		{TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot")},
-		{TEXT("MMB / RS"), TEXT("Lock")},
-		{TEXT("T / VIEW"), TEXT("Toggle AI")},
-		{TEXT("R / MENU"), TEXT("Reset")},
-		{TEXT("H / D-PAD UP"), TEXT("HUD")}
-	};
+	const TArray<GhostHUD::FHint> Hints = GhostHUD::Hints(*Player);
 	constexpr float Cell = 108.f;
-	constexpr float Strip = Cell * UE_ARRAY_COUNT(Hints);
+	const float Strip = Cell * Hints.Num();
 	const float Left = Center - Strip * .5f;
 	Rect(Left, Height - 72.f, Strip, 48.f, FLinearColor(.006f,.009f,.018f,.74f * Alpha));
-	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Hints); ++Index)
+	for (int32 Index = 0; Index < Hints.Num(); ++Index)
 	{
 		const float X = Left + Index * Cell;
 		if (Index) Rect(X, Height - 61.f, 1.f, 26.f, FLinearColor(.29f,.35f,.41f,.5f * Alpha));
-		Label(Hints[Index].Key, X + Cell * .5f, Height - 57.f, 13.f, Ice.CopyWithNewOpacity(Alpha), .5f);
+		Label(Hints[Index].Keys, X + Cell * .5f, Height - 57.f, 13.f, Ice.CopyWithNewOpacity(Alpha), .5f);
 		Label(Hints[Index].Action, X + Cell * .5f, Height - 39.f, 16.f, White.CopyWithNewOpacity(Alpha), .5f);
 	}
 }

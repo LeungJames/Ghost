@@ -1,5 +1,6 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
+#include "Feedback/GhostCombatAudioProfile.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "GhostWeaponVisuals.h"
 #include "Characters/GhostBossCharacter.h"
@@ -63,7 +64,11 @@ void UGhostWeaponFXComponent::Play(USoundBase* Sound, float Volume, float Pitch,
 		Voices.RemoveAt(0, 1, EAllowShrinking::No);
 	}
 	const FVector Origin = At ? *At : GetOwner()->GetActorLocation();
-	if (auto* Voice = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Origin, FRotator::ZeroRotator, Volume, Pitch))
+	// The shared attenuation gives enemy blades and impacts spatial falloff even
+	// when a one-shot asset was authored without its own distance curve.
+	auto* Falloff = AudioProfile ? AudioProfile->Attenuation.Get() : nullptr;
+	if (auto* Voice = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Origin, FRotator::ZeroRotator, Volume, Pitch,
+		0.f, Falloff))
 		Voices.Add(Voice);
 #if !UE_BUILD_SHIPPING
 	if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))

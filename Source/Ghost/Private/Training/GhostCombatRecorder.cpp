@@ -37,7 +37,7 @@ void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldo
 	if (Edges.Num()>=512) Edges.RemoveAt(0,1,EAllowShrinking::No);
 	Edges.Add({Key,Now,GFrameCounter,bEligible,bHeld,Cooldown});
 	// Only annotate an already settled, unanswered contact. Never submit a command here.
-	if (Exchanges.IsEmpty() || (Key!="X" && Key!="Y" && Key!="E")) return;
+	if (Exchanges.IsEmpty() || (Key!="X" && Key!="Y" && Key!="E" && Key!="LB")) return;
 	auto& E = Exchanges.Last();
 	if (E.At < ResetAt || E.Result!=EGhostRead::Hit || E.bHasEdge || E.LimitMs<=0.f ||
 		Now <= E.At || Now-E.At>.2 || !E.bAcceptLatePress || (E.bProjectile && Key!="E")) return;
@@ -45,7 +45,7 @@ void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldo
 	E.Response = Key;
 	E.ErrorMs = float((Now-E.At)*1000.);
 	E.LeadMs = -E.ErrorMs;
-	E.Reason = FString::Printf(TEXT("%s过晚 %.0f ms"),Key=="E" ? TEXT("换人") : TEXT("拼刀"), E.ErrorMs);
+	E.Reason = FString::Printf(TEXT("%s过晚 %.0f ms"),Key=="E" ? TEXT("换人") : Key=="LB" ? TEXT("格挡") : TEXT("拼刀"), E.ErrorMs);
 }
 
 void UGhostCombatRecorder::BeginAttack(UGhostCombatComponent& Enemy)
@@ -144,11 +144,11 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	const bool bBlue = Hit.Threat==EGhostThreatType::Blue;
 	const bool bMelee = FGhostThreat::CanClash(Hit);
 	const int32 Last = Edges.FindLastByPredicate([&](const auto& P){
-		const bool bKey = P.Key=="X" || P.Key=="Y" || P.Key=="E" || P.Key=="SHIFT";
+		const bool bKey = P.Key=="X" || P.Key=="Y" || P.Key=="E" || P.Key=="SHIFT" || P.Key=="LB";
 		if (!bKey || P.At<ResetAt || Now-P.At>.75 || P.At<Attack.Start-.15) return false;
 		if (Outcome==EGhostRead::Assist) return P.Key=="E";
 		if (Outcome==EGhostRead::Dodge) return P.Key=="SHIFT";
-		if (Outcome==EGhostRead::Meet) return P.Key=="X" || P.Key=="Y";
+		if (Outcome==EGhostRead::Meet) return P.Key=="X" || P.Key=="Y" || P.Key=="LB";
 		return true;
 	});
 	const auto* Press = Last == INDEX_NONE ? nullptr : &Edges[Last];
@@ -157,7 +157,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		E.Response = Press->Key;
 		E.bHasEdge = true;
 		E.LeadMs = float((E.At-Press->At)*1000.);
-		if (Press->Frame==GFrameCounter && (Press->Key=="X" || Press->Key=="Y")) E.LeadMs = 0.f;
+		if (Press->Frame==GFrameCounter && (Press->Key=="X" || Press->Key=="Y" || Press->Key=="LB")) E.LeadMs = 0.f;
 	}
 	E.bProjectile = bBolt;
 	E.bAcceptLatePress = !Press && (bMelee || bBolt);
@@ -175,11 +175,12 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	else if (E.bSuccess)
 	{
 		E.bTimed = E.bHasEdge;
-		E.Reason = Outcome==EGhostRead::Assist ? TEXT("完美换人") : TEXT("瞬时拼刀");
+		E.Reason = Outcome==EGhostRead::Assist ? TEXT("完美换人") :
+			E.Response=="LB" ? TEXT("瞬间弹反") : TEXT("瞬时拼刀");
 		if (E.bTimed) E.Reason += FString::Printf(TEXT(" · 提前 %.0f ms"),E.LeadMs);
 	}
 	else if (bRed) E.Reason = TEXT("红光 · 需要完美闪避");
-	else if (bBlue && E.Response=="SHIFT") E.Reason = TEXT("蓝光 · 需要拼刀或完美换人");
+	else if (bBlue && E.Response=="SHIFT") E.Reason = TEXT("蓝光 · 需要格挡或完美换人");
 	else if (!bMelee && !bBolt) E.Reason = TEXT("范围攻击 · 无法拼刀");
 	else if (bBolt && E.Response!="E") E.Reason = TEXT("飞弹 · 需完美换人反射或躲开");
 	else if (E.Response=="SHIFT") E.Reason = TEXT("起闪未化解本次接触");
@@ -192,7 +193,8 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	{
 		E.ErrorMs = E.LimitMs-E.LeadMs;
 		E.bTimed = true;
-		E.Reason = FString::Printf(TEXT("%s过早 %.0f ms"),E.Response=="E" ? TEXT("换人") : TEXT("拼刀"),-E.ErrorMs);
+		E.Reason = FString::Printf(TEXT("%s过早 %.0f ms"),E.Response=="E" ? TEXT("换人") :
+			E.Response=="LB" ? TEXT("格挡") : TEXT("拼刀"),-E.ErrorMs);
 	}
 	else E.Reason = TEXT("接触时防御未生效");
 	// Melee can stay live after grazing an invulnerable capsule. A subsequent

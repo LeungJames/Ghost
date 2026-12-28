@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Training/GhostCombatRecorder.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
@@ -99,7 +100,8 @@ void UGhostCombatComponent::ReleaseHeavy()
 
 void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 {
-	// Enhanced Input calls this on Started. Buffered and held-fire paths never mint a guard.
+	// Any action lowers the guard. Attack keys never open a parry window of their own.
+	if (bGuardDown) ReleaseGuard();
 	const bool bAttack = Command == EGhostCommand::Light || Command == EGhostCommand::Heavy;
 	const bool bEligible = bAttack && Character && Character->IsPlayerControlled() && Movement && SelectedSet() && (Active || !IsBusy()) &&
 		!UGhostExecutionComponent::Occupied(Character) && !IsStunned() && !IsFrozen() && !CanCounter() &&
@@ -110,14 +112,35 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 			Command == EGhostCommand::Dodge ? TEXT("SHIFT") : Command == EGhostCommand::Launch ? TEXT("CTRL") : TEXT("F");
 		Recorder->Edge(Key,!bAttack || bEligible,Command == EGhostCommand::Heavy && bHeavyDown);
 	}
-	const uint32 BeforeReset = ResetSerial;
 	QueueCommand(Command, false);
-	if (bEligible && BeforeReset == ResetSerial && !IsStunned() && !(Active && Active->bUninterruptible))
-	{
-		GuardPressedAt = GetWorld()->GetAudioTimeSeconds();
-		GuardInputFrame = GFrameCounter;
-		GuardAttack = AttackSerial;
-	}
+}
+
+void UGhostCombatComponent::SubmitGuard()
+{
+	auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>();
+	const bool bEligible = Character && Character->IsPlayerControlled() && Movement && SelectedSet() && Guard &&
+		!Guard->IsBroken() && !Guard->IsHolding() && !UGhostExecutionComponent::Occupied(Character) &&
+		!IsStunned() && !IsFrozen() && !Movement->IsFalling() && !Active && !(Chain && Chain->Pulling()) &&
+		!(Approach && Approach->Running());
+	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
+		Recorder->Edge(TEXT("LB"),bEligible,false);
+	if (!bEligible) return;
+	// Raise first: a refused stance must never leave the held mark or the parry
+	// timestamp behind. Both are only meaningful while the guard is actually up.
+	Guard->Press();
+	if (!Guard->IsHolding()) return;
+	bGuardDown = true;
+	// Only the defense button may arm the instant clash window.
+	GuardPressedAt = GetWorld()->GetAudioTimeSeconds();
+	GuardInputFrame = GFrameCounter;
+	GuardAttack = AttackSerial;
+}
+
+void UGhostCombatComponent::ReleaseGuard()
+{
+	bGuardDown = false;
+	GuardPressedAt = -1.;
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Release();
 }
 
 void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
@@ -287,7 +310,7 @@ bool UGhostCombatComponent::Consume(float From)
 	// Input delegates on a frame may be dispatched in either order.
 	if (BladeHeat && Active && Active->BeatFrame>=0)
 		if (const auto* PC = Cast<APlayerController>(Character->GetController()))
-			if (PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::Gamepad_LeftShoulder))
+			if (PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::Gamepad_RightShoulder))
 				BladeHeat->Ignite();
 	if (bShoot && Set->GroundFire.IsNone() && !bAir && Pending.Technique == T::Normal && Targeting &&
 		Pending.Direction.Dot(Targeting->MovementRotation().Vector()) < -.5)

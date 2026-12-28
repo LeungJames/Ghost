@@ -6,6 +6,8 @@
 
 class ACharacter;
 class UGhostCombatComponent;
+class UGhostMoveSetDataAsset;
+class UAnimMontage;
 struct FGhostHitWindow;
 struct FGhostHitContext;
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostBlockEvent, bool);
@@ -29,21 +31,31 @@ public:
 	FSimpleMulticastDelegate OnBroken;
 	bool IsGuarding(float Fraction = 1.f) const;
 	bool IsBroken() const { return bBroken; }
+	bool IsHolding() const { return bHolding; }
 	bool CanExecute() const;
 	float GetRatio() const { return Posture * .01f; }
 	float GetPosture() const { return Posture; }
 	bool Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction);
-	bool CatchChain(ACharacter& Attacker);
 	void Expose(float Seconds);
 	void Reset();
+	/** Player input: raise the stance. The parry edge itself lives on the combat component. */
+	void Press();
+	/** Player input: lower the stance, or end it when a parry or an action interrupts it. */
+	void Release();
 protected:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
 private:
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Stance;
+	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> StanceSet;
 	float Posture = 100.f;
 	double PressuredAt = -10., VulnerableUntil = -1.;
-	bool bBroken = false;
+	bool bBroken = false, bHolding = false, bPlayer = false;
+	/** The raise unsheathed the blade, so the matching release owns the sheathe. */
+	bool bDrewBlade = false;
 	bool Faces(FVector Toward) const;
 	void Absorb(float Amount, bool bLeft);
+	void Raise();
+	void Lower();
 };

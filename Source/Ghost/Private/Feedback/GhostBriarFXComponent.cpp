@@ -6,6 +6,7 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/Character.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
@@ -452,8 +453,8 @@ void UGhostBriarFXComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	if (!FApp::CanEverRender() || GetOwner()->GetNetMode() == NM_DedicatedServer) return;
-	auto* Ink = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_KatanaSlash.M_KatanaSlash"));
-	auto* Glow = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow"));
+	auto* Ink = GhostFeedback::Material(TEXT("M_KatanaSlash"));
+	auto* Glow = GhostFeedback::Material(TEXT("M_ImpactGlow"));
 	if (!Ink || !Glow) return;
 	auto Layer = [this,Ink,Glow]()
 	{

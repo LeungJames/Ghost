@@ -14,10 +14,19 @@ class GHOST_API AGhostGymHUD : public AHUD
 public:
 	virtual void DrawHUD() override;
 	virtual void ShowDebugInfo(float& YL, float& YPos) override;
+
+	enum class EMode : uint8 { Full, Compact, Hidden };
+	EMode GetDisplayMode() const { return Mode; }
+	/** Owned by the lab panel: the training HUD must not occupy a combat key. */
+	virtual void CycleMode(int32 Direction = 1);
+
 protected:
 	void DrawLock(const APawn& Player, float Unit);
 	void DrawClash(const APawn& Player, float Unit);
 	void DrawParty(const APawn& Player, float Unit, float Left, float Top);
+
+	/** The only display mode of the overlay. Both training HUDs read the same row. */
+	EMode Mode = EMode::Full;
 };
 
 UCLASS()
@@ -28,9 +37,7 @@ class GHOST_API AGhostEclipseHUD : public AGhostGymHUD
 public:
 	virtual void BeginPlay() override;
 	virtual void DrawHUD() override;
-
-	enum class EMode : uint8 { Full, Compact, Hidden };
-	EMode GetDisplayMode() const { return Mode; }
+	virtual void CycleMode(int32 Direction = 1) override;
 
 private:
 	struct FMeter
@@ -43,7 +50,6 @@ private:
 	void ResetDisplay();
 	void DrawFormation(const AGhostGymGameMode& Gym, const APawn& Hero, float Unit);
 
-	EMode Mode = EMode::Full;
 	FMeter PlayerMeter, EnemyMeter;
 	double HintStart = 0.;
 	uint64 LastUpdateFrame = 0;

@@ -110,6 +110,8 @@ UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
 void UGhostCombatComponent::CycleWeapon(int32 Direction)
 {
 	if (!Equipment || IsStunned() || UGhostExecutionComponent::Occupied(Character)) return;
+	// A new grip can never inherit the previous weapon's stance.
+	if (bGuardDown) ReleaseGuard();
 	Equipment->Cycle(Direction);
 	if (!Active && !Brace && !(Approach && Approach->Running())) Equipment->Present(SelectedSet());
 }

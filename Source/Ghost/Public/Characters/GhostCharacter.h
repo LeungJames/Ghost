@@ -41,6 +41,9 @@ class GHOST_API AGhostCharacter : public ACharacter
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<class UGhostCombatComponent> Combat;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<class UGhostGuardComponent> Guard;
+
 	UPROPERTY(Transient)
 	TObjectPtr<class UInputMappingContext> CombatInput;
 
@@ -54,6 +57,8 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyPressed();
 	void HeavyReleased();
 	void DodgePressed();
+	void GuardPressed();
+	void GuardReleased();
 	void WheelUp();
 	void WheelDown();
 	void PreviousWeapon();

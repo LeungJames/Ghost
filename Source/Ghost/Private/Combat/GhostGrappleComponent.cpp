@@ -1,6 +1,5 @@
 #include "Combat/GhostGrappleComponent.h"
 #include "Training/GhostTrainingRules.h"
-#include "Combat/GhostGuardComponent.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Animation/AnimInstance.h"
@@ -199,15 +198,6 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 		}
 		else
 		{
-			if (auto* Guard = Other->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->CatchChain(*Hero))
-			{
-				const FVector To = Hero->GetActorLocation()-Other->GetActorLocation();
-				const double Slack = FMath::Max(0.,To.Size2D()-120.);
-				UGhostApproachComponent::SafeStep(*Other,To.GetSafeNormal2D()*FMath::Min(48.,Slack),true);
-				EndTether();
-				if (bAir) C.SetHang(.12f);
-				return;
-			}
 			ImmuneUntil.Add(Other,GetWorld()->GetTimeSeconds()+Resistance);
 			Enemy->InterruptMove();
 			Enemy->Movement->StopMovementImmediately();

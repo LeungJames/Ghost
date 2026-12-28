@@ -45,10 +45,10 @@ void UGhostHitFlashComponent::BeginPlay()
 	if (auto* Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>())
 		Combat->OnCombatReset.AddUniqueDynamic(this,&UGhostHitFlashComponent::Restore);
 	if (GetOwner()->GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender()) return;
-	auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_GhostWound.M_GhostWound"));
+	auto* Base = GhostFeedback::Material(TEXT("M_GhostWound"));
 	if (Base) Overlay = UMaterialInstanceDynamic::Create(Base,this);
-	Ink = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_KatanaSlash.M_KatanaSlash"));
-	Glow = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow"));
+	Ink = GhostFeedback::Material(TEXT("M_KatanaSlash"));
+	Glow = GhostFeedback::Material(TEXT("M_ImpactGlow"));
 	Prism = GhostFeedback::Glass();
 }
 

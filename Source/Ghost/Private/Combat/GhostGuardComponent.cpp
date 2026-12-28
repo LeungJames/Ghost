@@ -1,7 +1,13 @@
 #include "Combat/GhostGuardComponent.h"
+#include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -17,6 +23,8 @@ void UGhostGuardComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
+	// The hero holds the stance with a button. The rival plays an authored guard move instead.
+	bPlayer = GetOwner()->IsA<AGhostCharacter>();
 }
 
 void UGhostGuardComponent::Reset()
@@ -25,6 +33,7 @@ void UGhostGuardComponent::Reset()
 	bBroken = false;
 	PressuredAt = -10.;
 	VulnerableUntil = -1.;
+	Lower();
 }
 
 void UGhostGuardComponent::Expose(float Seconds)
@@ -34,6 +43,8 @@ void UGhostGuardComponent::Expose(float Seconds)
 
 bool UGhostGuardComponent::CanExecute() const
 {
+	// The hero's guard only staggers. Enemy executions never target the player.
+	if (bPlayer) return false;
 	return Combat && Combat->Health && !Combat->Health->IsDead() &&
 		Combat->Health->Health < .15f * Combat->Health->MaxHealth &&
 		GetWorld()->GetTimeSeconds() < VulnerableUntil;
@@ -41,8 +52,12 @@ bool UGhostGuardComponent::CanExecute() const
 
 bool UGhostGuardComponent::IsGuarding(float Fraction) const
 {
-	if (!Combat || bBroken || Combat->CurrentMove()!=GuardMove || Combat->IsStunned() ||
-		Combat->Movement->IsFalling() || UGhostExecutionComponent::Protected(GetOwner())) return false;
+	if (!Combat || bBroken || Combat->IsStunned() || Combat->Movement->IsFalling() ||
+		UGhostExecutionComponent::Protected(GetOwner())) return false;
+	if (bPlayer)
+		// A held button is the whole stance. Contacts during hit stop are already resolved.
+		return bHolding && !Combat->IsFrozen() && !Combat->Active;
+	if (Combat->CurrentMove()!=GuardMove) return false;
 	const auto& M = *Combat->Active;
 	const float Frame = Combat->SampleTick == GFrameCounter ?
 		FMath::Lerp(Combat->SampleStart,Combat->Frame,Fraction) : Combat->Frame;
@@ -55,6 +70,60 @@ bool UGhostGuardComponent::Faces(FVector Toward) const
 	return GetOwner()->GetActorForwardVector().Dot(Toward.GetSafeNormal2D()) >= FMath::Cos(FMath::DegreesToRadians(HalfAngle))-UE_KINDA_SMALL_NUMBER;
 }
 
+void UGhostGuardComponent::Raise()
+{
+	if (bHolding || bBroken || !Combat || !Combat->Movement) return;
+	if (Combat->IsStunned() || Combat->IsFrozen() || Combat->Active ||
+		Combat->Movement->IsFalling() || UGhostExecutionComponent::Occupied(GetOwner())) return;
+	bHolding = true;
+	StanceSet = Combat->CurrentSet();
+	auto* Mesh = GetOwner<ACharacter>() ? GetOwner<ACharacter>()->GetMesh() : nullptr;
+	auto* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
+	if (const auto* Set = StanceSet.Get(); Anim && Set && Set->ParryPose)
+	{
+		// Hold the authored block frame. The parry window already reuses this pose on a clash.
+		const float Time = Set->ParryFrame / Set->ParryPose->GetSamplingFrameRate().AsDecimal();
+		Stance = Anim->PlaySlotAnimationAsDynamicMontage(Set->ParryPose,TEXT("DefaultSlot"),.06f,.12f,0.f,1,0.f,Time);
+		if (Stance) Anim->Montage_SetPlayRate(Stance,0.f);
+	}
+	if (Stance)
+	{
+		// A blade already in hand from a linked combo stays out on release.
+		bDrewBlade = !Combat->bDrawn;
+		Combat->SetDrawn(true);
+	}
+}
+
+void UGhostGuardComponent::Lower()
+{
+	if (!bHolding) return;
+	bHolding = false;
+	if (Stance)
+	{
+		if (auto* Character = GetOwner<ACharacter>(); Character && Character->GetMesh())
+			if (auto* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.1f,Stance);
+		Stance = nullptr;
+	}
+	StanceSet = nullptr;
+	if (Combat)
+	{
+		if (bPlayer && Combat->IsGuardHeld()) Combat->ReleaseGuard();
+		// Mirror the raise: only the stance that unsheathed the blade puts it back.
+		if (bDrewBlade) Combat->SetDrawn(false);
+		bDrewBlade = false;
+	}
+}
+
+void UGhostGuardComponent::Press()
+{
+	Raise();
+}
+
+void UGhostGuardComponent::Release()
+{
+	Lower();
+}
+
 void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
 {
 	PressuredAt = GetWorld()->GetTimeSeconds();
@@ -65,21 +134,14 @@ void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
 		return;
 	}
 	bBroken = true;
-	Expose(BreakSeconds);
+	VulnerableUntil = GetWorld()->GetTimeSeconds()+BreakSeconds;
+	Lower();
 	Combat->InterruptMove();
 	Combat->Movement->StopMovementImmediately();
 	Combat->StunRemaining = BreakSeconds;
-	Combat->TryStartMove(BreakMove);
+	// A broken guard only staggers the hero. Only enemies enter a break reaction and execution.
+	if (!bPlayer && !BreakMove.IsNone()) Combat->TryStartMove(BreakMove);
 	OnBroken.Broadcast();
-}
-
-bool UGhostGuardComponent::CatchChain(ACharacter& Attacker)
-{
-	if (!IsGuarding()) return false;
-	const FVector To = Attacker.GetActorLocation()-GetOwner()->GetActorLocation();
-	if (!Faces(To)) return false;
-	Absorb(40.f,To.Dot(GetOwner()->GetActorRightVector())<0.);
-	return true;
 }
 
 bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction)
@@ -89,6 +151,8 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 	using W = EGhostWeaponFeel;
 	const bool bShot = Hit.Shape == H::Shot;
 	const bool bBolt = Hit.Shape == H::Spell && Hit.Spell == EGhostSpell::Bolt;
+	// Red attacks must be dodged. Neither stance nor sword may absorb them.
+	if (Hit.Threat == EGhostThreatType::Red) return false;
 	if (Hit.Shape == H::Impact || (Hit.Shape == H::Spell && !bBolt)) return false;
 	// A returning blade approaches from its anchor, not the caster's position.
 	const FVector Toward = Hit.Shape == H::OrbitBlade ? -Contact.SlashDirection :
@@ -119,7 +183,11 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta,Type,Tick);
-	if (Posture>=100.f || !Combat || Combat->IsStunned() || Combat->IsFrozen() || Combat->Movement->IsFalling() ||
+	if (!Combat) return;
+	// A swap, a stun or an interrupted action cannot keep the raised pose.
+	if (bHolding && (Combat->IsStunned() || Combat->IsFrozen() || Combat->Active ||
+		Combat->Movement->IsFalling() || StanceSet.Get() != Combat->CurrentSet())) Lower();
+	if (Posture>=100.f || Combat->IsStunned() || Combat->IsFrozen() || Combat->Movement->IsFalling() ||
 		UGhostExecutionComponent::Occupied(GetOwner())) return;
 	if (bBroken)
 	{

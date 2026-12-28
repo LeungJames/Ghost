@@ -81,7 +81,7 @@ AGhostCombatProjectile* AGhostCombatProjectile::Create(UGhostCombatComponent& Ow
 	P->Last = P->Origin;
 	if (FApp::CanEverRender())
 	{
-		P->Surface->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow")));
+		P->Surface->SetMaterial(0, GhostFeedback::Material(TEXT("M_ImpactGlow")));
 		P->Surface->SetMaterial(1,Owner.ActiveSet->Style.Slash);
 		P->Sparks = LoadObject<UNiagaraSystem>(nullptr,P->bPlayer ? TEXT("/Game/Combat/FX/Niagara/NS_Arcane.NS_Arcane")
 			: TEXT("/Game/Combat/FX/Niagara/NS_Ember.NS_Ember"));

@@ -1,9 +1,13 @@
 #include "Feedback/GhostCombatAudioProfile.h"
 #include "Factories/SoundFactory.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Sound/SoundAttenuation.h"
+#include "Sound/SoundClass.h"
+#include "Sound/SoundMix.h"
+#include "Sound/SoundSubmix.h"
 #include "Sound/SoundWave.h"
 
 namespace GhostCombatAssets { bool Save(UObject* Asset); }
@@ -98,9 +102,177 @@ static bool Generate()
 }
 }
 
+namespace GhostCombatBus
+{
+const FString Root(TEXT("/Game/Combat/Audio/"));
+
+template<class T>
+static T* Ensure(const FString& Path)
+{
+	const FString Name = FPackageName::GetLongPackageAssetName(Path);
+	if (FPackageName::DoesPackageExist(Path))
+		return LoadObject<T>(nullptr,*(Path+TEXT(".")+Name));
+	return NewObject<T>(CreatePackage(*Path),*Name,RF_Public|RF_Standalone|RF_Transactional);
+}
+
+static USoundClass* MakeClass(const FString& Path, USoundClass* Parent)
+{
+	auto* Result = Ensure<USoundClass>(Path);
+	if (!Result) return nullptr;
+	if (Parent && Result->ParentClass != Parent)
+	{
+		if (Result->ParentClass) Result->ParentClass->ChildClasses.Remove(Result);
+		Result->ParentClass = Parent;
+		Parent->ChildClasses.AddUnique(Result);
+	}
+	return GhostCombatAssets::Save(Result) ? Result : nullptr;
+}
+
+static USoundSubmix* MakeBus(const FString& Path, USoundSubmix* Parent)
+{
+	auto* Result = Ensure<USoundSubmix>(Path);
+	if (!Result) return nullptr;
+	if (Parent && Result->ParentSubmix.Get() != Parent) Result->SetParentSubmix(Parent,false);
+	return GhostCombatAssets::Save(Result) ? Result : nullptr;
+}
+
+static FSoundClassAdjuster Duck(USoundClass* Target, float Volume, float LowPass = 20000.f)
+{
+	FSoundClassAdjuster Adjuster;
+	Adjuster.SoundClassObject = Target;
+	Adjuster.VolumeAdjuster = Volume;
+	Adjuster.LowPassFilterFrequency = LowPass;
+	Adjuster.bApplyToChildren = true;
+	return Adjuster;
+}
+
+static USoundMix* MakeMix(const FString& Path, const TArray<FSoundClassAdjuster>& Effects,
+	float FadeIn, float Duration, float FadeOut)
+{
+	auto* Result = Ensure<USoundMix>(Path);
+	if (!Result) return nullptr;
+	Result->SoundClassEffects = Effects;
+	Result->FadeInTime = FadeIn;
+	Result->Duration = Duration;
+	Result->FadeOutTime = FadeOut;
+	return GhostCombatAssets::Save(Result) ? Result : nullptr;
+}
+
+static bool IsFoley(const FString& Name)
+{
+	static const TCHAR* Prefixes[] = {
+		TEXT("S_Body"),TEXT("S_Trauma"),TEXT("S_Bone"),TEXT("S_Cut"),TEXT("S_Tear"),TEXT("S_Burst"),
+		TEXT("S_Tissue"),TEXT("S_Fall"),TEXT("S_Edge"),TEXT("S_AxeWind"),TEXT("S_Chop"),TEXT("S_Pull"),
+		TEXT("S_Plate"),TEXT("S_Parry"),TEXT("S_Exhale"),TEXT("S_Hurt"),TEXT("S_Beast") };
+	for (const TCHAR* Prefix : Prefixes)
+		if (Name.StartsWith(Prefix)) return true;
+	return false;
+}
+
+static bool IsAmbience(const FString& Name)
+{
+	return Name.StartsWith(TEXT("S_FX_Wind")) || Name.StartsWith(TEXT("S_FX_Storm")) ||
+		Name.StartsWith(TEXT("S_FX_Tornado"));
+}
+
+bool Build()
+{
+	auto* Master = MakeClass(Root+TEXT("Classes/SC_Master"),nullptr);
+	auto* Combat = MakeClass(Root+TEXT("Classes/SC_Combat"),Master);
+	auto* Foley = MakeClass(Root+TEXT("Classes/SC_Foley"),Master);
+	auto* Ambience = MakeClass(Root+TEXT("Classes/SC_Ambience"),Master);
+	auto* MasterBus = MakeBus(Root+TEXT("Buses/SM_Master"),nullptr);
+	auto* CombatBus = MakeBus(Root+TEXT("Buses/SM_Combat"),MasterBus);
+	auto* FoleyBus = MakeBus(Root+TEXT("Buses/SM_Foley"),MasterBus);
+	auto* AmbienceBus = MakeBus(Root+TEXT("Buses/SM_Ambience"),MasterBus);
+	if (!Master || !Combat || !Foley || !Ambience ||
+		!MasterBus || !CombatBus || !FoleyBus || !AmbienceBus) return false;
+	Master->Properties.Volume = 1.f;
+	Master->Properties.DefaultSubmix = MasterBus;
+	Combat->Properties.DefaultSubmix = CombatBus;
+	Foley->Properties.DefaultSubmix = FoleyBus;
+	Ambience->Properties.DefaultSubmix = AmbienceBus;
+	if (!GhostCombatAssets::Save(Master) || !GhostCombatAssets::Save(Combat) ||
+		!GhostCombatAssets::Save(Foley) || !GhostCombatAssets::Save(Ambience)) return false;
+
+	// Shared spatial falloff. Every one-shot gets it so an enemy blade fades with distance.
+	const FString Spatial(Root+TEXT("ATT_CombatFoley"));
+	auto* Attenuation = Ensure<USoundAttenuation>(Spatial);
+	if (!Attenuation) return false;
+	if (!FPackageName::DoesPackageExist(Spatial))
+	{
+		Attenuation->Attenuation.bAttenuate = true;
+		Attenuation->Attenuation.bSpatialize = true;
+		Attenuation->Attenuation.AttenuationShapeExtents = FVector(660,0,0);
+		Attenuation->Attenuation.FalloffDistance = 2150.f;
+		if (!GhostCombatAssets::Save(Attenuation)) return false;
+	}
+
+	// Accent ducks the room under a decisive contact. Slow motion and executions
+	// hold their mixes until the runtime bus pops them, so Duration stays negative.
+	TArray<FSoundClassAdjuster> AccentEffects;
+	AccentEffects.Add(Duck(Combat,.72f));
+	AccentEffects.Add(Duck(Foley,.86f));
+	AccentEffects.Add(Duck(Ambience,.25f));
+	auto* Accent = MakeMix(Root+TEXT("Mixes/SMX_CombatAccent"),AccentEffects,.02f,.26f,.16f);
+	TArray<FSoundClassAdjuster> SlowEffects;
+	SlowEffects.Add(Duck(Combat,.52f,1800.f));
+	SlowEffects.Add(Duck(Foley,.62f,1800.f));
+	SlowEffects.Add(Duck(Ambience,.32f,1200.f));
+	auto* Slow = MakeMix(Root+TEXT("Mixes/SMX_SlowMotion"),SlowEffects,.08f,-1.f,.22f);
+	TArray<FSoundClassAdjuster> ExecutionEffects;
+	ExecutionEffects.Add(Duck(Combat,.45f,900.f));
+	ExecutionEffects.Add(Duck(Foley,.52f,900.f));
+	ExecutionEffects.Add(Duck(Ambience,.22f,700.f));
+	auto* Execution = MakeMix(Root+TEXT("Mixes/SMX_Execution"),ExecutionEffects,.04f,-1.f,.3f);
+	if (!Accent || !Slow || !Execution) return false;
+
+	const FString Pattern = FPaths::Combine(FPaths::ProjectContentDir(),TEXT("Combat/Audio"),TEXT("*.uasset"));
+	TArray<FString> Files;
+	IFileManager::Get().FindFiles(Files,*Pattern,true,false);
+	int32 Routed = 0;
+	for (const FString& File : Files)
+	{
+		const FString Name = FPaths::GetBaseFilename(File);
+		if (!Name.StartsWith(TEXT("S_"))) continue;
+		auto* Wave = LoadObject<USoundWave>(nullptr,*(Root+Name+TEXT(".")+Name));
+		if (!Wave) continue;
+		USoundClass* Target = Combat;
+		USoundSubmix* Route = CombatBus;
+		if (IsAmbience(Name)) { Target = Ambience; Route = AmbienceBus; }
+		else if (IsFoley(Name)) { Target = Foley; Route = FoleyBus; }
+		bool bChanged = false;
+		if (Wave->SoundClassObject.Get() != Target) { Wave->SoundClassObject = Target; bChanged = true; }
+		if (Wave->SoundSubmixObject.Get() != Route) { Wave->SoundSubmixObject = Route; bChanged = true; }
+		if (Wave->AttenuationSettings.Get() != Attenuation) { Wave->AttenuationSettings = Attenuation; bChanged = true; }
+		if (!Wave->bEnableBaseSubmix) { Wave->bEnableBaseSubmix = true; bChanged = true; }
+		if (bChanged && !GhostCombatAssets::Save(Wave)) return false;
+		++Routed;
+	}
+
+	auto* Profile = Ensure<UGhostCombatAudioProfile>(TEXT("/Game/Combat/Data/DA_CombatAudio"));
+	if (!Profile) return false;
+	Profile->Attenuation = Attenuation;
+	Profile->MasterClass = Master;
+	Profile->CombatClass = Combat;
+	Profile->FoleyClass = Foley;
+	Profile->AmbienceClass = Ambience;
+	Profile->MasterBus = MasterBus;
+	Profile->CombatBus = CombatBus;
+	Profile->FoleyBus = FoleyBus;
+	Profile->AmbienceBus = AmbienceBus;
+	Profile->AccentDuck = Accent;
+	Profile->SlowMotionDuck = Slow;
+	Profile->ExecutionDuck = Execution;
+	if (!GhostCombatAssets::Save(Profile)) return false;
+	UE_LOG(LogTemp,Display,TEXT("Combat audio bus: %d one-shots routed to combat, foley and ambience"),Routed);
+	return true;
+}
+}
+
 bool BuildGhostCombatAudio()
 {
-	return GhostFoleyAssets::Generate();
+	return GhostFoleyAssets::Generate() && GhostCombatBus::Build();
 }
 
 static FAutoConsoleCommand GhostBuildCombatAudio(TEXT("Ghost.BuildCombatAudio"),
@@ -109,4 +281,12 @@ static FAutoConsoleCommand GhostBuildCombatAudio(TEXT("Ghost.BuildCombatAudio"),
 	{
 		const bool bSuccess = BuildGhostCombatAudio();
 		UE_LOG(LogTemp,Display,TEXT("Ghost.BuildCombatAudio %s"),bSuccess ? TEXT("PASS") : TEXT("FAIL"));
+	}));
+
+static FAutoConsoleCommand GhostBuildCombatAudioBus(TEXT("Ghost.BuildCombatAudioBus"),
+	TEXT("Create the combat sound classes, master/combat/foley/ambience buses, ducking mixes and one-shot attenuation"),
+	FConsoleCommandDelegate::CreateLambda([]
+	{
+		const bool bSuccess = GhostCombatBus::Build();
+		UE_LOG(LogTemp,Display,TEXT("Ghost.BuildCombatAudioBus %s"),bSuccess ? TEXT("PASS") : TEXT("FAIL"));
 	}));

@@ -85,8 +85,8 @@ void UGhostMoonFXComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	if (!FApp::CanEverRender() || GetOwner()->GetNetMode() == NM_DedicatedServer) return;
-	auto* Ink = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_KatanaSlash.M_KatanaSlash"));
-	auto* Glow = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow"));
+	auto* Ink = GhostFeedback::Material(TEXT("M_KatanaSlash"));
+	auto* Glow = GhostFeedback::Material(TEXT("M_ImpactGlow"));
 	if (!Ink || !Glow) return;
 	HitSystem = LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Combat/FX/Niagara/NS_MoonHit.NS_MoonHit"));
 	BurstSystem = LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Combat/FX/Niagara/NS_MoonBurst.NS_MoonBurst"));

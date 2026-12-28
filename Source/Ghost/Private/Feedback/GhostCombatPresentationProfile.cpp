@@ -1,4 +1,5 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Ghost/Ghost.h"
 #include "HAL/IConsoleManager.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "GameFramework/Actor.h"
@@ -35,13 +36,21 @@ namespace GhostFeedback
 	bool Attached() { return Wounds.GetValueOnGameThread() != 0; }
 	bool Audio() { return Layers.GetValueOnGameThread() != 0; }
 
+	UMaterialInterface* Material(const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("/Game/Combat/FX/Materials/%s.%s"),Name,Name);
+		auto* Result = LoadObject<UMaterialInterface>(nullptr,*Path);
+		if (!Result)
+			UE_LOG(LogGhost,Warning,TEXT("Combat FX material %s is missing; run Ghost.BuildElementFX / Ghost.BuildScreenFX."),*Path);
+		return Result;
+	}
+
 	UMaterialInterface* Glass()
 	{
 		// Mesh material slots own the reference from BeginPlay to world teardown.
-		static TWeakObjectPtr<UMaterialInterface> Material;
-		if (!Material.IsValid())
-			Material = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_GhostPrism.M_GhostPrism"));
-		return Material.Get();
+		static TWeakObjectPtr<UMaterialInterface> Cached;
+		if (!Cached.IsValid()) Cached = Material(TEXT("M_GhostPrism"));
+		return Cached.Get();
 	}
 
 	void PrepareSounds(TMap<FName,TObjectPtr<USoundBase>>& Bank)

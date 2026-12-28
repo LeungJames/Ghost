@@ -3,6 +3,7 @@
 #include "Combat/GhostThreat.h"
 #include "Combat/GhostOrbitBladeComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostGuardComponent.h"
 
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -210,6 +211,8 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	FVector Point, int32 Window)
 {
 	ResetDirection();
+	// A successful parry ends the held stance. The pose below replaces it for the hit stop.
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Release();
 	const bool bBlue = Enemy.Active->Hits[Contact.HitIndex].Threat == EGhostThreatType::Blue;
 	const auto Settings = CurrentSet()->PerfectClash;
 	GuardPressedAt = -1.;

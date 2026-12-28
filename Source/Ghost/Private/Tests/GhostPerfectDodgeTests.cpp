@@ -2,6 +2,7 @@
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostHealthComponent.h"
@@ -232,14 +233,26 @@ public:
 			Advance();
 			break;
 		case EStep::Heavy:
-			if (Elapsed < .28) break;
-			Test.TestTrue(TEXT("Buffered cancel executed"), Hero->CurrentMove().ToString().Contains(TEXT(".Dodge.")));
+		{
+			const FName Move = Hero->CurrentMove();
+			if (Move.ToString().Contains(TEXT(".Dodge.")))
+			{
+				bCancelPlayed = true;
+				const auto* Definition = Hero->MoveSet->Find(Move);
+				// Ordinary i-frames are authored in animation frames. Read the same clock
+				// the hit rejection reads, so 30 and 60 FPS reach the same verdict.
+				if (Definition && Hero->GetFrame() - Definition->StartFrame <
+					Definition->InvulnerableSeconds * Definition->FPS() * Definition->Rate) break;
+			}
+			else if (!bCancelPlayed) break;
+			Test.TestTrue(TEXT("Buffered cancel executed"), bCancelPlayed);
 			Test.TestTrue(TEXT("Ordinary protection expires after 150 ms"), Hero->ReceiveHit(Enemy, FGhostHitWindow{}));
 			Prepare();
 			Hero->SubmitCommand(C::Heavy);
 			Hero->ReleaseHeavy();
 			Advance();
 			break;
+		}
 		case EStep::FirstLight:
 			if (Elapsed < 1.2) break;
 			Test.TestTrue(TEXT("Heavy connected"), Enemy->Health->Health < Enemy->Health->MaxHealth);
@@ -279,12 +292,12 @@ public:
 			break;
 		case EStep::WaitForAI:
 			if (Enemy->Combat->CurrentMove() != TEXT("Enemy.Punch") || Enemy->Combat->GetFrame() < 6.f) break;
-			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftControl, IE_Pressed, 1.f));
+			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftShift, IE_Pressed, 1.f));
 			Advance();
 			break;
 		case EStep::CheckInput:
-			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftControl, IE_Released, 0.f));
-			Test.TestTrue(TEXT("Ctrl dodges StateTree punch"), Hero->IsPerfectDodging());
+			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftShift, IE_Released, 0.f));
+			Test.TestTrue(TEXT("Shift dodges StateTree punch"), Hero->IsPerfectDodging());
 			Enemy->SetPassive(true);
 			Advance();
 			break;
@@ -305,6 +318,7 @@ private:
 	EStep Step = EStep::Setup;
 	double StepStart = 0;
 	float BaseFOV = 0, PeakFOV = 0;
+	bool bCancelPlayed = false;
 	TWeakObjectPtr<AGhostEnemyCharacter> Second;
 };
 }
@@ -325,6 +339,177 @@ bool FGhostDodgeGymTest::RunTest(const FString& Map)
 {
 	if (!AutomationOpenMap(Map)) return false;
 	ADD_LATENT_AUTOMATION_COMMAND(GhostDodgeTests::FGymScenario(*this, Map));
+	return true;
+}
+
+namespace GhostGuardTests
+{
+enum class EStep { Setup, Raised, Blocked, Lowered, Parry, Counter, Finish };
+
+/** The defense button alone guards and parries. Attack keys no longer open the window. */
+class FGymScenario final : public IAutomationLatentCommand
+{
+public:
+	FGymScenario(FAutomationTestBase& InTest, FString InMap) : Test(InTest), Map(MoveTemp(InMap)) {}
+
+	virtual bool Update() override
+	{
+		UWorld* World = AutomationCommon::GetAnyGameWorld();
+		auto* Gym = World ? World->GetAuthGameMode<AGhostGymGameMode>() : nullptr;
+		auto* Enemy = Gym ? Gym->GetEnemy() : nullptr;
+		auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+		auto* Player = PC ? Cast<AGhostCharacter>(PC->GetPawn()) : nullptr;
+		auto* Hero = Player ? Player->FindComponentByClass<UGhostCombatComponent>() : nullptr;
+		auto* Guard = Player ? Player->FindComponentByClass<UGhostGuardComponent>() : nullptr;
+		auto* HP = Player ? Player->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+		if (!Enemy || !Hero || !Guard || !HP || !Hero->MoveSet || !Enemy->Combat->MoveSet)
+		{
+			Test.AddError(TEXT("Expected the gym, player, guard and sparring partner"));
+			return true;
+		}
+		const double Now = World->GetTimeSeconds();
+		const double Elapsed = Now - StepStart;
+		// A parry attempt may need several retries to land inside the 150 ms window.
+		const double Limit = Step == EStep::Parry ? 12. : 4.;
+		if (Step != EStep::Setup && (Elapsed > Limit || GetCurrentRunTime() > 90.))
+		{
+			Test.AddError(FString::Printf(TEXT("Timeout at step %d: %s"), int32(Step), *Hero->DebugString()));
+			Gym->ResetGym();
+			return true;
+		}
+		auto Advance = [&]()
+		{
+			Step = static_cast<EStep>(int32(Step) + 1);
+			StepStart = Now;
+		};
+		auto Prepare = [&]()
+		{
+			Gym->ResetGym();
+			Enemy->SetActorLocationAndRotation(Player->GetActorLocation() + FVector(108,0,-6), FRotator(0,180,0),
+				false, nullptr, ETeleportType::TeleportPhysics);
+		};
+		auto Punch = [&](float Frame = 0.f)
+		{
+			auto* Combat = Enemy->Combat.Get();
+			if (!Test.TestTrue(TEXT("Start real punch"), Combat->TryStartMove(Combat->MoveSet->GroundLight))) return;
+			if (Frame > 0.f)
+				if (auto* Anim = Enemy->GetMesh()->GetAnimInstance())
+					Anim->Montage_SetPosition(Anim->GetCurrentActiveMontage(), Frame / 30.f);
+		};
+		auto Button = [&](EInputEvent Event)
+		{
+			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Gamepad_LeftShoulder, Event, Event == IE_Pressed ? 1.f : 0.f));
+		};
+
+		switch (Step)
+		{
+		case EStep::Setup:
+			Test.AddInfo(FString::Printf(TEXT("Guard gym %s"), *World->GetMapName()));
+			Enemy->SetPassive(true);
+			Prepare();
+			Button(IE_Pressed);
+			Advance();
+			break;
+		case EStep::Raised:
+			if (Elapsed < .1) break;
+			Test.TestTrue(TEXT("Left shoulder raises the stance"), Guard->IsHolding());
+			Test.TestTrue(TEXT("Combat tracks the held defense"), Hero->IsGuardHeld());
+			Test.TestTrue(TEXT("Nothing is playing a move while guarding"), Hero->CurrentMove().IsNone());
+			Punch();
+			Advance();
+			break;
+		case EStep::Blocked:
+			if (Elapsed < 1.2) break;
+			Test.TestEqual(TEXT("A held guard takes no damage"), HP->Health, HP->MaxHealth);
+			Test.TestTrue(TEXT("The block spends posture"), Guard->GetPosture() < 100.f);
+			Button(IE_Released);
+			Advance();
+			break;
+		case EStep::Lowered:
+			if (Elapsed < .1) break;
+			Test.TestFalse(TEXT("Releasing the button lowers the stance"), Guard->IsHolding());
+			Test.TestFalse(TEXT("The defense edge is gone"), Hero->IsGuardHeld());
+			Prepare();
+			Advance();
+			break;
+		case EStep::Parry:
+			if (Hero->CanCounter())
+			{
+				Test.TestTrue(TEXT("The instant window opens the counter"), true);
+				Test.TestTrue(TEXT("A parry freezes or staggers the attacker"),
+					Enemy->Combat->IsFrozen() || Enemy->Combat->IsStunned());
+				Advance();
+				break;
+			}
+			// Wait for the current swing to resolve before judging the press.
+			if (Enemy->Combat->IsBusy()) break;
+			if (++Tries > 6)
+			{
+				Test.AddError(FString::Printf(TEXT("Expected a parry: %s"), *Hero->DebugString()));
+				Gym->ResetGym();
+				return true;
+			}
+			// Jump to the frame before the active window and press in the same frame.
+			Prepare();
+			Punch(10.f);
+			Hero->ReleaseGuard();
+			Hero->SubmitGuard();
+			break;
+		case EStep::Counter:
+			if (!bOrdered)
+			{
+				Hero->SubmitCommand(EGhostCommand::Heavy);
+				bOrdered = true;
+			}
+			if (Hero->CurrentMove().ToString().Contains(TEXT("Counter")))
+			{
+				Test.TestTrue(TEXT("Heavy answers the parry with a counter"), true);
+				Test.TestFalse(TEXT("The counter consumes the window"), Hero->CanCounter());
+				Advance();
+				break;
+			}
+			if (Elapsed > 1.2)
+			{
+				Test.AddError(FString::Printf(TEXT("Expected a counter: %s"), *Hero->DebugString()));
+				Gym->ResetGym();
+				return true;
+			}
+			break;
+		case EStep::Finish:
+			if (Elapsed < .6) break;
+			Gym->ResetGym();
+			Enemy->SetPassive(false);
+			return true;
+		}
+		return false;
+	}
+
+private:
+	FAutomationTestBase& Test;
+	FString Map;
+	EStep Step = EStep::Setup;
+	double StepStart = 0;
+	int32 Tries = 0;
+	bool bOrdered = false;
+};
+}
+
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(FGhostGuardGymTest, "Ghost.Combat.Guard.Gym",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+void FGhostGuardGymTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
+{
+	for (const TCHAR* Name : {TEXT("Lvl_CombatGym")})
+	{
+		Names.Add(Name);
+		Commands.Add(FString(TEXT("/Game/Combat/Maps/")) + Name);
+	}
+}
+
+bool FGhostGuardGymTest::RunTest(const FString& Map)
+{
+	if (!AutomationOpenMap(Map)) return false;
+	ADD_LATENT_AUTOMATION_COMMAND(GhostGuardTests::FGymScenario(*this, Map));
 	return true;
 }
 

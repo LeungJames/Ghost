@@ -48,6 +48,10 @@ public:
 	FGhostGunFiredEvent OnGunFired;
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
+	/** Held defense. The press opens the parry edge, the release ends the stance. */
+	UFUNCTION(BlueprintCallable) void SubmitGuard();
+	UFUNCTION(BlueprintCallable) void ReleaseGuard();
+	UFUNCTION(BlueprintPure) bool IsGuardHeld() const { return bGuardDown; }
 	void RecordDirection(FVector2D Axis);
 	void ResetDirection();
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
@@ -136,6 +140,7 @@ private:
 	uint32 HeavyPress = 0, MovePress = 0, LaunchPress = 0;
 	bool bLaunchDown = false, bStandaloneLaunch = false;
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
+	bool bGuardDown = false;
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;
 	bool bOrbitDiveTarget = false;

@@ -278,7 +278,7 @@ void UGhostTrainingComponent::OnExchange(const FGhostExchange& Event)
 	if (Lesson == EGhostLesson::Clash && Event.bSuccess && Event.Result != EGhostRead::Clash && Event.Result != EGhostRead::Meet)
 	{
 		Attempt.bSuccess = false;
-		Reason = TEXT("本轮目标是拼刀，请按轻击或重击");
+		Reason = TEXT("本轮目标是格挡或弹反，请在接触前按 LB");
 	}
 	if (Lesson == EGhostLesson::Reflect && Event.Result != EGhostRead::Assist && Event.bSuccess)
 	{

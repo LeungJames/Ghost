@@ -69,6 +69,8 @@ namespace GhostFeedback
 	GHOST_API bool Lights();
 	GHOST_API bool Attached();
 	GHOST_API bool Audio();
+	/** Resolves an authored combat FX material, logging a warning when the asset is absent. */
+	GHOST_API UMaterialInterface* Material(const TCHAR* Name);
 	GHOST_API UMaterialInterface* Glass();
 	GHOST_API void PrepareSounds(TMap<FName,TObjectPtr<USoundBase>>& Bank);
 	GHOST_API void Sound(AActor* Owner, FName ID, FVector At, float Volume, float Pitch = 1.f);

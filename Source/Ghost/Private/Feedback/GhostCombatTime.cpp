@@ -2,6 +2,7 @@
 
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/WorldSettings.h"
@@ -19,6 +20,7 @@ void UGhostCombatTime::Clear()
 		auto* Settings = World ? World->GetWorldSettings() : nullptr;
 		if (Settings && Settings->TimeDilation == Applied) Settings->SetTimeDilation(Original);
 	}
+	if (auto* Audio = GetWorld() ? GetWorld()->GetSubsystem<UGhostCombatAudioBus>() : nullptr) Audio->EndSlowMotion();
 	bApplied = false;
 	Beat = EBeat::None;
 	Source.Reset();
@@ -51,10 +53,15 @@ void UGhostCombatTime::Apply()
 	auto* Settings = GetWorld()->GetWorldSettings();
 	Original = Settings->TimeDilation;
 	Applied = Settings->SetTimeDilation(Original * Factor);
-	// Audio time advances in real seconds, excluding pauses. Dodge is authored in game seconds.
-	Until = GetWorld()->GetAudioTimeSeconds() + (Beat == EBeat::Dodge
-		? Duration / FMath::Max(.01f, Settings->GetEffectiveTimeDilation()) : Duration);
+	// Audio time advances in real seconds, excluding pauses. Dodge is authored in game seconds,
+	// so both the beat and its duck must be stretched by the same dilation.
+	const float Span = Beat == EBeat::Dodge
+		? Duration / FMath::Max(.01f, Settings->GetEffectiveTimeDilation()) : Duration;
+	Until = GetWorld()->GetAudioTimeSeconds() + Span;
 	bApplied = true;
+	// Muffle the shared buses for the whole beat. Audio time still advances, so
+	// the same span used by the trailing pop keeps picture and mix in sync.
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Audio->DuckSlowMotion(Span);
 }
 
 void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float Scale, float Seconds)

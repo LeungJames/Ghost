@@ -2,6 +2,7 @@
 #include "Training/GhostTrainingComponent.h"
 #include "Training/GhostCombatRecorder.h"
 #include "Training/GhostGymGameMode.h"
+#include "Training/GhostGymHUD.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGrappleComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
@@ -11,6 +12,8 @@
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "Engine/World.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/PlayerController.h"
 
 namespace GhostLabUI
 {
@@ -121,26 +124,33 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 	{
 		const TCHAR* K[] = {TEXT("陪练行为"),TEXT("双方生命"),TEXT("起始距离"),TEXT("人物朝向"),TEXT("练习速度"),
 			TEXT("提示强度"),TEXT("快慢分支"),TEXT("成功后反击"),TEXT("无限燃刃"),TEXT("换人免冷却"),
-			TEXT("牵引免冷却"),TEXT("动作有效帧"),TEXT("判定轨迹"),TEXT("空战资源"),TEXT("固定招式")};
+			TEXT("牵引免冷却"),TEXT("动作有效帧"),TEXT("判定轨迹"),TEXT("空战资源"),TEXT("固定招式"),TEXT("训练界面")};
 		const TCHAR* Modes[] = {TEXT("自由对决"),TEXT("木桩"),TEXT("持续架刀"),TEXT("固定出招")};
 		const TCHAR* Pools[] = {TEXT("正常"),TEXT("无限"),TEXT("脱战回复")};
 		const TCHAR* Dist[] = {TEXT("1.5 m"),TEXT("3 m"),TEXT("5 m"),TEXT("8 m"),TEXT("10 m")};
 		const TCHAR* Angles[] = {TEXT("正面"),TEXT("侧面"),TEXT("背面")};
 		const TCHAR* Hints[] = {TEXT("入门"),TEXT("熟悉"),TEXT("实战"),TEXT("盲练")};
 		const TCHAR* Branches[] = {TEXT("快刀"),TEXT("慢刀"),TEXT("快慢随机"),TEXT("随机等待")};
+		const TCHAR* Huds[] = {TEXT("完整"),TEXT("精简"),TEXT("隐藏")};
 		auto Flag = [](bool b){ return b ? TEXT("开启") : TEXT("关闭"); };
+		const auto* Hud = [&]() -> const AGhostGymHUD*
+		{
+			const auto* PC = GetWorld()->GetFirstPlayerController();
+			return PC ? Cast<AGhostGymHUD>(PC->GetHUD()) : nullptr;
+		}();
+		const int32 HudMode = Hud ? int32(Hud->GetDisplayMode()) : 0;
 		const FString Values[] = {Modes[O.Mode],Pools[O.Health],Dist[O.Distance],Angles[O.Angle],
 			FString::Printf(TEXT("%d%%"),25*(O.Speed+1)),Hints[O.Hint],Branches[O.Variation],
 			O.bFullCombo ? TEXT("连段结束") : TEXT("3 秒"),Flag(O.bHeat),Flag(O.bParty),Flag(O.bChain),Flag(O.bFrames),
-			Flag(O.bTraces),Flag(O.bResources),Lab->DrillName(O.Drill)};
-		for (int32 I=0;I<15;++I)
+			Flag(O.bTraces),Flag(O.bResources),Lab->DrillName(O.Drill),Huds[FMath::Clamp(HudMode,0,2)]};
+		for (int32 I=0;I<16;++I)
 		{
 			const float X = I>=8 ? 660.f : 159.f, Y = 225.f+(I%8)*42;
 			if (I==Cursor) { Box(X,Y-18,460,36,Panel); Box(X,Y-18,3,36,Blue); }
 			Text(K[I],X+16,Y,15,Dim);
 			Text(Values[I],X+252,Y,16,I==Cursor ? Blue : White);
 		}
-		Text(TEXT("上下选择    左右修改    确认后应用"),676,519,14,Blue);
+		Text(TEXT("上下选择    左右修改    确认后应用"),676,559,14,Blue);
 	}
 	else
 	{

@@ -12,7 +12,7 @@ void UGhostGravityMarkComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	if (FApp::CanEverRender() && GetNetMode() != NM_DedicatedServer)
-		Glow = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow"));
+		Glow = GhostFeedback::Material(TEXT("M_ImpactGlow"));
 }
 
 void UGhostGravityMarkComponent::HideMark()

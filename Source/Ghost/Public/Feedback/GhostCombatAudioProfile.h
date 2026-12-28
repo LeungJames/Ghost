@@ -6,6 +6,9 @@
 
 class USoundBase;
 class USoundAttenuation;
+class USoundClass;
+class USoundMix;
+class USoundSubmix;
 
 UENUM(BlueprintType)
 enum class EGhostFoley : uint8
@@ -32,6 +35,19 @@ class GHOST_API UGhostCombatAudioProfile : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere) TMap<EGhostFoley, FGhostFoleyLayer> Layers;
 	UPROPERTY(EditAnywhere) TObjectPtr<USoundAttenuation> Attenuation;
+	// Bus tree created by Ghost.BuildCombatAudioBus. Combat and Foley route their
+	// one-shots here so slow motion and finishers can duck them together.
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundClass> MasterClass;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundClass> CombatClass;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundClass> FoleyClass;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundClass> AmbienceClass;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundSubmix> MasterBus;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundSubmix> CombatBus;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundSubmix> FoleyBus;
+	UPROPERTY(EditAnywhere, Category=Bus) TObjectPtr<USoundSubmix> AmbienceBus;
+	UPROPERTY(EditAnywhere, Category=Ducking) TObjectPtr<USoundMix> AccentDuck;
+	UPROPERTY(EditAnywhere, Category=Ducking) TObjectPtr<USoundMix> SlowMotionDuck;
+	UPROPERTY(EditAnywhere, Category=Ducking) TObjectPtr<USoundMix> ExecutionDuck;
 	UPROPERTY(EditAnywhere, meta=(ClampMin="0", ClampMax="2")) float Gain = 1.f;
 	UPROPERTY(EditAnywhere, meta=(ClampMin="0", ClampMax="1")) float OriginalImpactGain = .68f;
 	UPROPERTY(EditAnywhere, meta=(ClampMin="0", ClampMax="1")) float SecondaryGain = .22f;

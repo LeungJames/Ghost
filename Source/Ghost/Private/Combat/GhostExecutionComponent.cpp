@@ -13,6 +13,7 @@
 #include "Engine/World.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostCombatTime.h"
+#include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostHitFlashComponent.h"
 #include "Feedback/GhostRivalVisualComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
@@ -141,6 +142,8 @@ bool UGhostExecutionComponent::TryExecute()
 	Frame = 0.f;
 	bKilled = false;
 	bExecuting = true;
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>())
+		Audio->DuckExecution(Scene.LastFrame/FMath::Max(1.f,30.f*Scene.PlayRate)+.2f);
 	Hero->Tags.AddUnique(GhostExecutions::Claimed);
 	Target->Tags.AddUnique(GhostExecutions::Claimed);
 	TakeControl(Lead,*Hero,*Target);
@@ -313,6 +316,9 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 {
 	if (!bExecuting) return;
 	auto* Target = Other.Body.Get();
+	// The bus holds its duck until this call. Ending explicitly on both paths keeps
+	// the mix from outliving the scene when the estimated duration runs short.
+	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>()) Audio->EndExecution();
 	if (bCompleted)
 	{
 		LastPlayed = Scene.ID;

@@ -135,6 +135,8 @@ bool UGhostPartyComponent::TrySwitch()
 	ChooseSide();
 	if (GetNetMode() != NM_DedicatedServer) Outgoing.Pose.Capture(*Hero);
 	if (Orbit) Orbit->LeaveFighter();
+	// The incoming fighter never inherits the outgoing stance.
+	Combat->ReleaseGuard();
 	ReleaseMove();
 	if (Combat->ResetSerial != Serial || Combat->IsStunned())
 	{

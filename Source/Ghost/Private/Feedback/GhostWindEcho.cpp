@@ -15,9 +15,9 @@
 void FGhostWindEcho::Prepare(AGhostCharacter& Hero)
 {
 	if (!FApp::CanEverRender() || Surface) return;
-	auto* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_GhostErosion.M_GhostErosion"));
-	auto* Ink = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_KatanaSlash.M_KatanaSlash"));
-	auto* Glow = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Combat/FX/Materials/M_ImpactGlow.M_ImpactGlow"));
+	auto* Base = GhostFeedback::Material(TEXT("M_GhostErosion"));
+	auto* Ink = GhostFeedback::Material(TEXT("M_KatanaSlash"));
+	auto* Glow = GhostFeedback::Material(TEXT("M_ImpactGlow"));
 	if (!Base || !Ink || !Glow) return;
 	Skin = UMaterialInstanceDynamic::Create(Base,&Hero);
 	Surface = NewObject<UProceduralMeshComponent>(&Hero,NAME_None,RF_Transient);
