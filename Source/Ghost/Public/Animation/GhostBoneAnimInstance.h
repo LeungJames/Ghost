@@ -5,6 +5,7 @@
 #include "GhostBoneAnimInstance.generated.h"
 
 class UGhostBoneImpactComponent;
+class UGhostGuardReactionComponent;
 
 /** Parent of the pass-through post-process graph. The main AnimBP owns all gameplay animation. */
 UCLASS(Transient, Blueprintable)
@@ -20,5 +21,6 @@ private:
 	friend struct FGhostBoneAnimProxy;
 	friend class UGhostBoneImpactComponent;
 	UPROPERTY(Transient) TObjectPtr<UGhostBoneImpactComponent> Impact;
+	UPROPERTY(Transient) TObjectPtr<UGhostGuardReactionComponent> GuardReaction;
 	TMap<FName, FTransform> BeforeImpact;
 };

@@ -21,6 +21,7 @@
 #include "Ghost/Ghost.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGuardComponent.h"
+#include "Animation/GhostGuardReactionComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostGrappleComponent.h"
@@ -66,6 +67,7 @@ AGhostCharacter::AGhostCharacter()
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
 	Guard = CreateDefaultSubobject<UGhostGuardComponent>(TEXT("Guard"));
 	// The hero holds a stance instead of playing a guard move. A break only staggers.
+	CreateDefaultSubobject<UGhostGuardReactionComponent>(TEXT("GuardReaction"));
 	Guard->BreakMove = NAME_None;
 	Guard->BreakSeconds = 1.f;
 	CreateDefaultSubobject<UGhostExecutionComponent>(TEXT("Execution"));

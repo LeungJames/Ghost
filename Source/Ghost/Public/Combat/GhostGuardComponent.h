@@ -62,7 +62,13 @@ private:
 	/** The raise unsheathed the blade, so the matching release owns the sheathe. */
 	bool bDrewBlade = false;
 	uint32 StanceId = 0;
-	bool bBraced = false;
+	bool bBraced = false, bBreakDrawn = false;
+	FVector Recoil = FVector::ZeroVector;
+	double LastBlock = -1., SlideStart = 0., SlideEnd = 0.;
+	float SlideBudget = 0.f;
+	void Slide(const FGhostGuardResult& Result);
+	void UpdateSlide();
+	void EndBreakPose();
 	void Present(FGhostGuardResult& Result, const FGhostHitWindow& Hit, FVector Toward);
 	bool Faces(FVector Toward) const;
 	void Absorb(float Amount, bool bLeft);

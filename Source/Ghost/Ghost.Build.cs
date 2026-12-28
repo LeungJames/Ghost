@@ -8,7 +8,7 @@ public class Ghost : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PrivateDependencyModuleNames.Add("RenderCore");
+		PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "AnimationCore" });
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
 			"CoreUObject",

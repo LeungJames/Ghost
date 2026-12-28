@@ -1,6 +1,7 @@
 #include "Combat/GhostGuardComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
@@ -29,6 +30,10 @@ void UGhostGuardComponent::BeginPlay()
 
 void UGhostGuardComponent::Reset()
 {
+	EndBreakPose();
+	++StanceId;
+	SlideBudget = 0.f;
+	LastBlock = -1.;
 	Posture = 100.f;
 	bBroken = false;
 	PressuredAt = -10.;
@@ -99,6 +104,9 @@ void UGhostGuardComponent::Lower()
 {
 	if (!bHolding) return;
 	bHolding = false;
+	++StanceId;
+	Recoil = FVector::ZeroVector;
+	bBraced = false;
 	if (Stance)
 	{
 		if (auto* Character = GetOwner<ACharacter>(); Character && Character->GetMesh())
@@ -141,6 +149,11 @@ void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
 	Combat->Movement->StopMovementImmediately();
 	Combat->StunRemaining = BreakSeconds;
 	// A broken guard only staggers the hero. Only enemies enter a break reaction and execution.
+	if (bPlayer)
+	{
+		bBreakDrawn = !Combat->bDrawn;
+		if (bBreakDrawn) Combat->SetDrawn(true);
+	}
 	if (!bPlayer && !BreakMove.IsNone()) Combat->TryStartMove(BreakMove);
 	OnBroken.Broadcast();
 }
@@ -150,6 +163,7 @@ void UGhostGuardComponent::Present(FGhostGuardResult& Result, const FGhostHitWin
 	Result.PushDirection = -Toward.GetSafeNormal2D();
 	const auto* Profile = Feedback ? Feedback.Get() : GetDefault<UGhostGuardFeedbackProfile>();
 	Profile->Configure(Result,Hit,Combat->CurrentSet());
+	if (Result.Outcome == EGhostGuardOutcome::Block) Slide(Result);
 	OnGuardImpact.Broadcast(Result);
 }
 
@@ -217,6 +231,45 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 	return true;
 }
 
+void UGhostGuardComponent::EndBreakPose()
+{
+	if (bBreakDrawn && Combat && !Combat->Active) Combat->SetDrawn(false);
+	bBreakDrawn = false;
+}
+
+void UGhostGuardComponent::Slide(const FGhostGuardResult& Result)
+{
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	if (Now - LastBlock >= .3) SlideBudget = 75.f;
+	LastBlock = Now;
+	// Reserve the full requested path even if an obstacle stops travel. Opposite
+	// impulses may cancel, but cannot fund further movement in the same volley.
+	const float Distance = FMath::Clamp(Result.Tuning.Slide, 0.f, SlideBudget);
+	SlideBudget -= Distance;
+	if (Distance <= 0.f) return;
+	Recoil += Result.PushDirection * Distance;
+	SlideStart = Now;
+	SlideEnd = Now + FMath::Max(.01f, Result.Tuning.Seconds);
+	bBraced = false;
+}
+
+void UGhostGuardComponent::UpdateSlide()
+{
+	if (Recoil.IsNearlyZero()) return;
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	const double Duration = SlideEnd - SlideStart;
+	const double Remaining = Duration > 0. ? FMath::Clamp((SlideEnd-Now)/Duration,0.,1.) : 0.;
+	const FVector Step = Recoil * (1.-Remaining*Remaining);
+	if (!UGhostApproachComponent::SafeStep(*Combat->Character,Step,true))
+	{
+		bBraced = true;
+		Recoil = FVector::ZeroVector;
+		return;
+	}
+	Recoil -= Step;
+	SlideStart = Now;
+}
+
 void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta,Type,Tick);
@@ -224,6 +277,9 @@ void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 	// A swap, a stun or an interrupted action cannot keep the raised pose.
 	if (bHolding && (Combat->IsStunned() || Combat->IsFrozen() || Combat->Active ||
 		Combat->Movement->IsFalling() || StanceSet.Get() != Combat->CurrentSet())) Lower();
+	if (bHolding && (UGhostExecutionComponent::Occupied(GetOwner()) || Combat->Health->IsDead())) Lower();
+	if (bHolding) UpdateSlide();
+	if (bBreakDrawn && (Combat->Active || Combat->Health->IsDead() || !Combat->IsStunned())) EndBreakPose();
 	if (Posture>=100.f || Combat->IsStunned() || Combat->IsFrozen() || Combat->Movement->IsFalling() ||
 		UGhostExecutionComponent::Occupied(GetOwner())) return;
 	if (bBroken)

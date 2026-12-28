@@ -1,0 +1,129 @@
+#include "Animation/GhostGuardReactionComponent.h"
+#include "Animation/AnimSequence.h"
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
+#include "GameFramework/Character.h"
+#include "UObject/ConstructorHelpers.h"
+
+UGhostGuardReactionComponent::UGhostGuardReactionComponent()
+{
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Hit(TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_Hit_Seq"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Broken(TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_Hit_Break_Seq"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Side(TEXT("/Game/AnimationPacks/MartialArtsFightGame/Animations/Volume2/Side_Block_Break"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Frank(TEXT("/Game/AnimationPacks/Frank_RPG_2Handed/Animations/Frank_RPG_2Hand_Block_in_Place"));
+	BladeHit = Hit.Object;
+	BladeBreak = Broken.Object;
+	FistBreak = Side.Object;
+	AxeBlock = Frank.Object;
+}
+
+void UGhostGuardReactionComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>();
+	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
+	if (Guard) Guard->OnGuardImpact.AddUObject(this, &UGhostGuardReactionComponent::OnImpact);
+	if (Combat) Combat->OnReceivedHit.AddDynamic(this, &UGhostGuardReactionComponent::OnHit);
+}
+
+void UGhostGuardReactionComponent::EndPlay(EEndPlayReason::Type Reason)
+{
+	if (Guard) Guard->OnGuardImpact.RemoveAll(this);
+	if (Combat) Combat->OnReceivedHit.RemoveDynamic(this, &UGhostGuardReactionComponent::OnHit);
+	Duration = 0.f;
+	Super::EndPlay(Reason);
+}
+
+void UGhostGuardReactionComponent::OnHit(AActor* Attacker, float Damage)
+{
+	// A real hit can interrupt a break before posture recovers.
+	Duration = 0.f;
+}
+
+void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
+{
+	// The perfect parry already has an exclusive, frozen brace pose.
+	Duration = 0.f;
+	if (Result.Outcome != EGhostGuardOutcome::Block && Result.Outcome != EGhostGuardOutcome::Break) return;
+	bBreak = Result.Outcome == EGhostGuardOutcome::Break;
+	Serial = Guard->StanceSerial();
+	Start = GetWorld()->GetAudioTimeSeconds();
+	Duration = bBreak ? FMath::Min(1.f, Guard->BreakSeconds) : Result.Tuning.Seconds;
+	Pose = {};
+	Pose.Away = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER, -GetOwner()->GetActorForwardVector());
+	const float Power = bBreak ? 1.4f : FMath::GetMappedRangeValueClamped(
+		FVector2f(5.f, 50.f), FVector2f(.25f, 1.f), Result.Tuning.Slide);
+	Pose.Lean = 12.f * Power;
+	Pose.Twist = (Result.bLeft ? -7.f : 7.f) * Power;
+	if (bBreak || Result.IsHeavy())
+	{
+		Pose.Drop = 6.f * Power;
+		Pose.Step = 10.f * Power;
+	}
+
+	using Grip = EGhostGuardStyle;
+	switch (Result.Style)
+	{
+	case Grip::Katana:
+	case Grip::Ember:
+		Pose.Clip = bBreak ? BladeBreak.Get() : BladeHit.Get();
+		Pose.ClipWeight = bBreak ? 1.f : .24f + .52f * Power;
+		break;
+	case Grip::Axe:
+		// Keep both hands on Frank's shaft. The entire upper body takes the blow.
+		Pose.Clip = AxeBlock.Get();
+		Pose.ClipWeight = .95f;
+		break;
+	case Grip::Fist:
+		if (bBreak)
+		{
+			Pose.Clip = FistBreak.Get();
+			Pose.ClipWeight = 1.f;
+		}
+		else Pose.Arm = 13.f * Power;
+		break;
+	default:
+		// Preserve the mage's individual guard grips. Absorb through wrist and elbows.
+		Pose.Arm = (bBreak ? -17.f : 7.f) * Power;
+		Pose.Wrist = (Result.Style == Grip::Staff ? 5.f : 9.f) * Power;
+		break;
+	}
+}
+
+bool UGhostGuardReactionComponent::Sample(FGhostGuardPose& Out)
+{
+	if (Duration <= 0.f || !Guard || !Combat) return false;
+	const float T = float((GetWorld()->GetAudioTimeSeconds() - Start) / Duration);
+	auto* Owner = GetOwner<ACharacter>();
+	if (T < 0.f || T >= 1.f || Serial != Guard->StanceSerial() || !Owner || !Owner->GetMesh() ||
+		(bBreak ? !Guard->IsBroken() : !Guard->IsHolding() || Combat->IsBusy()))
+	{
+		Duration = 0.f;
+		return false;
+	}
+	Out = Pose;
+	Out.Away = Owner->GetMesh()->GetComponentQuat().UnrotateVector(Pose.Away);
+	const float Pulse = bBreak ? FMath::Min(1.f, T * 10.f) * (1.f - FMath::SmoothStep(.15f,.68f,T))
+		: (.4f + .6f * FMath::SmoothStep(0.f,.22f,T)) * (1.f - FMath::SmoothStep(.28f,1.f,T));
+	const float Brace = Guard->IsBraced() ? 1.3f : 1.f;
+	Out.Lean *= Pulse * Brace;
+	Out.Twist *= Pulse;
+	Out.Arm *= Pulse * Brace;
+	Out.Wrist *= Pulse;
+	Out.StepPhase = bBreak ? FMath::Min(1.f, T * 2.8f) : T;
+	Out.Drop *= FMath::Sin(PI * Out.StepPhase);
+	if (Guard->IsBraced()) Out.Step *= .45f;
+	if (Pose.Clip)
+	{
+		// Sample only the impact portion of a regular block. Breaks use the full clip.
+		const float Length = Pose.Clip->GetPlayLength();
+		const bool bAxe = Pose.Clip == AxeBlock.Get();
+		Out.ClipTime = bBreak && !bAxe ? Length * T :
+			FMath::Min(Length, bAxe ? (.167f + .22f * T) : (.045f + .29f * T));
+		Out.ClipWeight *= bBreak ? FMath::SmoothStep(0.f,.065f,T) * (1.f - FMath::SmoothStep(.8f,1.f,T)) : Pulse;
+	}
+	return true;
+}
