@@ -129,6 +129,8 @@ void UGhostCombatComponent::SubmitGuard()
 	// timestamp behind. Both are only meaningful while the guard is actually up.
 	Guard->Press();
 	if (!Guard->IsHolding()) return;
+	// A successful parry spends its edge, not the next distinct raise.
+	bClashed = false;
 	bGuardDown = true;
 	// Only the defense button may arm the instant clash window.
 	GuardPressedAt = GetWorld()->GetAudioTimeSeconds();

@@ -76,6 +76,7 @@ void UGhostGuardComponent::Raise()
 	if (Combat->IsStunned() || Combat->IsFrozen() || Combat->Active ||
 		Combat->Movement->IsFalling() || UGhostExecutionComponent::Occupied(GetOwner())) return;
 	bHolding = true;
+	++StanceId;
 	StanceSet = Combat->CurrentSet();
 	auto* Mesh = GetOwner<ACharacter>() ? GetOwner<ACharacter>()->GetMesh() : nullptr;
 	auto* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
@@ -144,7 +145,26 @@ void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
 	OnBroken.Broadcast();
 }
 
-bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction)
+void UGhostGuardComponent::Present(FGhostGuardResult& Result, const FGhostHitWindow& Hit, FVector Toward)
+{
+	Result.PushDirection = -Toward.GetSafeNormal2D();
+	const auto* Profile = Feedback ? Feedback.Get() : GetDefault<UGhostGuardFeedbackProfile>();
+	Profile->Configure(Result,Hit,Combat->CurrentSet());
+	OnGuardImpact.Broadcast(Result);
+}
+
+void UGhostGuardComponent::Parry(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bLeft, bool bShatter)
+{
+	FGhostGuardResult Result;
+	Result.Contact = Contact;
+	Result.Outcome = EGhostGuardOutcome::Parry;
+	Result.bLeft = bLeft;
+	Result.bShatter = bShatter;
+	Result.PostureBefore = Result.PostureAfter = Posture;
+	Present(Result, Hit, Contact.Attacker->GetActorLocation()-GetOwner()->GetActorLocation());
+}
+
+bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction, FGhostGuardResult* Out)
 {
 	if (!IsGuarding(Fraction) || !Contact.Attacker) return false;
 	using H = EGhostHitShape;
@@ -172,11 +192,28 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 		Chip.HitStop = 0.f;
 		const uint32 Serial = Combat->ResetSerial;
 		Combat->ResolveDamage(Contact.Attacker,Chip,&Contact);
-		if (Serial != Combat->ResetSerial || Combat->Health->IsDead()) return true;
+		if (Serial != Combat->ResetSerial || Combat->Health->IsDead())
+		{
+			if (Out) Out->Outcome = EGhostGuardOutcome::Lethal;
+			return true;
+		}
 	}
 	else if (Cue.Weapon == W::Fist) Cost = Cue.bCharged ? 75.f : bHeavy ? 38.f : 12.f;
 	else if (Cue.Weapon == W::Axe) Cost = Cue.bCharged ? 100.f : bHeavy ? 48.f : 24.f;
-	Absorb(Cost,(Contact.ImpactPoint-GetOwner()->GetActorLocation()).Dot(GetOwner()->GetActorRightVector()) < 0.);
+	const bool bLeft = (Contact.ImpactPoint-GetOwner()->GetActorLocation()).Dot(GetOwner()->GetActorRightVector()) < 0.;
+	const float Before = Posture;
+	Absorb(Cost,bLeft);
+	if (bPlayer)
+	{
+		FGhostGuardResult Result;
+		Result.Contact = Contact;
+		Result.Outcome = bBroken ? EGhostGuardOutcome::Break : EGhostGuardOutcome::Block;
+		Result.bLeft = bLeft;
+		Result.PostureBefore = Before;
+		Result.PostureAfter = Posture;
+		Present(Result,Hit,Toward);
+		if (Out) *Out = Result;
+	}
 	return true;
 }
 

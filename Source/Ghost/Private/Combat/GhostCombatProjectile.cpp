@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatProjectile.h"
 #include "Training/GhostCombatRecorder.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Combat/GhostGravityMarkComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 
@@ -194,10 +195,10 @@ bool AGhostCombatProjectile::Strike(ACharacter* Other, FVector Point, float Frac
 		}
 	}
 	const uint32 SourceReset = Source->ResetSerial, VictimReset = Victim->ResetSerial;
-	const bool bApplied = Source->ApplyHit(C, Hit, Serial, bFirst, false, Fraction);
+	FGhostGuardResult Guard;
+	const bool bApplied = Source->ApplyHit(C, Hit, Serial, bFirst, false, Fraction, &Guard);
 	if (!bPlayer && SourceReset==Source->ResetSerial && VictimReset==Victim->ResetSerial)
-		UGhostCombatRecorder::Resolve(*Source,Serial,Window,State==EState::Flying ? Fraction : 1.f,
-			bApplied ? EGhostRead::Hit : EGhostRead::Evade);
+		UGhostCombatRecorder::Contact(*Source,Serial,Window,State==EState::Flying ? Fraction : 1.f,bApplied,Guard);
 	if (!bApplied) return false;
 	// A hit subscriber can reset the encounter while ApplyHit broadcasts.
 	if (!IsValid(this) || !IsValid(Source) || !IsValid(Victim) ||

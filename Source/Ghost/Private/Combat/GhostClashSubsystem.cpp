@@ -184,9 +184,10 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 			continue;
 		}
 		const uint32 Attack = Source->AttackSerial;
-		const bool bApplied = Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time);
+		FGhostGuardResult Guard;
+		const bool bApplied = Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time, &Guard);
 		if (Victim->ResetSerial == Event.ResetSerial)
-			UGhostCombatRecorder::Resolve(*Source,Attack,HitIndex,Event.Time,bApplied ? EGhostRead::Hit : EGhostRead::Evade);
+			UGhostCombatRecorder::Contact(*Source,Attack,HitIndex,Event.Time,bApplied,Guard);
 		if (bApplied && LiveMove(Event.Move))
 		{
 			Source->Trace->MarkResolved(HitIndex, Victim->Character);
@@ -213,7 +214,8 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	ResetDirection();
 	// A successful parry ends the held stance. The pose below replaces it for the hit stop.
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Release();
-	const bool bBlue = Enemy.Active->Hits[Contact.HitIndex].Threat == EGhostThreatType::Blue;
+	const FGhostHitWindow Incoming = Enemy.Active->Hits[Contact.HitIndex];
+	const bool bBlue = Incoming.Threat == EGhostThreatType::Blue;
 	const auto Settings = CurrentSet()->PerfectClash;
 	GuardPressedAt = -1.;
 	bClashed = true;
@@ -263,7 +265,11 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 			}
 		}
 	}
+	const bool bShatter = bHadArmor && Enemy.Poise->IsBroken();
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
-		Time->Clash(*this, bHadArmor && Enemy.Poise->IsBroken());
+		Time->Clash(*this, bShatter);
+	if (Window == FGhostThreat::InstantGuard)
+		if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
+			Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);
 	OnPerfectClash.Broadcast(Contact);
 }

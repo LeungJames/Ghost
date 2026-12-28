@@ -1,4 +1,5 @@
 #include "Training/GhostCombatRecorder.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
@@ -37,7 +38,7 @@ void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldo
 	if (Edges.Num()>=512) Edges.RemoveAt(0,1,EAllowShrinking::No);
 	Edges.Add({Key,Now,GFrameCounter,bEligible,bHeld,Cooldown});
 	// Only annotate an already settled, unanswered contact. Never submit a command here.
-	if (Exchanges.IsEmpty() || (Key!="X" && Key!="Y" && Key!="E" && Key!="LB")) return;
+	if (Exchanges.IsEmpty() || (Key!="E" && Key!="LB")) return;
 	auto& E = Exchanges.Last();
 	if (E.At < ResetAt || E.Result!=EGhostRead::Hit || E.bHasEdge || E.LimitMs<=0.f ||
 		Now <= E.At || Now-E.At>.2 || !E.bAcceptLatePress || (E.bProjectile && Key!="E")) return;
@@ -45,7 +46,7 @@ void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldo
 	E.Response = Key;
 	E.ErrorMs = float((Now-E.At)*1000.);
 	E.LeadMs = -E.ErrorMs;
-	E.Reason = FString::Printf(TEXT("%s过晚 %.0f ms"),Key=="E" ? TEXT("换人") : Key=="LB" ? TEXT("格挡") : TEXT("拼刀"), E.ErrorMs);
+	E.Reason = FString::Printf(TEXT("%s过晚 %.0f ms"),Key=="E" ? TEXT("换人") : TEXT("格挡"), E.ErrorMs);
 }
 
 void UGhostCombatRecorder::BeginAttack(UGhostCombatComponent& Enemy)
@@ -80,8 +81,19 @@ void UGhostCombatRecorder::EndAttack(UGhostCombatComponent& Enemy)
 	Resolve(Enemy,Enemy.AttackSerial,Enemy.Active->Hits.Num()-1,1.f,EGhostRead::Miss);
 }
 
+void UGhostCombatRecorder::Contact(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
+	bool bApplied,const FGhostGuardResult& Guard)
+{
+	using O = EGhostGuardOutcome;
+	EGhostRead Outcome = bApplied ? EGhostRead::Hit : EGhostRead::Evade;
+	if (Guard.Outcome == O::Block) Outcome = EGhostRead::Block;
+	else if (Guard.Outcome == O::Break) Outcome = EGhostRead::Break;
+	else if (Guard.Outcome == O::Lethal) Outcome = EGhostRead::Hit;
+	Resolve(Enemy,Serial,Window,Fraction,Outcome,0.f,0.f,Guard.PostureBefore-Guard.PostureAfter);
+}
+
 void UGhostCombatRecorder::Resolve(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
-	EGhostRead Outcome,float ForecastSeconds,float DodgeLimit)
+	EGhostRead Outcome,float ForecastSeconds,float DodgeLimit,float PostureSpent)
 {
 	auto* Recorder = Find(Enemy);
 	if (!Recorder) return;
@@ -93,10 +105,10 @@ void UGhostCombatRecorder::Resolve(UGhostCombatComponent& Enemy,uint32 Serial,in
 	if (Outcome==EGhostRead::Miss) Recorder->FinishEvades(*A,true);
 	if (A->Spent.Contains(Window) || (Outcome==EGhostRead::Miss && !A->Spent.IsEmpty()) ||
 		(Outcome==EGhostRead::Evade && A->PendingEvades.Contains(Window))) return;
-	Recorder->Record(*A,Window,Fraction,Outcome,ForecastSeconds,DodgeLimit);
+	Recorder->Record(*A,Window,Fraction,Outcome,ForecastSeconds,DodgeLimit,PostureSpent);
 }
 
-void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit)
+void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit,float PostureSpent)
 {
 	const auto* Move = Attack.Set.IsValid() ? Attack.Set->Find(Attack.Setup.Move) : nullptr;
 	if (!Attack.Enemy.IsValid() || !Move || !Move->Hits.IsValidIndex(Window)) return;
@@ -107,6 +119,8 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	E.Window = Window;
 	E.At = Now-Tail;
 	E.Result = Outcome;
+	E.PostureSpent = PostureSpent;
+	const bool bGuard = Outcome==EGhostRead::Block || Outcome==EGhostRead::Break;
 	E.bSuccess = Outcome==EGhostRead::Dodge || Outcome==EGhostRead::Clash || Outcome==EGhostRead::Meet || Outcome==EGhostRead::Assist;
 	// Reconstruct the same fractional pose used by GuardWindow. Project the
 	// authored span at the pre-impact rate, excluding subsequent hit stop.
@@ -144,11 +158,13 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	const bool bBlue = Hit.Threat==EGhostThreatType::Blue;
 	const bool bMelee = FGhostThreat::CanClash(Hit);
 	const int32 Last = Edges.FindLastByPredicate([&](const auto& P){
-		const bool bKey = P.Key=="X" || P.Key=="Y" || P.Key=="E" || P.Key=="SHIFT" || P.Key=="LB";
+		if (Outcome==EGhostRead::Meet || bGuard)
+			return P.Key=="LB" && P.bEligible && P.At>=ResetAt && Now-P.At<.75;
+		const bool bKey = P.Key=="E" || P.Key=="SHIFT" || P.Key=="LB";
 		if (!bKey || P.At<ResetAt || Now-P.At>.75 || P.At<Attack.Start-.15) return false;
 		if (Outcome==EGhostRead::Assist) return P.Key=="E";
 		if (Outcome==EGhostRead::Dodge) return P.Key=="SHIFT";
-		if (Outcome==EGhostRead::Meet) return P.Key=="X" || P.Key=="Y" || P.Key=="LB";
+
 		return true;
 	});
 	const auto* Press = Last == INDEX_NONE ? nullptr : &Edges[Last];
@@ -160,9 +176,21 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		if (Press->Frame==GFrameCounter && (Press->Key=="X" || Press->Key=="Y" || Press->Key=="LB")) E.LeadMs = 0.f;
 	}
 	E.bProjectile = bBolt;
-	E.bAcceptLatePress = !Press && (bMelee || bBolt);
+	E.bAcceptLatePress = Outcome==EGhostRead::Hit && !Press && (bMelee || bBolt);
 	if (bMelee || bBolt) E.LimitMs = FGhostThreat::InstantSeconds*1000.f;
 	if (Outcome==EGhostRead::Miss) E.Reason = TEXT("挥空 · 未发生有效接触");
+	else if (bGuard)
+	{
+		E.Reason = FString::Printf(TEXT("%s · 架势 -%.0f"),Outcome==EGhostRead::Break ?
+			TEXT("架势破防") : TEXT("普通格挡"),PostureSpent);
+		if (bMelee && E.Facing>60.01f) E.Reason += FString::Printf(TEXT(" · 朝向 %.0f°"),E.Facing);
+		else if (bMelee && Press && E.LeadMs > E.LimitMs)
+		{
+			E.ErrorMs = E.LimitMs-E.LeadMs;
+			E.bTimed = true;
+			E.Reason += FString::Printf(TEXT(" · 弹反过早 %.0f ms"),-E.ErrorMs);
+		}
+	}
 	else if (Outcome==EGhostRead::Evade) E.Reason = TEXT("普通闪避 · 未触发完美防御");
 	else if (Outcome==EGhostRead::Dodge)
 	{
@@ -176,7 +204,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	{
 		E.bTimed = E.bHasEdge;
 		E.Reason = Outcome==EGhostRead::Assist ? TEXT("完美换人") :
-			E.Response=="LB" ? TEXT("瞬间弹反") : TEXT("瞬时拼刀");
+			TEXT("完美弹反");
 		if (E.bTimed) E.Reason += FString::Printf(TEXT(" · 提前 %.0f ms"),E.LeadMs);
 	}
 	else if (bRed) E.Reason = TEXT("红光 · 需要完美闪避");
@@ -194,7 +222,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		E.ErrorMs = E.LimitMs-E.LeadMs;
 		E.bTimed = true;
 		E.Reason = FString::Printf(TEXT("%s过早 %.0f ms"),E.Response=="E" ? TEXT("换人") :
-			E.Response=="LB" ? TEXT("格挡") : TEXT("拼刀"),-E.ErrorMs);
+			TEXT("格挡"),-E.ErrorMs);
 	}
 	else E.Reason = TEXT("接触时防御未生效");
 	// Melee can stay live after grazing an invulnerable capsule. A subsequent

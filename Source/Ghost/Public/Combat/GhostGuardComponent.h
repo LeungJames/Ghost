@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
 #include "GhostGuardComponent.generated.h"
 
 class ACharacter;
@@ -10,6 +11,7 @@ class UGhostMoveSetDataAsset;
 class UAnimMontage;
 struct FGhostHitWindow;
 struct FGhostHitContext;
+DECLARE_MULTICAST_DELEGATE_OneParam(FGhostGuardImpactEvent, const FGhostGuardResult&);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostBlockEvent, bool);
 
 /** An active, directional stance. Has no effect on juggling or body mass. */
@@ -27,6 +29,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Guard) float BreakSeconds = 1.65f;
 	UPROPERTY(EditDefaultsOnly, Category=Guard) float RecoveryDelay = 2.5f;
 	UPROPERTY(EditDefaultsOnly, Category=Guard) float RecoveryPerSecond = 25.f;
+	UPROPERTY(EditDefaultsOnly, Category=Guard) TObjectPtr<UGhostGuardFeedbackProfile> Feedback;
+	FGhostGuardImpactEvent OnGuardImpact;
 	FGhostBlockEvent OnBlocked;
 	FSimpleMulticastDelegate OnBroken;
 	bool IsGuarding(float Fraction = 1.f) const;
@@ -35,7 +39,10 @@ public:
 	bool CanExecute() const;
 	float GetRatio() const { return Posture * .01f; }
 	float GetPosture() const { return Posture; }
-	bool Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction);
+	bool Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction, FGhostGuardResult* Out = nullptr);
+	void Parry(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bLeft, bool bShatter);
+	uint32 StanceSerial() const { return StanceId; }
+	bool IsBraced() const { return bBraced; }
 	void Expose(float Seconds);
 	void Reset();
 	/** Player input: raise the stance. The parry edge itself lives on the combat component. */
@@ -54,6 +61,9 @@ private:
 	bool bBroken = false, bHolding = false, bPlayer = false;
 	/** The raise unsheathed the blade, so the matching release owns the sheathe. */
 	bool bDrewBlade = false;
+	uint32 StanceId = 0;
+	bool bBraced = false;
+	void Present(FGhostGuardResult& Result, const FGhostHitWindow& Hit, FVector Toward);
 	bool Faces(FVector Toward) const;
 	void Absorb(float Amount, bool bLeft);
 	void Raise();

@@ -6,13 +6,15 @@
 
 class AGhostEnemyCharacter;
 class UGhostCombatComponent;
+struct FGhostGuardResult;
 
-enum class EGhostRead : uint8 { Hit, Clash, Meet, Dodge, Assist, Miss, Evade };
+enum class EGhostRead : uint8 { Hit, Clash, Meet, Dodge, Assist, Miss, Evade, Block, Break };
 struct GHOST_API FGhostExchange
 {
 	FName Move;
 	int32 Window = INDEX_NONE;
 	float Distance = 0.f, Angle = 0.f;
+	float PostureSpent = 0.f;
 	float ErrorMs = 0.f;
 	bool bTimed = false, bSuccess = false;
 	FString Reason;
@@ -53,8 +55,10 @@ public:
 	void ResetInputs();
 	static void BeginAttack(UGhostCombatComponent& Enemy);
 	static void EndAttack(UGhostCombatComponent& Enemy);
+	static void Contact(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
+		bool bApplied,const FGhostGuardResult& Guard);
 	static void Resolve(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
-		EGhostRead Outcome,float ForecastSeconds=0.f,float DodgeLimit=0.f);
+		EGhostRead Outcome,float ForecastSeconds=0.f,float DodgeLimit=0.f,float PostureSpent=0.f);
 protected:
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
 private:
@@ -75,5 +79,5 @@ private:
 	static UGhostCombatRecorder* Find(UGhostCombatComponent& Enemy);
 	void Publish(const FGhostExchange& Exchange);
 	void FinishEvades(FAttack& Attack, bool bForce);
-	void Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit);
+	void Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit,float PostureSpent);
 };
