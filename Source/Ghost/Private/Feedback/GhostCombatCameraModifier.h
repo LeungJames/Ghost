@@ -8,8 +8,10 @@
 class AGhostBossCharacter;
 class AGhostCharacter;
 class UGhostCombatComponent;
+class UGhostGuardComponent;
 class UGhostTargetingComponent;
 class UMaterialInstanceDynamic;
+struct FGhostGuardResult;
 struct FGhostResolvedHit;
 
 /** Composes the final local view without changing aim, lock-on or the spring arm. */
@@ -34,7 +36,7 @@ public:
 private:
 	// Only one contact owns the lens. Recoil and move framing have separate
 	// lifetimes, so a confirmed shot does not cancel its own muzzle kick.
-	enum class EBeat : uint8 { None, Light, Heavy, Break, Kill, Storm, Dodge, Clash, Void };
+	enum class EBeat : uint8 { None, Light, Heavy, Block, GuardBreak, Storm, Dodge, Clash, Void, Parry, Break, Kill };
 	struct FOffset
 	{
 		FVector Travel = FVector::ZeroVector;
@@ -48,11 +50,12 @@ private:
 		double Start = 0.;
 		float Frequency = 78.f;
 		float Seconds = .2f, Crest = .2f, Delay = 0.f, Shake = 0.f;
-		bool bVertical = false, bRebound = false;
+		bool bVertical = false, bRebound = false, bParry = false;
 	};
 
 	TWeakObjectPtr<AGhostCharacter> Hero;
 	TWeakObjectPtr<UGhostCombatComponent> Combat;
+	TWeakObjectPtr<UGhostGuardComponent> GuardState;
 	TWeakObjectPtr<UGhostTargetingComponent> Targeting;
 	TWeakObjectPtr<AGhostBossCharacter> Boss;
 	TWeakObjectPtr<AActor> Opponent;
@@ -75,6 +78,7 @@ private:
 	float ShotSide = 0.f, ZoomKick = 0.f, BlurPower = 0.f, Mono = 0.f, Blur = 0.f;
 
 	void Fired(FName Bone, bool bVolley);
+	void GuardImpact(const FGhostGuardResult& Result);
 	void Resolved(const FGhostResolvedHit& Hit);
 	float Age() const;
 	bool BeginBeat(EBeat Kind, float Duration, float Crest);

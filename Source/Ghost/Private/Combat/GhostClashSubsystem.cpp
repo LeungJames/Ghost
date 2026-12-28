@@ -267,7 +267,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	}
 	const bool bShatter = bHadArmor && Enemy.Poise->IsBroken();
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
-		Time->Clash(*this, bShatter);
+		Time->Clash(*this, bShatter, Window == FGhostThreat::InstantGuard);
 	if (Window == FGhostThreat::InstantGuard)
 		if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
 			Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);

@@ -293,6 +293,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		FinishMove(false);
 		return false;
 	}
+	if (bCounter)
+		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Counter(*this);
 	ClearCounter();
 	bCounterDive = bContinueDive || (bCounter && Kind == EGhostAction::DiveStart);
 	if (bCounterDive && Kind == EGhostAction::DiveLand)

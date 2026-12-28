@@ -22,7 +22,9 @@ namespace GhostScreenAssets
 	static const TCHAR* Composite = TEXT(R"(
 float2 uv = ScreenUV.xy;
 float2 ray = uv - Focus.xy;
-float dist = length(ray * float2(Focus.z,1));
+float2 radial = ray * float2(Focus.z,1);
+float dist = length(radial);
+bool parry = ParryFX.x > 0;
 float3 color = Source.rgb;
 // Keep the lens centre undistorted. Every tap stays inside the viewport,
 // including off-axis contacts in the corners of a split or scaled view.
@@ -42,7 +44,7 @@ float bend = Lens.x*rimWeight + .048*wave;
         color.b = SceneTextureLookup(Parameters,ClampSceneTextureUV(tap,PPI_PostProcessInput0),PPI_PostProcessInput0,true).b;
     }
 }
-float blur = Effect.y * smoothstep(.055,.50,dist);
+float blur = Effect.y * smoothstep(parry ? .10 : .055,.50,dist);
 [branch] if (blur > .001)
 {
     float3 sum = color * .32;
@@ -56,6 +58,29 @@ float blur = Effect.y * smoothstep(.055,.50,dist);
     color = sum;
 }
 float luma = dot(color,float3(.2126,.7152,.0722));
+[branch] if (parry)
+{
+    // A stable angular pattern follows the contact as the camera recoils.
+    // Use the same torn edge for the white crest and its softer golden wake.
+    float2 axis = radial / max(.0001,dist);
+    float grain = sin(dot(axis,float2(29,13))) * cos(dot(axis,float2(-43,61)));
+    float offset = .009*grain + .004*sin(dot(axis,float2(90,-107)));
+    float delta = abs(dist - ParryFX.x + offset);
+    float crest = (1-smoothstep(.001,.007,delta)) * (.64+.36*grain);
+    float wake = 1-smoothstep(.002,.047,delta);
+
+    // Preserve a hot contact and bright flecks inside the otherwise neutral
+    // silhouette. Original colour returns from the point of impact outwards.
+    float grey = saturate((luma-.20)*1.65+.20);
+    float gold = (1-smoothstep(.06,.21,dist))*smoothstep(.46,.91,luma);
+    float3 plate = lerp(grey.xxx, max(grey.xxx*Accent.rgb,color), gold);
+    float front = smoothstep(Lens.y-.145,Lens.y+.145,dist+offset);
+    color = lerp(color, plate, Effect.x*front);
+    color *= 1 - Lens.z*rimWeight*front;
+    color += ParryFX.y * (crest*float3(1,.96,.81) + .38*wake*wake*Accent.rgb);
+    float flare = 1-smoothstep(.012,.15,dist);
+    return color + ParryFX.z*flare*flare*float3(1.3,1.15,.91);
+}
 float value = lerp(luma, smoothstep(.12,.58,luma), .84);
 float3 ink = float3(.012,.015,.021) + value * float3(.96,.97,.98);
 float core = (1-smoothstep(.035,.155,dist)) * smoothstep(.10,.45,luma);
@@ -191,6 +216,7 @@ bool GhostBuildScreenFX()
 	Parameter(TEXT("Accent"), FLinearColor(.08f,.72f,1.f), 550);
 	Parameter(TEXT("Lens"), FLinearColor(0.f,-1.f,0.f), 780);
 	Parameter(TEXT("Fracture"), FLinearColor::Black, 1010);
+	Parameter(TEXT("ParryFX"), FLinearColor::Black, 1240);
 	Fn->RebuildOutputs();
 	Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Fn);
 	Material->PostEditChange();

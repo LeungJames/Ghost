@@ -16,7 +16,8 @@ class GHOST_API UGhostCombatTime final : public UTickableWorldSubsystem
 public:
 	void Impact(UGhostCombatComponent& Hero, const FGhostResolvedHit& Result);
 	void Assist(UGhostCombatComponent& Hero) { Request(Hero, EBeat::Shatter, .35f, .18f); }
-	void Clash(UGhostCombatComponent& Hero, bool bShatter);
+	void Clash(UGhostCombatComponent& Hero, bool bShatter, bool bParry = false);
+	void Counter(const UGhostCombatComponent& Hero);
 	void Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDodgeSettings& Settings);
 	void Cancel(const AActor* Owner);
 	void SetTrainingSpeed(float Speed);

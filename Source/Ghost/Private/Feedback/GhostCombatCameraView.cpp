@@ -188,6 +188,8 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	FVector Point = Focus;
 	FLinearColor Tint = Accent;
 	float Squeeze = 0.f, Recovery = -1.f, Shade = Dim;
+	const float Parry = Impact.bParry ? float(Now - Impact.Start) : 1.f;
+	const bool bFlash = Parry >= 0.f && Parry < .25f;
 	const float Guard = float(Now-GuardAt)*60.f;
 	const float Evade = float(Now-DodgeAt);
 	const float Change = float(Now-SwitchedAt);
@@ -195,7 +197,17 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	const float Storm = float(Now-StormAt);
 	const float Pull = Tension * (1.f - FMath::SmoothStep(.05f,.17f,float(Now-TensionAt)));
 	FLinearColor Crack = FLinearColor::Black;
-	if (Burst < .46f)
+	if (bFlash)
+	{
+		Point = GuardPoint;
+		Tint = FLinearColor(1.f,.76f,.31f);
+		Mono = 1.f - FMath::SmoothStep(.135f,.25f,Parry);
+		const float Press = (.55f + .45f*FMath::SmoothStep(0.f,.035f,Parry)) * (1.f-FMath::SmoothStep(.085f,.21f,Parry));
+		Squeeze = .19f*Press;
+		Blur = .29f*Press;
+		Shade = .68f*(1.f-FMath::SmoothStep(.1f,.25f,Parry));
+	}
+	else if (Burst < .46f)
 	{
 		Point = MagicCenter;
 		Tint = FLinearColor(.68f,.55f,1.f);
@@ -252,7 +264,7 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 		Blur = BlurPower * GhostCombatView::Pulse(float(Now-BlurAt)/.178f, .2f);
 	}
 	const auto* Chase = Hero->FindComponentByClass<UGhostApproachComponent>();
-	if (Chase && Chase->Running())
+	if (!bFlash && Chase && Chase->Running())
 	{
 		const float Speed = Chase->RushPulse();
 		if (Speed > 0.f)
@@ -268,6 +280,18 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	if (Dim > .001f && Mono+Blur+Squeeze < .001f) Point = Hero->GetActorLocation();
 	const FVector2D UV = GhostCombatView::Project(View,Aspect,Point);
 	const FVector2D Center(FMath::Clamp(UV.X,0.,1.),FMath::Clamp(UV.Y,0.,1.));
+	FLinearColor ParryFX = FLinearColor::Black;
+	if (bFlash)
+	{
+		// Reproject the real blade contact every frame. Both radii are in
+		// viewport heights, including on ultrawide and constrained cameras.
+		const FVector2D Extent(FMath::Max(Center.X,1.-Center.X)*Aspect, FMath::Max(Center.Y,1.-Center.Y));
+		const float Reach = float(Extent.Size());
+		ParryFX.R = .018f + Reach * FMath::Min(1.f, Parry/.18f);
+		ParryFX.G = 1.f - FMath::SmoothStep(.045f,.18f,Parry);
+		ParryFX.B = 1.f - FMath::SmoothStep(.008f,.043f,Parry);
+		Recovery = FMath::Lerp(-.155f,Reach+.155f,FMath::SmoothStep(.02f,.25f,Parry));
+	}
 #if !UE_BUILD_SHIPPING
 	if (Mono > .01f && FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
 		UE_LOG(LogTemp,Display,TEXT("GHOST_INK frame=%llu mono=%.2f zoom=%.2f"), GFrameCounter, Mono, Applied.Lens);
@@ -277,6 +301,7 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	Screen->SetVectorParameterValue(TEXT("Accent"), Tint);
 	Screen->SetVectorParameterValue(TEXT("Lens"), FLinearColor(Squeeze,Recovery,Shade));
 	Screen->SetVectorParameterValue(TEXT("Fracture"), Crack);
+	Screen->SetVectorParameterValue(TEXT("ParryFX"), ParryFX);
 	// Cached blends are reset on every camera evaluation, including the first
 	// clean frame. Do not change a volume or persist settings on the hero.
 	FPostProcessSettings Layer;
@@ -319,7 +344,10 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	// Free dodge already has a lens pulse. Changing its underlying lens as
 	// well leaves a visible second zoom after the slow-motion recovery.
 	const bool bStrike = Move && Move->Action != EGhostAction::Dodge && Move->Action != EGhostAction::Reaction;
-	const bool bDuel = Target || bStrike || (Impact.Kind != EBeat::None && Impact.Kind != EBeat::Dodge);
+	// A raised guard should not pull an unlocked camera into melee framing
+	// while the actual light/heavy reaction is trying to kick it backwards.
+	const bool bBlock = Impact.Kind == EBeat::Block || Impact.Kind == EBeat::GuardBreak;
+	const bool bDuel = Target || bStrike || (!bBlock && Impact.Kind != EBeat::None && Impact.Kind != EBeat::Dodge);
 	const bool bFist = Set && Set->GroundLight == TEXT("Fist.JabL");
 	float Arm = !bDuel ? 285.f : bFist ? 230.f : 248.f;
 	float Lens = !bDuel ? 86.f : bFist ? 82.f : 83.f;
@@ -391,12 +419,20 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	{
 		const float Time = FMath::Max(0.f, Age()-Impact.Delay);
 		const float T = Time / (Impact.Seconds-Impact.Delay);
-		const float Weight = Pulse(T, Impact.Crest);
+		const bool bRecoil = Impact.Kind == EBeat::Parry;
+		const float Weight = bRecoil ? Pulse(T/.55f, Impact.Crest/.55f) : Pulse(T, Impact.Crest);
 		const float FramingWeight = 1.f-Weight;
 		Applied.Travel = Framing.Travel * FramingWeight + Impact.Peak.Travel * Weight;
 		Applied.Tilt = Framing.Tilt * FramingWeight + Impact.Peak.Tilt * Weight;
 		Applied.Lens = Framing.Lens * FramingWeight + Impact.Peak.Lens * Weight;
 		if (Impact.bRebound) Applied.Travel.X -= 13.f * Pulse((T-.34f)/.66f,.42f);
+		if (bRecoil)
+		{
+			const float Rebound = Pulse((T-.43f)/.57f,.39f);
+			Applied.Travel.X -= 8.f * Rebound;
+			Applied.Lens += 1.15f * Rebound;
+			Applied.Tilt.Roll -= .26 * Impact.Peak.Tilt.Roll * Rebound;
+		}
 		if (Impact.Kind == EBeat::Break || Impact.Kind == EBeat::Kill)
 		{
 			const float Pull = Pulse((T-.25f)/.75f,.55f);

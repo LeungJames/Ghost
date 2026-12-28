@@ -4,17 +4,22 @@
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
 #include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 void UGhostCombatCameraModifier::Attach(AGhostCharacter& Character)
 {
 	Hero = &Character;
 	Combat = Character.FindComponentByClass<UGhostCombatComponent>();
+	GuardState = Character.FindComponentByClass<UGhostGuardComponent>();
 	Targeting = Character.FindComponentByClass<UGhostTargetingComponent>();
+	if (GuardState.IsValid())
+		GuardState->OnGuardImpact.AddUObject(this, &UGhostCombatCameraModifier::GuardImpact);
 	if (Combat.IsValid())
 	{
 		Combat->OnResolvedHit.AddUObject(this, &UGhostCombatCameraModifier::Resolved);
@@ -26,6 +31,7 @@ void UGhostCombatCameraModifier::Attach(AGhostCharacter& Character)
 
 void UGhostCombatCameraModifier::Detach()
 {
+	if (GuardState.IsValid()) GuardState->OnGuardImpact.RemoveAll(this);
 	if (Combat.IsValid())
 	{
 		Combat->OnResolvedHit.RemoveAll(this);
@@ -50,7 +56,11 @@ void UGhostCombatCameraModifier::ResetPresentation()
 	VortexAt = -2.;
 	ShotFrame = GunHitFrame = ContactFrame = MAX_uint64;
 	ZoomKick = BlurPower = Mono = Blur = Dim = Tension = 0.f;
-	if (Screen) Screen->SetVectorParameterValue(TEXT("Effect"), FLinearColor::Black);
+	if (Screen)
+	{
+		Screen->SetVectorParameterValue(TEXT("Effect"), FLinearColor::Black);
+		Screen->SetVectorParameterValue(TEXT("ParryFX"), FLinearColor::Black);
+	}
 }
 
 float UGhostCombatCameraModifier::Age() const
@@ -69,6 +79,8 @@ bool UGhostCombatCameraModifier::BeginBeat(EBeat Kind, float Duration, float Cre
 	Impact.Start = Kind == EBeat::Dodge ? GetWorld()->GetTimeSeconds() : GetWorld()->GetAudioTimeSeconds();
 	Impact.Seconds = Duration;
 	Impact.Crest = FMath::Clamp(Crest, .01f, .99f);
+	if (Kind >= EBeat::Parry)
+		GuardAt = SwitchedAt = DodgeAt = StormAt = BurstAt = TensionAt = -1.;
 	return true;
 }
 
@@ -94,6 +106,56 @@ void UGhostCombatCameraModifier::PerfectContact(FVector Point, float Degrees)
 	Impact.bRebound = true;
 	Impact.Shake = .74f;
 	Impact.Frequency = 85.f;
+}
+
+void UGhostCombatCameraModifier::GuardImpact(const FGhostGuardResult& Result)
+{
+	if (!Hero.IsValid() || !IsValid(CameraOwner) || UGhostExecutionComponent::Occupied(Hero.Get())) return;
+	if (Result.Outcome == EGhostGuardOutcome::None || Result.Outcome == EGhostGuardOutcome::Lethal) return;
+	const bool bParry = Result.Outcome == EGhostGuardOutcome::Parry;
+	const bool bBroken = Result.Outcome == EGhostGuardOutcome::Break;
+	const bool bHeavy = Result.IsHeavy();
+	const auto& Cue = Result.Tuning;
+	const EBeat Kind = Result.bShatter ? EBeat::Break : bParry ? EBeat::Parry : bBroken ? EBeat::GuardBreak : EBeat::Block;
+
+	// Several attackers can contact the guard in one sample. Keep one impulse
+	// from the strongest source, even if a stray projectile resolves last.
+	if (Kind == Impact.Kind && Cue.Shake <= Impact.Shake &&
+		(ContactFrame == GFrameCounter || (Kind == EBeat::Block && Age() < .065f))) return;
+	const float Seconds = Result.bShatter ? .47f : FMath::Max(.1f, Cue.Seconds + (Kind == EBeat::Block ? .05f : 0.f));
+	if (!BeginBeat(Kind, Seconds, bParry ? .13f : .21f)) return;
+	ContactFrame = GFrameCounter;
+	Opponent = Result.Contact.Attacker.Get();
+
+	const FVector Direction = Result.Contact.SlashDirection.GetSafeNormal(UE_SMALL_NUMBER, Result.PushDirection);
+	const double Across = CameraOwner->GetCameraRotation().UnrotateVector(Direction).Y;
+	const double Side = FMath::Abs(Across) > .15 ? FMath::Sign(Across) : Result.bLeft ? 1. : -1.;
+	Impact.bParry = bParry;
+	Impact.bVertical = bHeavy || bBroken;
+	Impact.Frequency = bBroken ? 65.f : bHeavy ? 43.f : 113.f;
+	Impact.Shake = Cue.Shake;
+	Impact.Peak.Lens = Cue.FOV;
+	Impact.Peak.Travel = FVector(Cue.Travel, Side*(bHeavy ? 3.5 : 1.25), -Cue.Sink);
+	Impact.Peak.Tilt = FRotator(bHeavy ? -.83 : -.22, .32*Side, (bHeavy ? -.93 : -.38)*Side);
+	if (bParry)
+	{
+		GuardPoint = Result.Contact.ImpactPoint;
+		InkAt = BlurAt = WoundAt = -1.;
+		Impact.Peak.Travel.Y = Side*7.;
+		Impact.Peak.Tilt = FRotator(bHeavy ? -1.2 : -.45, Side*.82, Side*2.);
+		if (Result.bShatter)
+		{
+			// Use the existing poise-break release after a single contact flash.
+			Impact.Peak.Travel.X = 33.;
+			Impact.Shake = FMath::Max(1.f, Impact.Shake);
+		}
+	}
+	else if (bBroken)
+	{
+		WoundAt = Impact.Start;
+		Impact.Peak.Travel.Y = Side*10.;
+		Impact.Peak.Tilt = FRotator(-2.2, Side*1.8, -Side*2.65);
+	}
 }
 
 void UGhostCombatCameraModifier::Dodge(FVector Origin)
@@ -160,8 +222,9 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	if (bGun) GunHitFrame = GFrameCounter;
 	const EBeat Kind = Hit.bKilled ? EBeat::Kill : Hit.bBrokePoise ? EBeat::Break : bPower ? EBeat::Heavy : EBeat::Light;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
+	if (Impact.Kind == EBeat::Parry && Cue.bCounter && !bReceived) Impact = {};
 	if ((ContactFrame == GFrameCounter && Kind <= Impact.Kind) ||
-		(Impact.Kind >= EBeat::Storm && Age() < Impact.Seconds)) return;
+		(Kind < EBeat::Break && Impact.Kind >= EBeat::Storm && Age() < Impact.Seconds)) return;
 	ContactFrame = GFrameCounter;
 	if (bReceived) WoundAt = Now;
 	const float Duration = Kind >= EBeat::Break ? .47f : bPower ? .26f : bGun ? .125f : Cue.bRapid ? .109f : .17f;

@@ -82,10 +82,16 @@ void UGhostCombatTime::Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDod
 	Request(Hero, EBeat::Dodge, Settings.TimeDilation, Settings.SlowMoSeconds);
 }
 
-void UGhostCombatTime::Clash(UGhostCombatComponent& Hero, bool bShatter)
+void UGhostCombatTime::Clash(UGhostCombatComponent& Hero, bool bShatter, bool bParry)
 {
 	if (bShatter && GhostFeedback::SlowMotion()) Request(Hero, EBeat::Shatter, .35f, .2f);
+	else if (bParry && GhostFeedback::SlowMotion()) Request(Hero, EBeat::Clash, .75f, .14f);
 	else Request(Hero, EBeat::Clash, 1.f, 0.f);
+}
+
+void UGhostCombatTime::Counter(const UGhostCombatComponent& Hero)
+{
+	if (Beat == EBeat::Clash && Source.Get() == &Hero) Clear();
 }
 
 void UGhostCombatTime::Impact(UGhostCombatComponent& Hero, const FGhostResolvedHit& Hit)
