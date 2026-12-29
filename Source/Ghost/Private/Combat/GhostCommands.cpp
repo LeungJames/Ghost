@@ -229,7 +229,6 @@ void UGhostCombatComponent::SubmitGuard()
 	Guard->Press();
 	if (!Guard->IsHolding()) return;
 	// A successful parry spends its edge, not the next distinct raise.
-	bClashed = false;
 	bGuardDown = true;
 	// Only the defense button may arm the instant clash window.
 	GuardPressedAt = GetWorld()->GetAudioTimeSeconds();
@@ -352,7 +351,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 			Request.Press = ++LaunchPress;
 		}
 		else if (IsMotion(Gesture) && Set->FindSkill(Gesture, Command, bAir)) Request.Technique = Gesture;
-		else if (Active && !bClashed && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
+		else if (Active && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
 			Request.Technique = T::Pause;
 	}
 	else if (Command == C::Launch)
@@ -381,7 +380,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		const bool bSwap = Set != ActiveSet;
 		if (bSwap && !Request.bBreakLink && Active->LinkFrom < 0 && Active->Action != EGhostAction::Dodge) return Reject(TEXT("swap-locked"));
 		// Classify on the button edge, never on the eventual dispatch frame after a freeze.
-		if (bFresh && !bClashed && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
+		if (bFresh && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
 			Request.Technique = T::Pause;
 		else if (!Request.bBreakLink && !bSwap && !Match(*Active, Command, T::Normal, Frame, Active->EndFrame, true))
 		{
@@ -517,7 +516,7 @@ bool UGhostCombatComponent::Consume(float From)
 			if (bShoot && !Set->GroundFire.IsNone()) Next = bAir ? Set->AirFire : Set->GroundFire;
 			else if (bShoot || Pending.Input == C::Light)
 			{
-				if (bSwap && ActiveSet && !bShoot && Pending.Technique == T::Pause && !bClashed)
+				if (bSwap && ActiveSet && !bShoot && Pending.Technique == T::Pause)
 					Next = CrossPause(*Active, *ActiveSet, *Set, bAir);
 				if (!bShoot && !bAir && Next.IsNone() && ResumeLight &&
 					((Active && Active->Action == EGhostAction::Strike) || GetWorld()->GetTimeSeconds() <= ResumeUntil))

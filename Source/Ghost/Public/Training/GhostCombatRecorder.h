@@ -8,7 +8,7 @@ class AGhostEnemyCharacter;
 class UGhostCombatComponent;
 struct FGhostGuardResult;
 
-enum class EGhostRead : uint8 { Hit, Clash, Meet, Dodge, Assist, Miss, Evade, Block, Break };
+enum class EGhostRead : uint8 { Hit, Meet, Dodge, Assist, Miss, Evade, Block, Break };
 struct GHOST_API FGhostExchange
 {
 	FName Move;

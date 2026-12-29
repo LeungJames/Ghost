@@ -277,7 +277,7 @@ void UGhostTrainingComponent::OnExchange(const FGhostExchange& Event)
 	}
 	FAttempt Attempt{ Event.bSuccess, Event.bTimed, Event.ErrorMs };
 	FString Reason = Event.Reason;
-	if (Lesson == EGhostLesson::Clash && Event.bSuccess && Event.Result != EGhostRead::Clash && Event.Result != EGhostRead::Meet)
+	if (Lesson == EGhostLesson::Clash && Event.bSuccess && Event.Result != EGhostRead::Meet)
 	{
 		Attempt.bSuccess = false;
 		Reason = TEXT("本轮练习弹反，请在接触前按右 Shift / LB");

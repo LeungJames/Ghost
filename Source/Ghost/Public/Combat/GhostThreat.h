@@ -11,7 +11,6 @@ struct GHOST_API FGhostThreat
 	static constexpr float GroupSeparation = .8f;
 	static constexpr float GroupCooldown = 8.f;
 	static constexpr float BossCooldown = 7.f;
-	static constexpr int32 InstantGuard = -2;
 
 	static bool IsSpecial(const FGhostMoveDefinition& Move);
 	static bool IsSpecialAttack(const AActor* Actor);

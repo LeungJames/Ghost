@@ -86,7 +86,7 @@ void UGhostClashSubsystem::QueueBlade(UGhostOrbitBladeComponent& Blade, const FG
 			if (Time < Event.Time) { Event.Time = Time; Event.Contact = Hit; }
 			return;
 		}
-	Contacts.Add({INDEX_NONE,Victim,Victim->ResetSerial,Hit,Hit.ImpactPoint,Time,INDEX_NONE,nullptr,Serial,&Blade});
+	Contacts.Add({INDEX_NONE,Victim,Victim->ResetSerial,Hit,Hit.ImpactPoint,Time,nullptr,Serial,&Blade});
 }
 
 void UGhostClashSubsystem::QueueBolt(AGhostCombatProjectile& Projectile, UGhostCombatComponent& Victim,
@@ -96,7 +96,7 @@ void UGhostClashSubsystem::QueueBolt(AGhostCombatProjectile& Projectile, UGhostC
 	Hit.Attacker = Projectile.GetOwner();
 	Hit.Victim = Victim.Character;
 	Hit.HitIndex = Projectile.Window;
-	Contacts.Add({INDEX_NONE, &Victim, Victim.ResetSerial, Hit, Point, Time, INDEX_NONE, &Projectile, Projectile.Serial});
+	Contacts.Add({INDEX_NONE, &Victim, Victim.ResetSerial, Hit, Point, Time, &Projectile, Projectile.Serial});
 }
 
 UGhostCombatComponent* UGhostClashSubsystem::LiveMove(int32 Index) const
@@ -108,55 +108,27 @@ UGhostCombatComponent* UGhostClashSubsystem::LiveMove(int32 Index) const
 		? Source : nullptr;
 }
 
-int32 UGhostClashSubsystem::GuardWindow(const FCandidate& Event) const
+bool UGhostClashSubsystem::CanParry(const FCandidate& Event) const
 {
 	auto* Hero = Event.Victim.Get();
 	auto* Enemy = LiveMove(Event.Move);
-	if (!Hero || !Enemy || !Hero->Character->IsPlayerControlled() || Hero->bClashed ||
-		Hero->IsStunned() || Enemy->IsStunned() || Enemy->IsFrozen()) return INDEX_NONE;
+	if (!Hero || !Enemy || !Hero->Character->IsPlayerControlled() ||
+		Hero->IsStunned() || Enemy->IsStunned() || Enemy->IsFrozen()) return false;
 	const auto& Incoming = Enemy->Active->Hits[Event.Contact.HitIndex];
-	if (!FGhostThreat::CanClash(Incoming)) return INDEX_NONE;
+	if (!FGhostThreat::CanClash(Incoming)) return false;
 	const FVector Toward = (Enemy->Character->GetActorLocation() - Hero->Character->GetActorLocation()).GetSafeNormal2D();
-	const double Dot = Hero->Character->GetActorForwardVector().Dot(Toward);
-	if (Hero->CanInstantGuard(Event.Time,Dot)) return FGhostThreat::InstantGuard;
-	if (!Hero->Active) return INDEX_NONE;
-	const float Facing = FMath::Cos(FMath::DegreesToRadians(Hero->ActiveSet->PerfectClash.HalfAngle));
-	if (Dot < Facing - UE_KINDA_SMALL_NUMBER) return INDEX_NONE;
-
-	const int32 Index = Moves.IndexOfByPredicate([Hero](const FMove& Move) { return Move.Source.Get() == Hero; });
-	// The hero can be held on a previously confirmed strike while an armored
-	// opponent keeps moving. Only that held pose can guard without a fresh sample.
-	if (Index == INDEX_NONE ? !Hero->IsFrozen() : !LiveMove(Index)) return INDEX_NONE;
-	// Both montage clocks are in their own sample rates. Test the actual inbound
-	// contact time, not just two windows crossed at different times in one tick.
-	const float Frame = Index == INDEX_NONE ? Hero->Frame : FMath::Lerp(Moves[Index].From, Hero->Frame, Event.Time);
-	return Hero->Active->Hits.IndexOfByPredicate([Frame](const FGhostHitWindow& Hit)
-	{
-		return Hit.bCanClash && GhostClash::IsMelee(Hit) && Frame + UE_KINDA_SMALL_NUMBER >= Hit.Start && Frame < Hit.End + 1.f;
-	});
+	return Hero->CanInstantGuard(Event.Time, Hero->Character->GetActorForwardVector().Dot(Toward));
 }
 
 void UGhostClashSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	if (Moves.IsEmpty() && Contacts.IsEmpty()) return;
-	// Resolve an eligible clash before the reciprocal hit of that exact window.
-	// Other moves and earlier ticks keep their results, including any interruptions.
-	for (auto& Event : Contacts)
-	{
-		if (Event.Move == INDEX_NONE) continue;
-		Event.Guard = GuardWindow(Event);
-		if (Event.Guard == INDEX_NONE) continue;
-		for (auto& ReturnHit : Contacts)
-			if (ReturnHit.Move != INDEX_NONE && ReturnHit.Contact.Attacker == Event.Contact.Victim &&
-				ReturnHit.Contact.Victim == Event.Contact.Attacker && (ReturnHit.Contact.HitIndex == Event.Guard ||
-					Event.Guard == FGhostThreat::InstantGuard))
-				ReturnHit.Time = FMath::Max(ReturnHit.Time, Event.Time);
-	}
+	// Keep each original sweep time. A strike can only interrupt a later contact
+	// if it actually landed and invalidated the attacker's live montage.
 	Contacts.Sort([](const FCandidate& A, const FCandidate& B)
 	{
 		if (A.Time != B.Time) return A.Time < B.Time;
-		if ((A.Guard == INDEX_NONE) != (B.Guard == INDEX_NONE)) return A.Guard != INDEX_NONE;
 		if (A.Contact.Attacker != B.Contact.Attacker)
 			return A.Contact.Attacker->GetFName().LexicalLess(B.Contact.Attacker->GetFName());
 		if (A.CastSerial != B.CastSerial) return A.CastSerial < B.CastSerial;
@@ -202,11 +174,10 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		}
 		if (auto* Party = Victim->Character->FindComponentByClass<UGhostPartyComponent>();
 			Party && Party->TryAssist(*Source, Event.Contact, false, Event.Time)) continue;
-		if (Event.Guard != INDEX_NONE && GuardWindow(Event) == Event.Guard)
+		if (CanParry(Event))
 		{
-			UGhostCombatRecorder::Resolve(*Source,Source->AttackSerial,HitIndex,Event.Time,
-				Event.Guard == FGhostThreat::InstantGuard ? EGhostRead::Meet : EGhostRead::Clash);
-			Victim->PerfectClash(*Source, Event.Contact, Event.Point, Event.Guard);
+			UGhostCombatRecorder::Resolve(*Source,Source->AttackSerial,HitIndex,Event.Time,EGhostRead::Meet);
+			Victim->PerfectClash(*Source, Event.Contact, Event.Point);
 			continue;
 		}
 		const uint32 Attack = Source->AttackSerial;
@@ -240,7 +211,7 @@ void UGhostCombatComponent::ClearCounter()
 }
 
 void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact,
-	FVector Point, int32 Window)
+	FVector Point)
 {
 	ResetDirection();
 	// A successful parry ends the held stance. The pose below replaces it for the hit stop.
@@ -249,12 +220,8 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	const bool bBlue = Incoming.Threat == EGhostThreatType::Blue;
 	const auto Settings = CurrentSet()->PerfectClash;
 	GuardPressedAt = -1.;
-	bClashed = true;
 	Enemy.Trace->MarkResolved(Contact.HitIndex, Character);
-	// A parried startup must not release a delayed spell, charge, shot or another contact.
-	// Ending its montage also invalidates all still-pending contacts in this sample.
-	if (Window == FGhostThreat::InstantGuard) FinishMove(false);
-	else Trace->MarkResolved(Window, Enemy.Character);
+	FinishMove(false);
 	Pending = {};
 	bShootDown = bChase = bHeavyDown = false;
 	const FVector Right = Character->GetActorRightVector();
@@ -265,11 +232,9 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	if (bBlue) Enemy.DefeatThreat();
 	else if (Enemy.UsesMeleePoise())
 	{
-		const bool bParry = Window == FGhostThreat::InstantGuard;
-		Enemy.MeleeOutcome = bParry ? EGhostMeleeOutcome::Parry : EGhostMeleeOutcome::Clash;
+		Enemy.MeleeOutcome = EGhostMeleeOutcome::Parry;
 		FGhostHitWindow Cost;
-		Cost.PoiseDamage = !bParry ? Enemy.Poise->ClashCost :
-			Incoming.bMeleeFinisher ? Enemy.Poise->Maximum : Enemy.Poise->ParryCost;
+		Cost.PoiseDamage = Incoming.bMeleeFinisher ? Enemy.Poise->Maximum : Enemy.Poise->ParryCost;
 		Enemy.ApplyPoise(Cost, Character);
 	}
 	else if (Enemy.Poise)
@@ -287,7 +252,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	// InterruptMove thaws the previous action. Freeze only after any stagger transition.
 	Enemy.Freeze(Settings.HitStop);
 	Freeze(Settings.HitStop);
-	if (Window == FGhostThreat::InstantGuard && IsFrozen())
+	if (IsFrozen())
 	{
 		// This is a pose, not a live attack. It cannot generate new contacts, spend
 		// energy or advance the animation clock for an input buffered in hit stop.
@@ -307,9 +272,8 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	}
 	const bool bShatter = bHadArmor && Enemy.Poise->IsBroken();
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
-		Time->Clash(*this, bShatter, Window == FGhostThreat::InstantGuard);
-	if (Window == FGhostThreat::InstantGuard)
-		if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
-			Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);
+		Time->Clash(*this, bShatter, true);
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
+		Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);
 	OnPerfectClash.Broadcast(Contact);
 }

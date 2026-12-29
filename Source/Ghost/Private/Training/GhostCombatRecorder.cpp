@@ -121,8 +121,8 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	E.Result = Outcome;
 	E.PostureSpent = PostureSpent;
 	const bool bGuard = Outcome==EGhostRead::Block || Outcome==EGhostRead::Break;
-	E.bSuccess = Outcome==EGhostRead::Dodge || Outcome==EGhostRead::Clash || Outcome==EGhostRead::Meet || Outcome==EGhostRead::Assist;
-	// Reconstruct the same fractional pose used by GuardWindow. Project the
+	E.bSuccess = Outcome==EGhostRead::Dodge || Outcome==EGhostRead::Meet || Outcome==EGhostRead::Assist;
+	// Sample the pose at the actual contact time. Project the
 	// authored span at the pre-impact rate, excluding subsequent hit stop.
 	auto Pose = [Fraction](const UGhostCombatComponent& C)
 	{
@@ -143,7 +143,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		const float Frame = Pose(*Hero);
 		for (const auto& H : Hero->Active->Hits)
 		{
-			if (!H.bCanClash || !FGhostThreat::CanClash(H) || Frame < H.Start || Frame >= H.End + 1.f) continue;
+			if (Frame < H.Start || Frame >= H.End + 1.f) continue;
 			const float Unit = 1000.f/(Speed*Hero->Active->FPS()*Hero->Active->Rate);
 			E.PlayerBeginMs = (H.Start-Frame)*Unit;
 			E.PlayerActiveMs = (H.End+1.f-H.Start)*Unit;
@@ -160,8 +160,6 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	const int32 Last = Edges.FindLastByPredicate([&](const auto& P){
 		if (Outcome==EGhostRead::Meet || bGuard)
 			return P.Key=="LB" && P.bEligible && P.At>=ResetAt && Now-P.At<.75;
-		if (Outcome==EGhostRead::Clash)
-			return (P.Key=="X" || P.Key=="Y") && P.At>=ResetAt && Now-P.At<.75;
 		const bool bKey = P.Key=="E" || P.Key=="SHIFT" || P.Key=="LB";
 		if (!bKey || P.At<ResetAt || Now-P.At>.75 || P.At<Attack.Start-.15) return false;
 		if (Outcome==EGhostRead::Assist) return P.Key=="E";
@@ -200,7 +198,6 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		E.bTimed = true;
 		E.Reason = FString::Printf(TEXT("完美闪避 · 预计 %.0f ms 后进入危险帧"),E.LeadMs);
 	}
-	else if (Outcome==EGhostRead::Clash) E.Reason = TEXT("拼刀成功 · 双方有效帧重叠");
 	else if (E.bSuccess)
 	{
 		E.bTimed = E.bHasEdge;
@@ -209,7 +206,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	}
 	else if (bRed) E.Reason = TEXT("红光 · 需要完美闪避");
 	else if (bBlue && E.Response=="SHIFT") E.Reason = TEXT("蓝光 · 需要格挡或完美换人");
-	else if (!bMelee && !bBolt) E.Reason = TEXT("范围攻击 · 无法拼刀");
+	else if (!bMelee && !bBolt) E.Reason = TEXT("范围攻击 · 无法弹反");
 	else if (bBolt && E.Response!="E") E.Reason = TEXT("飞弹 · 需完美换人反射或躲开");
 	else if (E.Response=="SHIFT") E.Reason = TEXT("起闪未化解本次接触");
 	else if (!Press) E.Reason = TEXT("未检测到新的迎击输入");

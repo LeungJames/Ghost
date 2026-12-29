@@ -260,7 +260,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	const bool bCarryOrbitDive = bOrbitDive && (bConfirmed || bOrbitDiveTarget);
 	const bool bContinueDive = Active && bCounterDive && (Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
-	const float Pushed = bLinkedInput && bConfirmed && !bClashed ? PushedDistance : 0.f;
+	const float Pushed = bLinkedInput && bConfirmed ? PushedDistance : 0.f;
 	const auto PreviousTarget = Target;
 	// A hit on a bystander cannot authorize holding whichever opponent is
 	// selected next. Only continue a launch, tether/volley or existing pair.
@@ -301,7 +301,6 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (bSwapStrike) AddSwapBranches(*Set);
 	if (!bAxePhase) AxeCutTarget.Reset();
 	if (bAxeStart) PrepareAxeSlam();
-	bClashed = false;
 	Frame = float(Move->StartFrame);
 	if (BladeHeat)
 	{
@@ -946,8 +945,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	Resolved.bKilled = Victim->Health->IsDead();
 	Resolved.bBrokePoise = !Resolved.bKilled && bProtected && Victim->Poise->IsBroken();
 	Resolved.bArmored = !Resolved.bKilled && bArmored && !Resolved.bBrokePoise;
-	// Keep V2's short attacker-only stop against live super armor. A longer
-	// stop here would also extend the player's held clash pose.
+	// Keep V2's short attacker-only stop against live super armor. The opponent can still finish its strike.
 	if (bSecondary) Cue.Stop = 0.f;
 	if (Resolved.bArmored) Cue.Stop = FMath::Min(Cue.Stop, Hit.HitStop);
 	if (!bDetached && (!Active || Montage.Get() != SourceMontage)) return true;

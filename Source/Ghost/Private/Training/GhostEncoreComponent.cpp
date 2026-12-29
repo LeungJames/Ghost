@@ -191,7 +191,7 @@ void UGhostEncoreComponent::Defend(const TCHAR* Label)
 }
 
 void UGhostEncoreComponent::Dodge() { Defend(TEXT("PERFECT DODGE")); }
-void UGhostEncoreComponent::Parry(const FGhostHitContext&) { Defend(TEXT("PERFECT CLASH")); }
+void UGhostEncoreComponent::Parry(const FGhostHitContext&) { Defend(TEXT("PERFECT PARRY")); }
 
 void UGhostEncoreComponent::Hit(const FGhostResolvedHit& Result)
 {

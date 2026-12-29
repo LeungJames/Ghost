@@ -38,7 +38,6 @@ void UGhostClashFeedbackComponent::BeginPlay()
 	if (Guard.IsValid()) Guard->OnGuardImpact.AddUObject(this, &UGhostClashFeedbackComponent::GuardImpact);
 	Combat->OnResolvedHit.AddUObject(this, &UGhostClashFeedbackComponent::ContactRumble);
 	Combat->OnGunFired.AddUObject(this, &UGhostClashFeedbackComponent::FireRumble);
-	Combat->OnPerfectClash.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::PerfectClash);
 	Combat->OnPauseWindow.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::PauseWindow);
 	Combat->OnCombatReset.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::ResetEffects);
 	Hero->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &UGhostClashFeedbackComponent::ControllerChanged);
@@ -51,7 +50,6 @@ void UGhostClashFeedbackComponent::EndPlay(EEndPlayReason::Type Reason)
 	{
 		Combat->OnResolvedHit.RemoveAll(this);
 		Combat->OnGunFired.RemoveAll(this);
-		Combat->OnPerfectClash.RemoveDynamic(this, &UGhostClashFeedbackComponent::PerfectClash);
 		Combat->OnPauseWindow.RemoveDynamic(this, &UGhostClashFeedbackComponent::PauseWindow);
 		Combat->OnCombatReset.RemoveDynamic(this, &UGhostClashFeedbackComponent::ResetEffects);
 	}
@@ -100,9 +98,8 @@ void UGhostClashFeedbackComponent::ControllerChanged(APawn* Pawn, AController* O
 
 void UGhostClashFeedbackComponent::ResetEffects()
 {
-	ClashAt = SparksAt = CueAt = -1.;
+	SparksAt = CueAt = -1.;
 	Bursts.Reset();
-	ParryFrame = MAX_uint64;
 	LastBlockSound = LastParry = LastBreak = -1.;
 	if (IsValid(Surface)) Surface->ClearAllMeshSections();
 	for (auto& Sound : Sounds) if (Sound.IsValid()) Sound->Stop();
@@ -148,28 +145,9 @@ namespace GhostClash
 
 void UGhostClashFeedbackComponent::Assist(const FGhostHitContext& Contact)
 {
-	// Share a single contact without broadcasting a manual clash or granting a counter.
-	PlayClash(Contact,true);
-}
-
-void UGhostClashFeedbackComponent::PerfectClash(const FGhostHitContext& Contact)
-{
-	// A button parry also publishes the legacy gameplay signal immediately afterwards.
-	if (ParryFrame == GFrameCounter)
-	{
-		ParryFrame = MAX_uint64;
-		return;
-	}
-	PlayClash(Contact,false);
-}
-
-void UGhostClashFeedbackComponent::PlayClash(const FGhostHitContext& Contact, bool bIsAssist)
-{
-	bAssist = bIsAssist;
 	auto* Player = Cast<APlayerController>(Hero->GetController());
 	if (!Player || !Player->IsLocalPlayerController() || !Profile) return;
 	LastParry = -1.;
-	ClashAt = GetWorld()->GetTimeSeconds();
 	SparksAt = GetWorld()->GetAudioTimeSeconds();
 	CueAt = -1.;
 	bFistClash = GhostClash::ActiveShape(*Combat) == EGhostHitShape::Fist;
@@ -210,8 +188,7 @@ void UGhostClashFeedbackComponent::GuardImpact(const FGhostGuardResult& Result)
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	if (bParry)
 	{
-		ParryFrame = GFrameCounter;
-		ClashAt = CueAt = -1.;
+		CueAt = -1.;
 		LastParry = Now;
 		if (GhostFeedback::Ground())
 			OnRipple.Broadcast(Hero->GetActorLocation(),Profile->RippleRadius,Profile->RippleSeconds);
@@ -220,7 +197,7 @@ void UGhostClashFeedbackComponent::GuardImpact(const FGhostGuardResult& Result)
 	if (bBreak)
 	{
 		LastBreak = Now;
-		LastParry = ClashAt = -1.;
+		LastParry = -1.;
 	}
 
 	auto* Transient = Result.Tuning.ImpactSound.Get();
@@ -293,13 +270,6 @@ void UGhostClashFeedbackComponent::PauseWindow()
 	CueAt = GetWorld()->GetTimeSeconds();
 	CueMove = Combat->CurrentMove();
 	SetComponentTickEnabled(true);
-}
-
-float UGhostClashFeedbackComponent::LabelOpacity() const
-{
-	if (bAssist || ClashAt < 0. || !Profile || Profile->LabelSeconds <= 0.f || !IsValid(Combat) || Combat->IsStunned()) return 0.f;
-	const float Age = float(GetWorld()->GetTimeSeconds() - ClashAt);
-	return 1.f - FMath::SmoothStep(.74f, 1.f, Age / Profile->LabelSeconds);
 }
 
 void UGhostClashFeedbackComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)

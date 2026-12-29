@@ -333,7 +333,7 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 	const float ParryAge = float(Real - Clash->LastParryTime());
 	const bool bParry = !bBroken && ParryAge < .59f && Combat && !Combat->IsStunned();
 	const float Alpha = bBroken ? 1.f-FMath::SmoothStep(.56f,.96f,float(Real-Clash->LastBreakTime())) :
-		bParry ? 1.f-FMath::SmoothStep(.47f,.59f,ParryAge) : Clash->LabelOpacity();
+		bParry ? 1.f-FMath::SmoothStep(.47f,.59f,ParryAge) : 0.f;
 	if (Alpha <= 0.f) return;
 
 	const float Center = Canvas->SizeX * .5f;
@@ -352,8 +352,7 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 		return W * .5f;
 	};
 	const FLinearColor Accent = bBroken ? FLinearColor(1.f,.19f,.16f,Alpha) : FLinearColor(1.f,.76f,.32f,Alpha);
-	const float Half = Label(bBroken ? TEXT("GUARD BREAK") : bParry ? TEXT("PERFECT PARRY") :
-		TEXT("PERFECT CLASH"), 102.f, 23.f, Accent);
+	const float Half = Label(bBroken ? TEXT("GUARD BREAK") : TEXT("PERFECT PARRY"), 102.f, 23.f, Accent);
 	for (const float Side : {-1.f, 1.f})
 	{
 		const float X = Center + Side * (Half + Unit * 11.f);

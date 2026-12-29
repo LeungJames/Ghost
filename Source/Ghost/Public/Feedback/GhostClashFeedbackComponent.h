@@ -30,7 +30,6 @@ public:
 	UGhostClashFeedbackComponent();
 	UPROPERTY(EditDefaultsOnly, Category=Feedback) TObjectPtr<UGhostClashProfile> Profile;
 	FGhostClashRippleEvent OnRipple;
-	float LabelOpacity() const;
 	double LastParryTime() const { return LastParry; }
 	double LastBreakTime() const { return LastBreak; }
 	void Assist(const FGhostHitContext& Contact);
@@ -54,13 +53,10 @@ private:
 	};
 	TArray<FGuardBurst> Bursts;
 	TWeakObjectPtr<UGhostGuardComponent> Guard;
-	uint64 ParryFrame = MAX_uint64;
 	double LastBlockSound = -1., LastParry = -1., LastBreak = -1.;
 	void GuardImpact(const FGhostGuardResult& Result);
 	void DrawGuards(GhostSlash::FBatch& Ink, GhostSlash::FBatch& Light, GhostSlash::FBatch& Prism,
 		const FVector& ToView, const FVector& Right, const FVector& Up);
-	void PlayClash(const FGhostHitContext& Contact, bool bIsAssist);
-	UFUNCTION() void PerfectClash(const FGhostHitContext& Contact);
 	UFUNCTION() void PauseWindow();
 	UFUNCTION() void ResetEffects();
 	UFUNCTION() void ControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
@@ -77,8 +73,8 @@ private:
 	void Rumble(float Gain, float Seconds, bool bBass, float Side);
 	void ContactRumble(const FGhostResolvedHit& Hit);
 	void FireRumble(FName Bone, bool bVolley);
-	double ClashAt = -1., SparksAt = -1., CueAt = -1.;
+	double SparksAt = -1., CueAt = -1.;
 	FName CueMove;
 	FVector Center, Direction, BreakPoint;
-	bool bAssist = false, bFistClash = false, bFistCue = false, bShatter = false;
+	bool bFistClash = false, bFistCue = false, bShatter = false;
 };

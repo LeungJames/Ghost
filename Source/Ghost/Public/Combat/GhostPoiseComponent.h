@@ -21,7 +21,6 @@ public:
 	UPROPERTY(EditAnywhere, Category=Poise) FName BreakMove = TEXT("Boss.Stagger");
 	UPROPERTY(EditAnywhere, Category="Poise|Pressure") float PressureLimit = 5.f;
 	UPROPERTY(EditAnywhere, Category="Poise|Pressure") float RefreshSeconds = .9f;
-	UPROPERTY(EditAnywhere, Category="Poise|Pressure") float ClashCost = 3.f;
 	UPROPERTY(EditAnywhere, Category="Poise|Pressure") float ParryCost = 8.f;
 	UPROPERTY(EditAnywhere, Category="Poise|Pressure") float RecoveryBonus = 3.f;
 

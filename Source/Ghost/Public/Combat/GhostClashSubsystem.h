@@ -38,7 +38,6 @@ private:
 		FGhostHitContext Contact;
 		FVector Point;
 		float Time;
-		int32 Guard = INDEX_NONE;
 		// Released projectiles stay live independently of the source montage.
 		TWeakObjectPtr<AGhostCombatProjectile> Bolt = nullptr;
 		uint32 CastSerial = 0;
@@ -48,5 +47,5 @@ private:
 	TArray<FCandidate> Contacts;
 
 	UGhostCombatComponent* LiveMove(int32 Index) const;
-	int32 GuardWindow(const FCandidate& Event) const;
+	bool CanParry(const FCandidate& Event) const;
 };

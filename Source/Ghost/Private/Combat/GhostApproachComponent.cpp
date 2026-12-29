@@ -79,7 +79,6 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	C.FinishMove(false);
 	bPursueBreak = Broken != nullptr;
 	BreakReset = ResetAtGrant;
-	C.bClashed = false;
 	C.Equipment->Present(&Set);
 	C.Target = Focus = Target;
 	C.Movement->Velocity.X = C.Movement->Velocity.Y = 0;

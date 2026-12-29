@@ -16,7 +16,7 @@ class UGhostWeaponFXComponent;
 class UGhostWarpComponent;
 class UGhostBoneImpactComponent;
 struct FGhostResolvedHit;
-enum class EGhostMeleeOutcome : uint8 { None, Hit, Block, Parry, Clash, Miss };
+enum class EGhostMeleeOutcome : uint8 { None, Hit, Block, Parry, Miss };
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostResolvedHitEvent, const FGhostResolvedHit&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FGhostGunFiredEvent, FName, bool);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostNativeContactEvent, const FGhostHitContext&);
@@ -208,7 +208,7 @@ private:
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;
 	bool bOrbitDiveTarget = false;
-	bool bClashed = false, bCounterLeft = false, bCounterDive = false;
+	bool bCounterLeft = false, bCounterDive = false;
 	float CounterRemaining = 0.f;
 	// A physical button edge lives independently of queued combo commands.
 	double GuardPressedAt = -1.;
@@ -280,7 +280,7 @@ private:
 	void UpdatePursuit();
 	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial = 0, bool bFirst = true, bool bSecondary = false, float Fraction = 1.f, struct FGhostGuardResult* GuardResult = nullptr);
 	bool ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source = nullptr);
-	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point, int32 Window);
+	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point);
 	void TickMove(float Delta);
 	void FinishMoveTick(float From);
 };
