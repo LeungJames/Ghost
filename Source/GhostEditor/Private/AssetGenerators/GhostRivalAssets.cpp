@@ -216,6 +216,231 @@ static bool FinishPresentation(UGhostRivalProfile& Set)
 	return !bChanged || GhostCombatAssets::Save(&Set);
 }
 
+// A pair spans two real crossings of the speed-strike take (12/16 or 21/25).
+// Stretch the separation, never skip the passing blade. New groups get a separate
+// approach and exit, leaving an actionable gap after their accent.
+struct FStrings
+{
+	UGhostRivalProfile& Set;
+	const UGhostMoveSetDataAsset& Sword;
+	FBuilder Builder;
+	using Role = EGhostCutRole;
+	using Family = EGhostRivalSequence;
+	FStrings(UGhostRivalProfile& InSet,const UGhostMoveSetDataAsset& InSword)
+		: Set(InSet), Sword(InSword), Builder(InSet) {}
+
+	UAnimSequence* Clip(FName Key) const
+	{
+		auto* M = Sword.Find(Key);
+		return M ? M->Animation.Get() : nullptr;
+	}
+
+	void Choice(FName ID, Family Type, bool bLate, float Cooldown, float Recovery, FName Slow = NAME_None)
+	{
+		const bool bFar = Type == Family::Barrage || Type == Family::Hybrid;
+		if (!Set.Choice(ID))
+			Set.Attacks.Add({ID,bFar ? 300.f : 0.f,bFar ? 1050.f : 186.f,Cooldown,Recovery,bLate,
+				bFar ? 1.12f : 1.f,Type,Slow});
+	}
+
+	void Contact(FMove& M, int32 Frame, Role Kind, float Damage, float Cost)
+	{
+		const bool bQuick = Kind == Role::Rapid || Kind == Role::Accent;
+		const bool bWave = Kind == Role::Wave || Kind == Role::HeavyWave;
+		const bool bHeavy = Kind == Role::HeavyFinisher || Kind == Role::HeavyWave;
+		auto& H = Builder.Hit(M,Frame,bWave ? Frame : Frame+(bQuick ? 3 : 6),Damage,0.f,
+			bQuick ? .018f : bWave ? .03f : .061f,bQuick || Kind == Role::Wave ? TEXT("Light") : TEXT("Heavy"));
+		H.Cut = Kind;
+		H.GuardCostOverride = Cost;
+		H.bCanClash = false;
+		H.bCanBeClashed = true;
+		H.Stun = Kind == Role::Rapid ? .105f : Kind == Role::Accent ? .085f : bWave ? .18f : .34f;
+		H.Radius = bWave ? (bHeavy ? 115.f : 77.5f) : bQuick ? 24.f : 26.f;
+		H.Reaction.Type = bQuick || Kind == Role::Wave ? R::Medium : R::Heavy;
+		if (bWave)
+		{
+			H.Shape = EGhostHitShape::Wave;
+			H.ProjectileSpeed = bHeavy ? 1250.f : 1500.f;
+			M.WaveRange = bHeavy ? 2000.f : 1800.f;
+		}
+		else if (H.IsDecisive())
+		{
+			auto D = Set.Deflections.FindRef(TEXT("Rival.Delay"));
+			D.PostureCost = bHeavy ? 40.f : 30.f;
+			D.Distance = bHeavy ? 94.f : 70.f;
+			D.StunSeconds = bHeavy ? 1.16f : .90f;
+			D.bFinalOnly = true;
+			Set.Deflections.Add(M.ID,D);
+		}
+		if (M.Hits.Num() == 1) Builder.Sound(M,TEXT("SwingLight"),Frame-5,1.1f);
+	}
+
+	bool String(FName ID, std::initializer_list<int32> Beats, int32 Tail, bool bDelayed, bool bSingleLast=false, bool bDash=false)
+	{
+		if (Set.Find(ID)) return true;
+		auto* Speed = Clip(TEXT("Katana.Ground.Flurry"));
+		auto* Counter = Clip(TEXT("Katana.Ground.Light02"));
+		auto* Draw = Clip(TEXT("Katana.Ground.Draw"));
+		auto* Chop = Clip(TEXT("Katana.Ground.Cleave"));
+		const int32 LastHit = *(Beats.end()-1)+(bSingleLast ? 0 : 11);
+		const int32 End = Tail ? LastHit+Tail+32 : LastHit+19;
+		auto& M = *Builder.Add(ID,E::Strike,false,0,End,-1);
+		M.Distance = bDash ? 340.f : 40.f;
+		M.TravelDelay = bDash ? .133333f : .05f;
+		M.TravelSeconds = bDash ? .383333f : .216667f;
+		M.DrawFrame = 0;
+		TArray<FPiece> Parts;
+		int32 Index = 0, Last = 0;
+		for (int32 Key : Beats)
+		{
+			const bool bSingle = bSingleLast && Key == LastHit;
+			const int32 From = Last ? FMath::Max(Key-15,Last+5) : 0;
+			const int32 Blend = Last ? 5 : 0;
+			if (bSingle)
+			{
+				Parts.Add({Counter,From,Key,0,5,Blend});
+				Parts.Add({Counter,Key,Key+11,5,16});
+				Contact(M,Key,Role::Accent,7,9);
+				Last = Key;
+			}
+			else
+			{
+				const int32 Source = Index%2 ? 21 : 12;
+				if (bDash)
+				{
+					Parts.Add({Clip(TEXT("Katana.Ground.Rush")),0,Key-5,0,15});
+					Parts.Add({Speed,Key-12,Key,6,Source,7});
+				}
+				else Parts.Add({Speed,From,Key,Source-4,Source,Blend});
+				Parts.Add({Speed,Key,Key+11,Source,Source+4});
+				Parts.Add({Speed,Key+11,Key+26,Source+4,Source+7});
+				Contact(M,Key,Role::Rapid,4,5);
+				Contact(M,Key+11,Role::Accent,6,8);
+				Last = Key+11;
+			}
+			++Index;
+			if (Index==1 && ID.ToString().StartsWith(TEXT("Rival.Mirage")))
+				Parts.Add({Draw,Last+5,Last+30,0,8,5});
+		}
+		if (Tail)
+		{
+			const int32 At = Last+Tail;
+			if (bDelayed)
+			{
+				Parts.Add({Chop,Last+5,At-9,9,17,5});
+				Parts.Add({Chop,At-9,At,17,26});
+				Parts.Add({Chop,At,End,26,58});
+			}
+			else
+			{
+				Parts.Add({Draw,Last+5,At,0,14,5});
+				Parts.Add({Draw,At,End,14,45});
+			}
+			Contact(M,At,bDelayed ? Role::HeavyFinisher : Role::Finisher,bDelayed ? 21.f : 17.f,bDelayed ? 38.f : 30.f);
+		}
+		M.Animation = Compose(ID,End,Parts);
+		return M.Animation != nullptr;
+	}
+
+	bool Volley(FName ID,std::initializer_list<int32> Frames,bool bSurge=false,bool bRush=false)
+	{
+		if (Set.Find(ID)) return true;
+		const int32 Last = *(Frames.end()-1);
+		const int32 End = Last+(bRush ? 99 : 30);
+		auto& M = *Builder.Add(ID,E::Strike,false,0,End,-1);
+		M.DrawFrame = 0;
+		TArray<FPiece> Parts;
+		int32 I = 0;
+		for (int32 Key : Frames)
+		{
+			const bool bHeavy = bSurge && Key == Last;
+			const int32 Begin = I ? Key-(bHeavy ? 32 : 17) : 0;
+			const int32 Center = bHeavy ? 26 : I%2 ? 7 : 14;
+			auto* Take = Clip(bHeavy ? TEXT("Katana.Ground.Cleave") :
+				I%2 ? TEXT("Katana.Ground.Light02") : TEXT("Katana.Ground.Draw"));
+			Parts.Add({Take,Begin,Key,bHeavy ? 9 : 0,Center,I ? 6 : 0});
+			const int32 Follow = FMath::Min(30,End-Key);
+			Parts.Add({Take,Key,Key+Follow,Center,Center+Follow});
+			Contact(M,Key,bHeavy ? Role::HeavyWave : Role::Wave,bHeavy ? 16.f : 9.f,bHeavy ? 24.f : 13.f);
+			++I;
+		}
+		if (bRush)
+		{
+			auto* Run = Set.Run.IsEmpty() ? nullptr : Set.Run[0].Get();
+			if (!Run || Run->GetNumberOfSampledKeys()<2) return false;
+			for (int32 IRun=Last+8; IRun<End; IRun+=30)
+				Parts.Add({Run,IRun,IRun+30,0,Run->GetNumberOfSampledKeys()-1,IRun==Last+8 ? 7 : 0});
+		}
+		M.Animation = Compose(ID,End,Parts);
+		return M.Animation != nullptr;
+	}
+
+	bool Install()
+	{
+		auto Pair = [&](FName ID,std::initializer_list<int32> Starts,bool bSingle,bool bLate,int32 Delay)
+		{
+			const FName Slow(*(ID.ToString()+TEXT("Slow")));
+			Choice(ID,Family::Flurry,bLate,5.f,bLate ? .77f : .56f,Slow);
+			return String(ID,Starts,24,false,bSingle) && String(Slow,Starts,Delay,true,bSingle);
+		};
+		if (!Pair(TEXT("Rival.Shards"),{20,54},true,false,38) ||
+			!Pair(TEXT("Rival.Tide"),{21,60},false,false,39) ||
+			!Pair(TEXT("Rival.Rain"),{20,54,88},false,true,43) ||
+			!Pair(TEXT("Rival.Mirage"),{21,72,106},true,true,50) ||
+			!Pair(TEXT("Rival.Stream"),{20,54,88,122},false,true,46) ||
+			!String(TEXT("Rival.Eclipse"),{23,57,91},0,false) ||
+			!String(TEXT("Rival.TempestRush"),{32},40,true,false,true)) return false;
+
+		// Special tails are independent attacks. Their threat armor begins on
+		// the real red/blue telegraph, never on the first slash in the string.
+		auto Copy = [&](FName ID,FName Source,bool bEnding)
+		{
+			if (Set.Find(ID)) return true;
+			auto* Original = Set.Find(Source);
+			if (!Original) return false;
+			FMove M = *Original;
+			M.ID = ID;
+			if (bEnding)
+			{
+				if (M.Hits.Num()!=1) return false;
+				M.Hits[0].Cut = Role::HeavyFinisher;
+				M.Hits[0].GuardCostOverride = 40.f;
+				Set.Deflections.Add(ID,Set.Deflections.FindRef(TEXT("Rival.Mirror")));
+			}
+			else M.Distance = M.TravelDelay = 0.f;
+			Set.Moves.Add(MoveTemp(M));
+			return true;
+		};
+		if (!Copy(TEXT("Rival.EclipseBlue"),TEXT("Rival.Mirror"),true) ||
+			!Copy(TEXT("Rival.EclipseRed"),TEXT("Rival.Fall"),true) ||
+			!Copy(TEXT("Rival.EscapeBack"),TEXT("Rival.Retreat"),false) ||
+			!Copy(TEXT("Rival.EscapeLeft"),TEXT("Rival.StepL"),false) ||
+			!Copy(TEXT("Rival.EscapeRight"),TEXT("Rival.StepR"),false)) return false;
+		Choice(TEXT("Rival.Eclipse"),Family::Finale,true,10.f,.90f);
+		Choice(TEXT("Rival.Crescent"),Family::Barrage,false,4.f,.55f);
+		Choice(TEXT("Rival.Twins"),Family::Barrage,false,4.f,.60f);
+		Choice(TEXT("Rival.Surge"),Family::Barrage,true,5.f,.72f);
+		Choice(TEXT("Rival.Tempest"),Family::Hybrid,true,6.f,.84f);
+		return Volley(TEXT("Rival.Crescent"),{34}) && Volley(TEXT("Rival.Twins"),{33,61}) &&
+			Volley(TEXT("Rival.Surge"),{30,54,79,121},true) &&
+			Volley(TEXT("Rival.Tempest"),{32,57},false,true) && Builder.IsValid();
+	}
+};
+
+static bool Upgrade()
+{
+	if (!NaturalGuard()) return false;
+	auto* Set = Load<UGhostRivalProfile>(TEXT("/Game/Combat/Data/DA_RivalMoveSet"));
+	auto* Sword = Load<UGhostMoveSetDataAsset>(TEXT("/Game/Combat/Data/DA_KatanaMoveSet"));
+	if (!Set || !Sword) return false;
+	const int32 Moves = Set->Moves.Num(), Choices = Set->Attacks.Num();
+	FStrings Strings(*Set,*Sword);
+	if (!Strings.Install()) return false;
+	for (const auto& Choice : Set->Attacks)
+		if (!Set->Find(Choice.ID) || (!Choice.Slow.IsNone() && !Set->Find(Choice.Slow))) return false;
+	return Strings.Builder.Finish(Set->Moves.Num()!=Moves || Set->Attacks.Num()!=Choices) && FinishPresentation(*Set);
+}
+
 static bool Build()
 {
 	const FString Path(TEXT("/Game/Combat/Data/DA_RivalMoveSet"));
@@ -261,13 +486,11 @@ static bool Build()
 		return Load<UAnimSequence>(FString(TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_"))+Key+TEXT("_Seq"));
 	};
 	auto Span = [](UAnimSequence* Clip) { return Clip ? Clip->GetNumberOfSampledKeys()-1 : 0; };
-	auto* Ready = Block(TEXT("Loop"));
-	auto* Start = Block(TEXT("Start"));
-	auto* End = Block(TEXT("End"));
+	auto* Guard = NaturalGuard();
 	auto* Break = Block(TEXT("Hit_Break"));
 	auto* Run = Load<UAnimSequence>(TEXT("/Game/Katana/Animations/04_Run/01_Run_F_0/AS_Run_Loop_F_0_Seq"));
 	auto* Idle = Load<UAnimSequence>(TEXT("/Game/Katana/Animations/01_Idle/AS_Idle_Seq"));
-	if (!Ready || !Run || !Start || !End || !Break || !Idle)
+	if (!Guard || !Run || !Break || !Idle)
 	{
 		UE_LOG(LogTemp,Error,TEXT("Rival needs the idle, run, and all guard sources"));
 		return false;
@@ -293,7 +516,7 @@ static bool Build()
 		int32 From=0, int32 To=0) -> FMove&
 	{
 		auto& Move = *Builder.Add(ID,E::Strike,false,0,Last,-1);
-		Move.Animation = ID == TEXT("Rival.Guard") ? NaturalGuard() : Compose(ID,Last,MakeArrayView(Parts.begin(),int32(Parts.size())));
+		Move.Animation = ID == TEXT("Rival.Guard") ? Guard : Compose(ID,Last,MakeArrayView(Parts.begin(),int32(Parts.size())));
 		Move.Distance = Distance;
 		Move.TravelDelay = From/60.f;
 		Move.TravelSeconds = (To-From)/60.f;
@@ -314,8 +537,7 @@ static bool Build()
 			Builder.Sound(Move,bHeavy ? TEXT("SwingHeavy") : TEXT("SwingLight"),Begin-5,bHeavy ? .93f : 1.08f);
 		return Hit;
 	};
-	auto& Brace = Add(TEXT("Rival.Guard"),84,{{Start,0,12,0,Span(Start)},
-		{Ready,8,72,0,Span(Ready),4},{End,68,84,0,Span(End),4}});
+	auto& Brace = Add(TEXT("Rival.Guard"),84,{});
 	Builder.Sound(Brace,TEXT("Sheathe"),6,1.17f);
 	auto& Broken = Add(TEXT("Rival.Break"),99,{{Break,0,99,0,Span(Break)}});
 	Broken.Action = E::Reaction;
@@ -416,7 +638,7 @@ static FAutoConsoleCommand GhostUpgradeRivalCommand(TEXT("Ghost.UpgradeRivalComb
 	TEXT("Upgrade duel combat without rebuilding the arena."),
 	FConsoleCommandDelegate::CreateLambda([]()
 	{
-		const bool bOK = GhostRivalAssets::NaturalGuard() != nullptr;
+		const bool bOK = GhostRivalAssets::Upgrade();
 		UE_LOG(LogTemp,Display,TEXT("Ghost.UpgradeRivalCombat %s"),bOK ? TEXT("PASS") : TEXT("FAIL"));
 	}));
 
@@ -424,6 +646,6 @@ static FAutoConsoleCommand GhostBuildRivalCommand(TEXT("Ghost.BuildRival"),
 	TEXT("Create the rival sword moves and duel arena while preserving existing authored packages."),
 	FConsoleCommandDelegate::CreateLambda([]()
 	{
-		const bool bOK = GhostRivalAssets::Build() && BuildGhostRivalGym();
+		const bool bOK = GhostRivalAssets::Build() && GhostRivalAssets::Upgrade() && BuildGhostRivalGym();
 		UE_LOG(LogTemp, Display, TEXT("Ghost.BuildRival %s"), bOK ? TEXT("PASS") : TEXT("FAIL"));
 	}));
