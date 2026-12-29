@@ -52,6 +52,8 @@ void AGhostGymGameMode::BeginPlay()
 	else if (auto* Enemy = Cast<AGhostEnemyCharacter>(UGameplayStatics::GetActorOfClass(this, AGhostEnemyCharacter::StaticClass())))
 	{
 		Opening.Add(Enemy);
+		// Open broadside so the partner's wind-up stays clear of the player's silhouette.
+		if (!IsEclipse()) OpeningView = FRotator(-10,-65,0);
 		if (Enemy->IsA<AGhostBossCharacter>()) OpeningView = FRotator(-8,-10,0);
 	}
 	if (!ensure(!Opening.IsEmpty())) return;
@@ -313,7 +315,12 @@ void AGhostGymGameMode::RegisterFighter(AGhostEnemyCharacter& Fighter)
 {
 	Enemies.Add(&Fighter);
 	Fighter.Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostGymGameMode::OnFighterHealthChanged);
-	if (!IsEclipse() || Fighter.FindComponentByClass<UGhostGuardComponent>()) return;
+	if (Fighter.FindComponentByClass<UGhostGuardComponent>()) return;
+	if (!IsEclipse())
+	{
+		GhostEclipse::TintArmor(&Fighter, FLinearColor(.067f,.076f,.095f), FLinearColor(.27f,.075f,.049f));
+		return;
+	}
 	if (Fighter.IsA<AGhostRangedEnemyCharacter>())
 		GhostEclipse::TintArmor(&Fighter, FLinearColor(.045f,.023f,.071f), FLinearColor(.41f,.062f,.011f));
 	else if (Fighter.IsA<AGhostBossCharacter>())

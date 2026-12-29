@@ -173,6 +173,13 @@ public:
 				UE_LOG(LogTemp, Display, TEXT("Ghost.UpgradeCombat %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		// Explicit opt-in only. Existing tuning and map packages are never generated on editor startup.
+		GymCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombatGym"),
+			TEXT("Build only the sparring floor. Use -GhostRebuildCombatGym in a commandlet to replace the generated map."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostGymAssets();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildCombatGym %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
 		Command = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildCombat"),
 			TEXT("Create the combat starter assets in an unloaded project."),
 			FConsoleCommandDelegate::CreateLambda([]()
@@ -184,6 +191,7 @@ public:
 	}
 
 private:
+	TUniquePtr<FAutoConsoleCommand> GymCommand;
 	TUniquePtr<FAutoConsoleCommand> ImpactCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneMixCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildExecutionsCommand;

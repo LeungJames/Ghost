@@ -10,7 +10,14 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Builders/CubeBuilder.h"
 #include "Components/DirectionalLightComponent.h"
-#include "Components/SkyAtmosphereComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Engine/CollisionProfile.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/TextureCube.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
@@ -34,57 +41,142 @@
 
 namespace GhostEclipseAssets { bool Populate(UWorld* World, UStaticMesh* Cube); }
 
-static bool PopulateGrayGym(UWorld* World, UStaticMesh* Cube)
+// A single translucent print keeps the distance marks coplanar and out of gameplay traces.
+static UMaterial* BuildPracticeMarkings()
 {
-	auto* Floor = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LevelPrototyping/Materials/MI_PrototypeGrid_Gray.MI_PrototypeGrid_Gray"));
-	auto* Wall = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/LevelPrototyping/Materials/MI_PrototypeGrid_Gray_02.MI_PrototypeGrid_Gray_02"));
-	auto* Trim = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/ThirdPerson/MI_ThirdPersonColWay.MI_ThirdPersonColWay"));
-	if (!Cube || !Floor || !Wall || !Trim)
-	{
-		UE_LOG(LogTemp, Error, TEXT("Missing combat gym level geometry or materials"));
-		return false;
-	}
+	const TCHAR* Name = TEXT("M_PracticeMarkings");
+	const FString Path = FString(TEXT("/Game/Combat/Maps/")) + Name;
+	const bool bExists = FPackageName::DoesPackageExist(Path);
+	if (bExists && !FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildCombatGym")))
+		return LoadObject<UMaterial>(nullptr, *Path);
+	if (FindPackage(nullptr, *Path)) return nullptr;
+	UPackage* Package = CreatePackage(*Path);
+	if (bExists) Package->MarkAsFullyLoaded();
+	auto* M = NewObject<UMaterial>(Package, Name, RF_Public | RF_Standalone | RF_Transactional);
+	M->BlendMode = BLEND_Translucent;
+	M->SetShadingModel(MSM_Unlit);
+	M->TranslucencyPass = MTP_BeforeDOF;
+	auto* Pos = NewObject<UMaterialExpressionWorldPosition>(M);
+	auto* Print = NewObject<UMaterialExpressionCustom>(M);
+	M->GetExpressionCollection().AddExpression(Pos);
+	M->GetExpressionCollection().AddExpression(Print);
+	Pos->MaterialExpressionEditorX = -720;
+	Print->MaterialExpressionEditorX = -400;
+	Print->Description = TEXT("Sparring distances and safe edge");
+	Print->Inputs.SetNum(1);
+	Print->Inputs[0].InputName = TEXT("PositionWS");
+	Print->Inputs[0].Input.Connect(0, Pos);
+	Print->OutputType = CMOT_Float3;
+	auto& Alpha = Print->AdditionalOutputs.AddDefaulted_GetRef();
+	Alpha.OutputName = TEXT("Coverage");
+	Alpha.OutputType = CMOT_Float1;
+	Print->Code = TEXT(R"(
+float2 p = abs(PositionWS.xy);
+float r = length(p);
+float aa = max(fwidth(r), 0.25);
+float angle = atan2(p.y, max(p.x, 0.001));
+float sector = angle * (2.0 / 3.14159265);
+float spokes = abs(frac(sector * 24.0 + .5) - .5) * 19.635;
+float major = abs(frac(sector * 4.0 + .5) - .5);
+float tick = max(spokes - .82, abs(r - 300.0) - (major < .06 ? 8.0 : 3.8));
+float arc = abs(r - 300.0) - .8;
+float outer = max(abs(r - 600.0) - 1.15, (major - .115) * 230.0);
+float ink = saturate(.5 - min(tick, min(arc, outer)) / aa);
 
-	auto Box = [&](const TCHAR* Label, FVector Center, FVector Size, UMaterialInterface* Material, bool bSolid)
+// The last half metre is a warning track. The continuous rule is just inside the collision planes.
+float x = max(p.x,p.y);
+float y = min(p.x,p.y);
+float edgeAA = max(fwidth(x), .33);
+float rim = abs(x - 1594.0) - 2.2;
+float rule = max(abs(x - 1550.0) - .9, abs(frac(y / 100.0 + .5) - .5) * 100.0 - 32.0);
+float divisions = max(abs(x - 1573.0) - 13.0, abs(frac(y / 100.0 + .5) - .5) * 100.0 - 1.45);
+float edge = saturate(.5 - min(rim,min(rule,divisions)) / edgeAA);
+Coverage = max(.56 * ink, .89 * edge + .10 * smoothstep(1540.,1593.,x));
+return lerp(float3(1.05,1.12,1.26), float3(2.0,.66,.35), step(1450., x));
+)");
+	Print->RebuildOutputs();
+	M->GetEditorOnlyData()->EmissiveColor.Connect(0, Print);
+	M->GetEditorOnlyData()->Opacity.Connect(1, Print);
+	M->PostEditChange();
+	const FString File = FPackageName::LongPackageNameToFilename(Path, FPackageName::GetAssetPackageExtension());
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true);
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	if (!UPackage::SavePackage(Package, M, *File, Args)) return nullptr;
+	if (!bExists) FAssetRegistryModule::AssetCreated(M);
+	return M;
+}
+
+static bool PopulatePracticeGym(UWorld* World, UStaticMesh* Cube)
+{
+	auto* Floor = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Assets/LevelVisuals/MI_Floor.MI_Floor"));
+	auto* Environment = LoadObject<UTextureCube>(nullptr, TEXT("/Game/Assets/LevelVisuals/T_sky_01_8k.T_sky_01_8k"));
+	auto* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+	if (!Floor || !Environment || !Plane) return false;
+	auto* Markings = BuildPracticeMarkings();
+	if (!Markings) return false;
+
+	// The original 32 m collision box still stops fighters, projectiles and the follow camera.
+	// The visible surface continues into the haze so the corners don't frame the fight.
+	auto Box = [&](const TCHAR* Label, FVector Center, FVector Size)
 	{
 		auto* Block = World->SpawnActor<AStaticMeshActor>(Center, FRotator::ZeroRotator);
 		Block->SetActorLabel(Label);
 		auto* Mesh = Block->GetStaticMeshComponent();
 		Mesh->SetStaticMesh(Cube);
-		Mesh->SetMaterial(0, Material);
-		Mesh->SetWorldScale3D(Size / 100.0);
-		if (!bSolid)
-		{
-			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Mesh->SetCanEverAffectNavigation(false);
-			Mesh->SetCastShadow(false);
-		}
+		Mesh->SetWorldScale3D(Size / 100.);
+		Mesh->SetVisibility(false);
+		Mesh->SetCastShadow(false);
+		Mesh->SetVisibleInRayTracing(false);
+		Mesh->SetAffectDistanceFieldLighting(false);
 	};
-
-	// A continuous 32 m floor and four solid walls for testing corners and camera collision.
-	Box(TEXT("Practice Floor"), FVector(0, 0, -50), FVector(3300, 3300, 100), Floor, true);
-	for (int32 Axis = 0; Axis < 2; ++Axis)
+	Box(TEXT("Practice Floor Collision"), FVector(0,0,-50), FVector(3300,3300,100));
+	for (int32 Sign : {-1, 1})
 	{
-		auto Orient = [Axis](double X, double Y, double Z)
-		{
-			return Axis ? FVector(Y, X, Z) : FVector(X, Y, Z);
-		};
-		for (int32 Sign : {-1, 1})
-		{
-			Box(TEXT("Perimeter"), Orient(Sign * 1625, 0, 300), Orient(50, Axis ? 3200 : 3300, 600), Wall, true);
-			Box(TEXT("Wall Band"), Orient(Sign * 1599, 0, 130), Orient(2, 3200, 14), Trim, false);
-			Box(TEXT("Boundary Line"), Orient(Sign * 1350, 0, 0), Orient(8, 2700, 1), Trim, false);
-		}
+		Box(TEXT("Perimeter X"), FVector(Sign*1625,0,300), FVector(50,3300,600));
+		Box(TEXT("Perimeter Y"), FVector(0,Sign*1625,300), FVector(3200,50,600));
 	}
+	auto Surface = [&](const TCHAR* Label, float Z, float Metres, UMaterialInterface* Material)
+	{
+		auto* Actor = World->SpawnActor<AStaticMeshActor>(FVector(0,0,Z), FRotator::ZeroRotator);
+		Actor->SetActorLabel(Label);
+		Actor->SetActorEnableCollision(false);
+		auto* Mesh = Actor->GetStaticMeshComponent();
+		Mesh->SetStaticMesh(Plane);
+		Mesh->bForceMipStreaming = Material == Floor;
+		Mesh->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Mesh->SetGenerateOverlapEvents(false);
+		Mesh->SetCanEverAffectNavigation(false);
+		Mesh->SetCastShadow(false);
+		Mesh->SetWorldScale3D(FVector(Metres,Metres,1.));
+		Mesh->SetMaterial(0, Material);
+	};
+	Surface(TEXT("Infinite Studio Floor"), 0.f, 500.f, Floor);
+	Surface(TEXT("Range and Perimeter"), .45f, 32.f, Markings);
 
-	auto* Sun = World->SpawnActor<ADirectionalLight>(FVector(0, 0, 1100), FRotator(-52, 38, 0));
+	const FVector Rig(0,0,320);
+	auto* Sun = World->SpawnActor<ADirectionalLight>(Rig, FRotator(-17.75,58.63,0));
 	Sun->GetComponent()->SetMobility(EComponentMobility::Movable);
-	Sun->GetComponent()->SetAtmosphereSunLight(true);
-	Sun->GetComponent()->SetIntensity(8.f);
-	World->SpawnActor<ASkyAtmosphere>();
-	auto* Sky = World->SpawnActor<ASkyLight>();
-	Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-	Sky->GetLightComponent()->SetRealTimeCapture(true);
+	Sun->GetComponent()->SetIntensity(10.f);
+	Sun->GetComponent()->SetAtmosphereSunLight(false);
+	auto* Sky = World->SpawnActor<ASkyLight>(Rig, FRotator::ZeroRotator)->GetLightComponent();
+	Sky->SetMobility(EComponentMobility::Movable);
+	Sky->SourceType = SLS_SpecifiedCubemap;
+	Sky->SetCubemap(Environment);
+	Sky->SetIntensity(2.f);
+
+	auto* Fog = World->SpawnActor<AExponentialHeightFog>(Rig, FRotator::ZeroRotator)->GetComponent();
+	Fog->SetFogDensity(.2f);
+	Fog->SetFogHeightFalloff(0.f);
+	Fog->SetStartDistance(1005.f);
+	Fog->SetFogInscatteringColor(FLinearColor(.791667f,.75f,1.f));
+	auto* Grade = World->SpawnActor<APostProcessVolume>();
+	Grade->bUnbound = true;
+	auto& Settings = Grade->Settings;
+	Settings.bOverride_AutoExposureMinBrightness = Settings.bOverride_AutoExposureMaxBrightness = true;
+	Settings.AutoExposureMinBrightness = Settings.AutoExposureMaxBrightness = 2.f;
+	Settings.bOverride_VignetteIntensity = true;
+	Settings.VignetteIntensity = .82f;
 	return true;
 }
 
@@ -99,7 +191,8 @@ static bool BuildGym(EGhostGymKind Kind)
 	const FString MapPath(bRival ? TEXT("/Game/Combat/Maps/Lvl_EclipseRival") : bHorde ? TEXT("/Game/Combat/Maps/Lvl_EclipseHorde") : bBoss ? TEXT("/Game/Combat/Maps/Lvl_EclipseBoss")
 		: bEclipse ? TEXT("/Game/Combat/Maps/Lvl_EclipseGym") : TEXT("/Game/Combat/Maps/Lvl_CombatGym"));
 	const bool bExisting = FPackageName::DoesPackageExist(MapPath);
-	const bool bRebuild = IsRunningCommandlet() && ((Kind == EGhostGymKind::Eclipse && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildEclipse")))
+	const bool bRebuild = IsRunningCommandlet() && ((Kind == EGhostGymKind::Training && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildCombatGym")))
+		|| (Kind == EGhostGymKind::Eclipse && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildEclipse")))
 		|| (bHorde && FParse::Param(FCommandLine::Get(), TEXT("GhostRebuildHorde"))));
 	if (bExisting && !bRebuild)
 	{
@@ -130,7 +223,7 @@ static bool BuildGym(EGhostGymKind Kind)
 	ON_SCOPE_EXIT { World->DestroyWorld(false); };
 	World->GetWorldSettings()->DefaultGameMode = bHorde ? AGhostHordeGameMode::StaticClass()
 		: bEclipse ? AGhostEclipseGameMode::StaticClass() : AGhostGymGameMode::StaticClass();
-	if (!(bEclipse ? GhostEclipseAssets::Populate(World, Cube) : PopulateGrayGym(World, Cube))) return false;
+	if (!(bEclipse ? GhostEclipseAssets::Populate(World, Cube) : PopulatePracticeGym(World, Cube))) return false;
 
 	const FVector PlayerPosition(bBoss ? -350 : bRival ? -300 : 0, 0, 100);
 	auto* Start = World->SpawnActor<APlayerStart>(PlayerPosition, FRotator::ZeroRotator);
