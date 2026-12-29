@@ -4,6 +4,22 @@
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "GhostRivalProfile.generated.h"
 
+/** Reaction of a grounded attacker whose weapon was turned aside. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostDeflection
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimSequence> Clip;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s", ClampMin=0)) float StartSeconds = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="cm", ClampMin=0)) float Distance = 30.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s", ClampMin=".01")) float TravelSeconds = .15f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s", ClampMin=".01")) float StunSeconds = .55f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin=0)) float PostureCost = 15.f;
+	/** Earlier cuts in a combination use the common response. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bFinalOnly = false;
+};
+
 /** Ranges are measured between horizontal capsule centres. */
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostRivalChoice
@@ -25,6 +41,11 @@ class GHOST_API UGhostRivalProfile : public UGhostMoveSetDataAsset
 {
 	GENERATED_BODY()
 public:
+	UGhostRivalProfile();
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Defense) FGhostDeflection DefaultDeflection;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Defense) TMap<FName, FGhostDeflection> Deflections;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(TitleProperty="ID")) TArray<FGhostRivalChoice> Attacks;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(ClampMin=0, ClampMax=1)) float PhaseThreshold = .5f;
 	UPROPERTY(EditAnywhere, Category=AI, meta=(Units="s", ClampMin=".18", ClampMax=".25")) float ReactionDelay = .21f;

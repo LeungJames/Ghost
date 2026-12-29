@@ -26,6 +26,8 @@ public:
 	virtual void ResetAI() override;
 	UFUNCTION(BlueprintPure, Category=Combat) bool IsSecondPhase() const;
 	bool IsDrawing() const;
+	/** Consume a parried cut. Returns true if this contact broke the rival's stance. */
+	bool Deflected(FName MoveID, int32 Window, ACharacter& Defender);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category=Combat) TObjectPtr<UGhostGuardComponent> Guard;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category=Combat) TObjectPtr<UGhostRivalVisualComponent> Visual;

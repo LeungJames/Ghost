@@ -248,7 +248,8 @@ void UGhostCombatComponent::BeginStep(const FGhostMoveDefinition& Move)
 	Dash(Heading * FMath::Sign(Move.Distance), Travel, Move.TravelSeconds, Move.StrengthCurve);
 }
 
-bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter, bool bLinkedInput, ACharacter* ForcedTarget, bool bSwapEntry, UAnimSequence* ReactionClip)
+bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter, bool bLinkedInput, ACharacter* ForcedTarget, bool bSwapEntry, UAnimSequence* ReactionClip,
+	float ReactionStart, float ReactionDuration)
 {
 	if (!Set || !Movement || !Health || UGhostExecutionComponent::Occupied(Character)) return false;
 	if (Health->IsDead() && Set->Reactions.Moves.FindRef(EGhostReactionType::Death) != ID) return false;
@@ -306,7 +307,19 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	PresentedWindows.Reset();
 	CastWindows.Reset();
 	Playing = *Move;
-	if (bReaction && ReactionClip) Playing.Animation = ReactionClip;
+	if (bReaction && ReactionClip)
+	{
+		Playing.Animation = ReactionClip;
+		if (ReactionDuration > 0.f)
+		{
+			Playing.EndFrame = FMath::Max(1,ReactionClip->GetNumberOfSampledKeys()-1);
+			Playing.StartFrame = FMath::Clamp(FMath::RoundToInt(ReactionStart * Playing.FPS()),0,int32(Playing.EndFrame)-1);
+			Playing.Rate = (Playing.EndFrame-Playing.StartFrame) / (Playing.FPS()*ReactionDuration);
+			Playing.BlendIn = .035f;
+			Playing.BlendOut = .075f;
+			Playing.FollowUp = NAME_None;
+		}
+	}
 	Move = Active = &Playing;
 	bSwapStrike = bSwapEntry && !bAxeStart;
 	SwapRoute = IncomingRoute;
@@ -526,6 +539,7 @@ void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 	if (!bChain || Active->Action == EGhostAction::DiveLand) AxeCutTarget.Reset();
 	const bool bLandingTap = Pending.bOnLanding && Active->bAir && Movement->IsFalling();
 	bMeleeSwing = bShortReaction = bFastPunchReaction = false;
+	PunchRecoilLeft = 0.f;
 	Active = nullptr;
 	bPerfectDodge = false;
 	if (Warp) Warp->Stop();
@@ -1102,6 +1116,7 @@ void UGhostCombatComponent::TickMove(float Delta)
 
 void UGhostCombatComponent::FinishMoveTick(float From)
 {
+	if (PunchRecoilLeft > 0.f) return;
 	if (bGuardDown && (TryRaiseGuard(Frame) || !Active)) return;
 	const auto& M = *Active;
 	if (IsFrozen() || (Change.Requested() && AdvanceWeaponChange()) || Consume(From)) return;
@@ -1289,6 +1304,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	if (bShootDown && !IsStunned() && Pending.Input == EGhostCommand::None &&
 		(!Active || (Active->Action != EGhostAction::Shoot && Active->LinkFrom >= 0 && Frame >= Active->LinkFrom)))
 		QueueCommand(EGhostCommand::Shoot, true);
+	if (PunchRecoilLeft > 0.f && TickDeflectedPunch(Delta)) return;
 	if (Active) TickMove(Delta);
 	if (Target.IsValid())
 	{

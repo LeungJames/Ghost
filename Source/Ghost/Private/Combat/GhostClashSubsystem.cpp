@@ -8,6 +8,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Characters/GhostCharacter.h"
+#include "Characters/GhostRivalCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostCombatProjectile.h"
 #include "Combat/GhostPartyComponent.h"
@@ -235,13 +236,20 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	CounterTarget = Enemy.Character;
 	CounterReset = Enemy.ResetSerial;
 	const bool bHadArmor = Enemy.Poise && !Enemy.Poise->IsBroken();
-	if (bBlue) Enemy.DefeatThreat();
+	bool bGuardBroken = false;
+	if (auto* Rival = Cast<AGhostRivalCharacter>(Enemy.Character.Get()))
+	{
+		bGuardBroken = Rival->Deflected(Enemy.Active->ID, Contact.HitIndex, *Character);
+		if (bGuardBroken) GrantBreakLink(Rival);
+	}
+	else if (bBlue) Enemy.DefeatThreat();
 	else if (Enemy.UsesMeleePoise())
 	{
 		Enemy.MeleeOutcome = EGhostMeleeOutcome::Parry;
 		FGhostHitWindow Cost;
 		Cost.PoiseDamage = Incoming.bMeleeFinisher ? Enemy.Poise->Maximum : Enemy.Poise->ParryCost;
-		Enemy.ApplyPoise(Cost, Character);
+		if (!Enemy.ApplyPoise(Cost, Character) && !Incoming.bMeleeFinisher)
+			Enemy.DeflectPunch(Enemy.Character->GetActorLocation()-Character->GetActorLocation());
 	}
 	else if (Enemy.Poise)
 	{
@@ -276,7 +284,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 			}
 		}
 	}
-	const bool bShatter = bHadArmor && Enemy.Poise->IsBroken();
+	const bool bShatter = bGuardBroken || (bHadArmor && Enemy.Poise->IsBroken());
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
 		Time->Clash(*this, bShatter, true);
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())

@@ -141,7 +141,7 @@ bool AGhostEnemyCharacter::ContinueMeleeCombo()
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 	const auto* AI = Cast<AGhostEnemyAIController>(GetController());
 	if (!HP || HP->IsDead() || !AI || (Gym && (Gym->bExecuting || Gym->BetweenWaves())) ||
-		UGhostExecutionComponent::Occupied(Player) || !AI->LineOfSightTo(Player)) return false;
+		UGhostExecutionComponent::Protected(Player) || !AI->LineOfSightTo(Player)) return false;
 
 	const FVector Delta = Player->GetActorLocation() - GetActorLocation();
 	const double Distance = Delta.Size2D();

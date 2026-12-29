@@ -80,6 +80,7 @@ public:
 	bool UsesMeleePoise() const { return MeleePoise && Poise == MeleePoise; }
 	bool IsMeleeBroken() const;
 	bool IsDefenseBroken() const;
+	void PlayDeflection(UAnimSequence* Clip, float StartSeconds, float StunSeconds, FVector Away, float Distance, float TravelSeconds);
 	float EnemyPoiseRatio() const;
 	float PressureLeft() const;
 	bool HasAttackArmor() const;
@@ -133,6 +134,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> MeleePoise;
 	EGhostMeleeOutcome MeleeOutcome = EGhostMeleeOutcome::None;
 	bool bMeleeSwing = false;
+	float PunchRecoilLeft = 0.f;
+	void DeflectPunch(FVector Away);
+	bool TickDeflectedPunch(float Delta);
 	bool bTookOpeningHit = false;
 	bool bShortReaction = false;
 	bool bFastPunchReaction = false;
@@ -290,7 +294,8 @@ private:
 	void TraceInput(const TCHAR* Event, EGhostCommand Input, bool bAuto = false, FName Next = NAME_None) const;
 	bool Consume(float From);
 	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false,
-		ACharacter* ForcedTarget = nullptr, bool bSwapEntry = false, UAnimSequence* ReactionClip = nullptr);
+		ACharacter* ForcedTarget = nullptr, bool bSwapEntry = false, UAnimSequence* ReactionClip = nullptr,
+		float ReactionStart = 0.f, float ReactionDuration = 0.f);
 	void BeginStep(const FGhostMoveDefinition& Move);
 	void StopStep();
 	float BeginRecoil(FVector Away, float Distance, float Seconds);

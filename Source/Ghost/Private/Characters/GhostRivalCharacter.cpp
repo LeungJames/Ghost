@@ -88,6 +88,30 @@ void AGhostRivalCharacter::OnBlock(bool bLeft)
 	RiposteFrame = FMath::Min(78.f,Combat->GetFrame()+17.f);
 }
 
+bool AGhostRivalCharacter::Deflected(FName MoveID, int32 Window, ACharacter& Defender)
+{
+	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
+	const auto* Move = Profile ? Profile->Find(MoveID) : nullptr;
+	if (!Move || !Move->Hits.IsValidIndex(Window) || Combat->CurrentMove() != MoveID ||
+		Health->IsDead() || Guard->IsBroken() || UGhostExecutionComponent::Occupied(this)) return false;
+
+	const FGhostDeflection* Reaction = Profile->Deflections.Find(MoveID);
+	if (!Reaction || (Reaction->bFinalOnly && Window != Move->Hits.Num()-1))
+		Reaction = &Profile->DefaultDeflection;
+	const bool bBlue = Move->Hits[Window].Threat == EGhostThreatType::Blue;
+	const FVector Away = (GetActorLocation()-Defender.GetActorLocation()).GetSafeNormal2D(
+		UE_SMALL_NUMBER, -GetActorForwardVector());
+
+	// An intercepted chase or riposte cannot carry its next cut into the opening.
+	Riposte = NAME_None;
+	bPursueHit = false;
+	if (Guard->Strain(Reaction->PostureCost, Away)) return true;
+	Combat->PlayDeflection(Reaction->Clip.Get(), Reaction->StartSeconds, Reaction->StunSeconds,
+		Away, Reaction->Distance, Reaction->TravelSeconds);
+	if (bBlue) Guard->Expose(Reaction->StunSeconds);
+	return false;
+}
+
 void AGhostRivalCharacter::Struck(AActor*,float Damage)
 {
 	if (Damage > 0 && Combat->CurrentMove() == TEXT("Rival.Chase")) bPursueHit = true;

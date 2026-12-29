@@ -125,6 +125,16 @@ void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWin
 	SlideOnGround(Away,Hit.Reaction);
 }
 
+void UGhostCombatComponent::PlayDeflection(UAnimSequence* Clip, float StartSeconds, float StunSeconds,
+	FVector Away, float Distance, float TravelSeconds)
+{
+	InterruptMove();
+	StunRemaining = StunSeconds;
+	if (MoveSet && StartMove(MoveSet,MoveSet->GroundHit,false,false,nullptr,false,Clip,StartSeconds,StunSeconds))
+		bShortReaction = true;
+	BeginRecoil(Away, Distance, TravelSeconds);
+}
+
 float UGhostCombatComponent::BeginRecoil(FVector Away, float Distance, float Seconds)
 {
 	StopStep();
