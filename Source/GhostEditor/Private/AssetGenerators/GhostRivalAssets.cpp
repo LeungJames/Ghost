@@ -3,6 +3,9 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
+#include "Animation/Skeleton.h"
+#include "UObject/MetaData.h"
+#include "UObject/Package.h"
 #include "HAL/IConsoleManager.h"
 
 bool BuildGhostRivalGym();
@@ -21,11 +24,15 @@ struct FPiece
 	int32 Blend = 0;
 };
 
-static UAnimSequence* Compose(FName ID, int32 Last, std::initializer_list<FPiece> Parts)
+static UAnimSequence* Compose(FName ID, int32 Last, TConstArrayView<FPiece> Parts)
 {
 	const FString Name = TEXT("AS_Rival_")+ID.ToString().RightChop(6);
 	const FString Path = TEXT("/Game/Combat/Animations/Rival/")+Name;
-	if (FPackageName::DoesPackageExist(Path)) return Load<UAnimSequence>(Path);
+	const bool bGuard = ID == TEXT("Rival.Guard");
+	auto* Existing = FPackageName::DoesPackageExist(Path) ? Load<UAnimSequence>(Path) : nullptr;
+	const TCHAR* Stamp = TEXT("GhostGuardNaturalPace");
+	if (Existing && (!bGuard || Existing->GetOutermost()->GetMetaData().HasValue(Existing,Stamp))) return Existing;
+	if (Parts.IsEmpty()) return nullptr;
 	for (const auto& Part : Parts)
 	{
 		if (!Part.Clip || !Part.Clip->GetDataModel() || Part.First >= Part.Last ||
@@ -35,8 +42,8 @@ static UAnimSequence* Compose(FName ID, int32 Last, std::initializer_list<FPiece
 			return nullptr;
 		}
 	}
-	auto* Source = Parts.begin()->Clip;
-	auto* Copy = DuplicateObject<UAnimSequence>(Source,CreatePackage(*Path),*Name);
+	auto* Source = Parts[0].Clip;
+	auto* Copy = Existing ? Existing : DuplicateObject<UAnimSequence>(Source,CreatePackage(*Path),*Name);
 	if (!Copy || !Copy->GetDataModel() || Copy->GetDataModel() == Source->GetDataModel())
 	{
 		UE_LOG(LogTemp,Error,TEXT("Could not duplicate animation model for %s"),*Name);
@@ -106,7 +113,70 @@ static UAnimSequence* Compose(FName ID, int32 Last, std::initializer_list<FPiece
 		return nullptr;
 	}
 	Copy->PostEditChange();
+	if (bGuard) Copy->GetOutermost()->GetMetaData().SetValue(Copy,Stamp,TEXT("1"));
 	return GhostCombatAssets::Save(Copy) ? Copy : nullptr;
+}
+
+// Compare both hands and shoulder lines in mesh space. The sword magnifies a
+// small change in wrist orientation, so include a virtual tip in the cost.
+static UAnimSequence* NaturalGuard()
+{
+	auto Block = [](const TCHAR* Name)
+	{
+		return Load<UAnimSequence>(FString(TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_"))+Name+TEXT("_Seq"));
+	};
+	auto* Start = Block(TEXT("Start"));
+	auto* Loop = Block(TEXT("Loop"));
+	auto* End = Block(TEXT("End"));
+	constexpr int32 Span = 64;
+	if (!Start || !End || !Loop || Loop->GetNumberOfSampledKeys() <= Span) return nullptr;
+	struct FPose
+	{
+		FVector P[5];
+		double Cost(const FPose& Other) const
+		{
+			double Sum = 0.;
+			for (int32 I=0; I<5; ++I) Sum += FVector::DistSquared(P[I],Other.P[I]);
+			return Sum;
+		}
+	};
+	auto At = [](const UAnimSequence& Clip,int32 Frame)
+	{
+		const auto& Skeleton = Clip.GetSkeleton()->GetReferenceSkeleton();
+		auto Sample = [&](FName Bone)
+		{
+			FTransform T = FTransform::Identity;
+			const auto* M = Clip.GetDataModel();
+			for (int32 I=Skeleton.FindBoneIndex(Bone); I>0; I=Skeleton.GetParentIndex(I))
+			{
+				FName Key = Skeleton.GetBoneName(I);
+				T *= M->IsValidBoneTrackName(Key) ? M->GetBoneTrackTransform(Key,FFrameNumber(Frame))
+					: Skeleton.GetRefBonePose()[I];
+			}
+			return T;
+		};
+		auto Hand = Sample(TEXT("hand_r"));
+		return FPose{{Hand.GetLocation(),Sample(TEXT("hand_l")).GetLocation(),Sample(TEXT("upperarm_l")).GetLocation(),
+			Sample(TEXT("upperarm_r")).GetLocation(),Hand.TransformPosition(FVector(0,0,95))}};
+	};
+	const int32 FirstEnd = Start->GetNumberOfSampledKeys()-1;
+	const FPose Enter = At(*Start,FirstEnd), Leave = At(*End,0);
+	TArray<FPose> Poses;
+	TArray<double> Motion;
+	int32 Best = 0;
+	double Score = BIG_NUMBER;
+	for (int32 I=0; I<Loop->GetNumberOfSampledKeys(); ++I)
+	{
+		Poses.Add(At(*Loop,I));
+		Motion.Add(I ? Motion[I-1]+Poses[I].Cost(Poses[I-1]) : 0.);
+		if (I < Span) continue;
+		const double Cost = Enter.Cost(Poses[I-Span])+Leave.Cost(Poses[I])+Motion[I]-Motion[I-Span];
+		if (Cost < Score) { Score = Cost; Best = I-Span; }
+	}
+	UE_LOG(LogTemp,Display,TEXT("Rival guard natural loop [%d,%d]"),Best,Best+Span);
+	const FPiece Pieces[] = {{Start,0,12,0,FirstEnd},{Loop,8,72,Best,Best+Span,4},
+		{End,68,84,0,End->GetNumberOfSampledKeys()-1,4}};
+	return Compose(TEXT("Rival.Guard"),84,Pieces);
 }
 
 static bool FinishPresentation(UGhostRivalProfile& Set)
@@ -223,7 +293,7 @@ static bool Build()
 		int32 From=0, int32 To=0) -> FMove&
 	{
 		auto& Move = *Builder.Add(ID,E::Strike,false,0,Last,-1);
-		Move.Animation = Compose(ID,Last,Parts);
+		Move.Animation = ID == TEXT("Rival.Guard") ? NaturalGuard() : Compose(ID,Last,MakeArrayView(Parts.begin(),int32(Parts.size())));
 		Move.Distance = Distance;
 		Move.TravelDelay = From/60.f;
 		Move.TravelSeconds = (To-From)/60.f;
@@ -341,6 +411,14 @@ static bool Build()
 	return Builder.Finish() && FinishPresentation(*Set);
 }
 }
+
+static FAutoConsoleCommand GhostUpgradeRivalCommand(TEXT("Ghost.UpgradeRivalCombat"),
+	TEXT("Upgrade duel combat without rebuilding the arena."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		const bool bOK = GhostRivalAssets::NaturalGuard() != nullptr;
+		UE_LOG(LogTemp,Display,TEXT("Ghost.UpgradeRivalCombat %s"),bOK ? TEXT("PASS") : TEXT("FAIL"));
+	}));
 
 static FAutoConsoleCommand GhostBuildRivalCommand(TEXT("Ghost.BuildRival"),
 	TEXT("Create the rival sword moves and duel arena while preserving existing authored packages."),
