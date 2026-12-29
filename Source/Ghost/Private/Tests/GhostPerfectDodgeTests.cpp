@@ -6,6 +6,7 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostPoiseComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
@@ -257,6 +258,17 @@ public:
 			if (Elapsed < 1.2) break;
 			Test.TestTrue(TEXT("Heavy connected"), Enemy->Health->Health < Enemy->Health->MaxHealth);
 			Prepare();
+			// The sparring partner now resists launch until its poise breaks. Set up that
+			// opening through the normal hit path without contributing to the combo damage.
+			if (const auto* Poise = Enemy->FindComponentByClass<UGhostPoiseComponent>())
+			{
+				FGhostHitWindow Opener;
+				Opener.Damage = 0.f;
+				Opener.PoiseDamage = Poise->Maximum;
+				Enemy->Combat->ReceiveHit(Player, Opener);
+				Test.TestTrue(TEXT("Launcher drill starts in a poise break"), Enemy->Combat->IsMeleeBroken());
+				Test.TestEqual(TEXT("Opener leaves HP intact"), Enemy->Health->Health, Enemy->Health->MaxHealth);
+			}
 			Hero->SubmitCommand(C::Light);
 			Advance();
 			break;
@@ -291,7 +303,8 @@ public:
 			Advance();
 			break;
 		case EStep::WaitForAI:
-			if (Enemy->Combat->CurrentMove() != TEXT("Enemy.Punch") || Enemy->Combat->GetFrame() < 6.f) break;
+			if (Enemy->Combat->CurrentMove().IsNone() || Enemy->Combat->CurrentMove() != Enemy->SelectAttack(*Player, false) ||
+				Enemy->Combat->GetFrame() < 6.f) break;
 			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftShift, IE_Pressed, 1.f));
 			Advance();
 			break;
