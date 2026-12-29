@@ -96,6 +96,7 @@ void UGhostOrbitBladeComponent::Equip(UGhostBladeTrajectoryProfile* NewProfile)
 
 void UGhostOrbitBladeComponent::ResetBlades(bool bKeepDebris)
 {
+	bExecutionPose = false;
 	if (FX)
 	{
 		if (bKeepDebris) FX->EndPaths();
@@ -140,10 +141,32 @@ void UGhostOrbitBladeComponent::Present()
 	}
 }
 
+void UGhostOrbitBladeComponent::PoseExecution(const FTransform& Left, const FTransform& Right, float Weight, bool bReturn)
+{
+	if (!Profile || !UGhostExecutionComponent::Occupied(GetOwner())) return;
+	if (!bExecutionPose)
+	{
+		ResetBlades();
+		if (!Profile) return;
+		bExecutionPose = true;
+	}
+	Pose[0].Blend(Home(0),Left,Weight);
+	Pose[1].Blend(Home(1),Right,Weight);
+	for (int32 I=0; I<Meshes.Num(); ++I) Meshes[I]->SetWorldTransform(Pose[I]);
+	if (FX) FX->Update(Pose[0],Pose[1],Weight>.01f,Weight>.01f && bReturn,false);
+}
+
+void UGhostOrbitBladeComponent::EndExecutionPose()
+{
+	if (!bExecutionPose) return;
+	ResetBlades();
+	if (Profile) Present();
+}
+
 void UGhostOrbitBladeComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
-	if (!Profile || !OwnerCombat) return;
+	if (!Profile || !OwnerCombat || bExecutionPose) return;
 	if (bLeaving)
 	{
 		if (Pass.Progress >= 1.f || UGhostExecutionComponent::Occupied(GetOwner()) || OwnerCombat->Health->IsDead())

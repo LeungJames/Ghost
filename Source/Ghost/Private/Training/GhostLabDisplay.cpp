@@ -95,8 +95,8 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 		if (S.bResources && Combat)
 		{
 			Box(42,331,295,32,Dark);
-			Text(FString::Printf(TEXT("空连 %d     续空 %d     空闪 %d     牵引 %d"),
-				3-Combat->AirHits,2-Combat->AirVolleys,int32(!Combat->bAirDodged),
+			Text(FString::Printf(TEXT("悬停 %d     续空 %d     空闪 %d     牵引 %d"),
+				FMath::Max(0,Combat->MaxHoverStrikes-Combat->AirHits),Combat->InAirDescent() ? 0 : 2-Combat->AirVolleys,int32(!Combat->bAirDodged),
 				int32(Combat->Chain && !Combat->Chain->AirSpent())),52,347,14,Blue);
 		}
 		return;

@@ -41,6 +41,8 @@ public:
 	void SetFighter(UGhostMoveSetDataAsset* Alternate, UGhostLoadoutDataAsset* InLoadout);
 	void ResetSelection();
 	void Present(UGhostMoveSetDataAsset* Set);
+	/** The visible grip can be temporary during a shot, handoff or execution. */
+	const UGhostMoveSetDataAsset* PresentedSet() const { return Displayed.Get(); }
 	UFUNCTION(BlueprintPure) UGhostMoveSetDataAsset* Selected() const;
 	UGhostMoveSetDataAsset* Ranged() const;
 

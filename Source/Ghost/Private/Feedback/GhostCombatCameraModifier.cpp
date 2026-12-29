@@ -369,7 +369,7 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 		Impact.Shake *= .62f;
 	}
 	if (!bReceived && (Contact.MoveID == TEXT("Fist.Breaker") || Cue.bSlam ||
-		Contact.MoveID == TEXT("Katana.Ground.Heavy") || Contact.MoveID == TEXT("Katana.Ground.Light04")))
+		Contact.MoveID == TEXT("Katana.Ground.Heavy")))
 	{
 		const bool bFire = Contact.MoveID == TEXT("Fist.Breaker");
 		if (bFire) VortexAt = Now;

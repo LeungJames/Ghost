@@ -4,6 +4,7 @@
 
 #include "Animation/AnimSequence.h"
 #include "Characters/GhostCharacter.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostHitDetectionComponent.h"
@@ -20,6 +21,99 @@
 #include "GameTime.h"
 #include "NiagaraSystem.h"
 #include "Sound/SoundBase.h"
+
+namespace GhostAssist
+{
+	static bool StepsBack(FName ID)
+	{
+		// The orbit loadout still lunges on a close parry. Only its countershot retreats.
+		return ID == TEXT("Mage.Assist.Storm") || ID == TEXT("Mage.Assist.Storm.Air") ||
+			ID == TEXT("Briar.Assist.Storm") || ID == TEXT("Briar.Assist.Storm.Air") ||
+			ID == TEXT("Orbit.Wave") || ID == TEXT("Orbit.Wave.Air");
+	}
+
+	static bool VisibleAfter(const ACharacter& Hero, const ACharacter& Focus, FVector Step, bool bBriar = false)
+	{
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostAssistLOS), false, &Hero);
+		Query.AddIgnoredActor(&Focus);
+		// The briar field tests actor centers. Other spells and the camera aim at chest height.
+		const FVector From = bBriar ? Hero.GetActorLocation() : UGhostTargetingComponent::AimPoint(Hero);
+		const FVector To = bBriar ? Focus.GetActorLocation() : UGhostTargetingComponent::AimPoint(Focus);
+		return !Hero.GetWorld()->LineTraceTestByChannel(From + Step, To, ECC_Visibility, Query);
+	}
+
+	// In midair the ordinary step-height probe cannot reach the landing surface.
+	// Compare the floor below both ends of this substep without changing the fall.
+	static bool CanLandAfter(const ACharacter& Hero, FVector Step)
+	{
+		const FVector From = Hero.GetActorLocation();
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostAssistFloor), false, &Hero);
+		FHitResult Below, Ahead;
+		if (!Hero.GetWorld()->LineTraceSingleByChannel(Below, From, From - FVector::UpVector * 2500.,
+			ECC_Visibility, Query)) return false;
+		return Hero.GetWorld()->LineTraceSingleByChannel(Ahead, From + Step,
+			Below.ImpactPoint + Step - FVector::UpVector * Hero.GetCharacterMovement()->MaxStepHeight,
+			ECC_Visibility, Query) && Hero.GetCharacterMovement()->IsWalkable(Ahead);
+	}
+}
+
+void UGhostPartyComponent::StartRetreat(FVector Away, float Range)
+{
+	if (Combat->Approach) Combat->Approach->Track(0.f);
+	const float Limit = Combat->Movement->IsFalling() ? Profile->AirRetreat : Profile->GroundRetreat;
+	RetreatDistance = FMath::Clamp(Profile->AssistRange - Range, 0.f, FMath::Max(0.f, Limit));
+	if (RetreatDistance <= 0.f) return;
+	RetreatDirection = Away;
+	RetreatAge = 0.f;
+	Combat->Movement->Velocity.X = Combat->Movement->Velocity.Y = 0.;
+	// Movement pauses during hit stop and outlives the real-time switch camera.
+	Hero->OnCharacterMovementUpdated.AddUniqueDynamic(this, &UGhostPartyComponent::AdvanceRetreat);
+}
+
+void UGhostPartyComponent::StopRetreat()
+{
+	if (RetreatDistance > 0.f && IsValid(Hero))
+		Hero->OnCharacterMovementUpdated.RemoveDynamic(this, &UGhostPartyComponent::AdvanceRetreat);
+	RetreatDistance = 0.f;
+}
+
+void UGhostPartyComponent::AdvanceRetreat(float DeltaSeconds, FVector, FVector)
+{
+	auto* Focus = Combat->Target.Get();
+	if (!Combat->Active || !Focus || Combat->IsStunned() || !Hero->IsPlayerControlled())
+	{
+		StopRetreat();
+		return;
+	}
+	if (Combat->IsFrozen() || DeltaSeconds <= 0.f) return;
+	const float Duration = FMath::Max(.01f, Profile->RetreatSeconds);
+	const float Before = 1.f - RetreatAge / Duration;
+	RetreatAge = FMath::Min(RetreatAge + DeltaSeconds, Duration);
+	const float After = 1.f - RetreatAge / Duration;
+	float Travel = RetreatDistance * (Before * Before - After * After);
+	const auto* Locked = Combat->Targeting ? Combat->Targeting->GetLockedTarget() : nullptr;
+	const bool bBriar = Combat->ActiveSet->bBriar;
+	// Bound the final step even at low frame rates or if the attacker backs away.
+	while (Travel > UE_KINDA_SMALL_NUMBER && RetreatDistance > 0.f)
+	{
+		const float Room = Profile->AssistRange - Hero->GetHorizontalDistanceTo(Focus);
+		const float Amount = FMath::Min3(Travel, Room, 24.f);
+		const FVector Step = RetreatDirection * Amount;
+		const FVector Next = Hero->GetActorLocation() + Step;
+		if (Amount <= UE_KINDA_SMALL_NUMBER ||
+			!GhostAssist::VisibleAfter(*Hero, *Focus, Step, bBriar) ||
+			(Locked && (Locked != Focus || bBriar) && (FVector::Dist(Next, Locked->GetActorLocation()) > UGhostTargetingComponent::ShotRange ||
+				!GhostAssist::VisibleAfter(*Hero, *Locked, Step))) ||
+			(Combat->Movement->IsFalling() && !GhostAssist::CanLandAfter(*Hero, Step)) ||
+			!UGhostApproachComponent::SafeStep(*Hero, Step, Combat->Movement->IsMovingOnGround()))
+		{
+			StopRetreat();
+			return;
+		}
+		Travel -= Amount;
+	}
+	if (RetreatAge >= Duration) StopRetreat();
+}
 
 float UGhostPartyComponent::PredictArrival() const
 {
@@ -69,10 +163,7 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	if (bProjectile)
 	{
 		// Only direct bolt collisions reach this path. A caster behind cover cannot be reflected at.
-		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostAssistLOS), false, Hero);
-		Query.AddIgnoredActor(Enemy.Character);
-		if (GetWorld()->LineTraceTestByChannel(UGhostTargetingComponent::AimPoint(*Hero),
-			UGhostTargetingComponent::AimPoint(*Enemy.Character), ECC_Visibility, Query)) return false;
+		if (!GhostAssist::VisibleAfter(*Hero, *Enemy.Character, FVector::ZeroVector)) return false;
 	}
 	else
 	{
@@ -107,9 +198,11 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	if (!bProjectile) UGhostCombatRecorder::Resolve(Enemy,Enemy.AttackSerial,Contact.HitIndex,ContactTime,EGhostRead::Assist);
 	AssistedAt = Now;
 	ReadyAt = SwitchedAt + Profile->AssistCooldown;
-	if (!bProjectile)
+	if (!bProjectile) Enemy.Trace->MarkResolved(Contact.HitIndex, Hero);
+	if (bMage && GhostAssist::StepsBack(ID))
+		StartRetreat(-Toward, float(Offset.Size2D()));
+	else if (!bProjectile)
 	{
-		Enemy.Trace->MarkResolved(Contact.HitIndex, Hero);
 		const double Gap = Offset.Size2D() - Hero->GetSimpleCollisionRadius() - Enemy.Character->GetSimpleCollisionRadius();
 		Combat->Dash(Toward, FMath::Clamp(float(Gap) - 14.f, 0.f, Row->Approach), .11f, nullptr);
 	}

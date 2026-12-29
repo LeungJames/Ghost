@@ -157,7 +157,7 @@ static bool Equip(UGhostMoveSetDataAsset& Set, FTree& Tree)
 	Set.GroundLight = TEXT("Axe.Light1");
 	Set.GroundHeavy = TEXT("Axe.Charge");
 	Set.Launcher = TEXT("Axe.Launcher");
-	Set.AirLight = TEXT("Axe.Air1");
+	Set.AirLight = TEXT("Axe.Drop");
 	Set.AirHeavy = TEXT("Axe.Dive");
 	Set.PursuitLimit = 130.f;
 	Set.ChaseGap = 72.f;
@@ -285,7 +285,8 @@ static void Techniques(FTree& Tree)
 		M->Warp.MissDistance = 315.f;
 		M->Warp.StandOff = 144.f;
 	}
-	Tree.Chain(TEXT("Axe.Rush"),29,53,TEXT("Axe.Light2"),TEXT("Axe.Heavy"));
+	Tree.B.Branch(TEXT("Axe.Rush"),C::Light,TEXT("Axe.Light2"),29,53,T::Normal,true);
+	Tree.B.Branch(TEXT("Axe.Rush"),C::Heavy,TEXT("Axe.Heavy"),29,53,T::Normal,true);
 	Tree.B.Entry(T::ForwardForward,C::Light,false,TEXT("Axe.Rush"));
 	if (auto* M = Tree.Move(TEXT("Axe.Roll"),TEXT("Roll"),67,133,114,1.26f))
 	{
@@ -307,8 +308,7 @@ static void Techniques(FTree& Tree)
 
 static void Air(FTree& Tree)
 {
-	const FName Rise(TEXT("Axe.Rise")), One(TEXT("Axe.Air1")), Two(TEXT("Axe.Air2")), Three(TEXT("Axe.Air3"));
-	const FName Whirl(TEXT("Axe.AirWhirl")), Leap(TEXT("Axe.Leap")), Dive(TEXT("Axe.Dive"));
+	const FName Rise(TEXT("Axe.Rise"));
 	if (auto* M = Tree.Move(Rise,TEXT("Jump"),10,39,18,1.36f,E::Rise,true))
 	{
 		M->Distance = 130.f;
@@ -316,32 +316,39 @@ static void Air(FTree& Tree)
 		M->Effects.bEcho = true;
 		Tree.B.Sound(*M,TEXT("Jump"),10,.85f);
 	}
-	if (auto* M = Tree.Move(One,TEXT("Combo04_2"),4,39,24,1.29f,E::AirStrike,true))
-		Tree.Chop(*M,12,19,14,5,Tree.Cut,-6,W::None,true);
-	if (auto* M = Tree.Move(Two,TEXT("Combo04_3"),10,47,29,1.26f,E::AirStrike,true))
-		Tree.Chop(*M,18,25,16,6,Tree.Cut,8,W::None,true);
-	if (auto* M = Tree.Move(Three,TEXT("Combo04_4"),22,64,46,1.3f,E::AirStrike,true))
-		Tree.Chop(*M,32,39,22,10,Tree.Heavy,-32);
-	if (auto* M = Tree.Move(Whirl,TEXT("Skill01_WhirlWind"),52,92,82,1.43f,E::AirStrike,true))
+	Tree.Chain(Rise,18,36,TEXT("Axe.Drop"),TEXT("Axe.Dive"));
+	// One continuous overhand cut. The blade sweeps before the descent, the
+	// short middle segment loops until the capsule actually reaches the floor.
+	if (auto* M = Tree.Move(TEXT("Axe.Drop"),TEXT("Combo01_4"),28,44,-1,1.65f,E::DiveStart,true))
 	{
-		Tree.Chop(*M,62,67,8,3,Tree.Spin,5);
-		Tree.Chop(*M,72,78,11,4,Tree.Cut,5);
+		M->FollowUp = TEXT("Axe.DropLoop");
+		M->VerticalSpeed = -1280.f;
+		auto& Hit = Tree.Chop(*M,37,43,12,6,Tree.Cut,-83.f);
+		Hit.bCanClash = false;
+		Hit.Reaction.Type = R::Slam;
 	}
-	if (auto* M = Tree.Move(Leap,TEXT("Combo05_1"),26,61,49,1.26f,E::AirStrike,true))
+	if (auto* M = Tree.Move(TEXT("Axe.DropLoop"),TEXT("Combo01_4"),44,48,-1,.55f,E::DiveLoop,true))
 	{
-		M->Distance = 295.f;
-		M->TravelSeconds = .16f;
-		M->Effects.bEcho = true;
-		Tree.Chop(*M,38,43,21,8,Tree.Cut,-71);
+		M->FollowUp = TEXT("Axe.DropLand");
+		M->VerticalSpeed = -1280.f;
 	}
-	Tree.Chain(Rise,18,36,One,Dive);
-	Tree.Chain(One,24,37,Two,Dive);
-	Tree.Chain(Two,29,45,Three,Dive);
-	Tree.Chain(Three,46,61,NAME_None,Dive);
-	Tree.Chain(Whirl,82,91,Three,Dive);
-	Tree.Chain(Leap,49,58,Two,Dive);
-	Tree.B.Branch(One,C::Light,Whirl,30,37,T::Pause);
-	Tree.B.Entry(T::ForwardForward,C::Light,true,Leap);
+	if (auto* M = Tree.Move(TEXT("Axe.DropLand"),TEXT("Combo01_4"),48,76,58,1.38f,E::DiveLand))
+	{
+		// Full budget on a low-altitude slam. A successful aerial contact
+		// deducts its share only from that particular target at impact.
+		Tree.B.Slam(*M,49,52,30,15,141.f);
+		auto& Hit = M->Hits.Last();
+		Hit.Presentation = Tree.Heavy;
+		Hit.HitStop = Tree.Heavy->Cue.Stop;
+		Hit.Wound = W::Detonate;
+		Hit.OriginOffset = FVector(84.,0.,14.);
+		Hit.Knockback = 0.f;
+		M->DrawFrame = M->StartFrame;
+		M->Effects.Start = 48;
+		M->Effects.End = 52;
+		M->Effects.ArcTilt = -86.f;
+		Tree.B.Sound(*M,TEXT("Slam"),49,.94f);
+	}
 }
 
 static void Dives(FTree& Tree)
@@ -389,6 +396,84 @@ static void Dives(FTree& Tree)
 	Install(TEXT("Axe.CounterDive"),TEXT("Axe.CounterLoop"),TEXT("Axe.CounterLand"),true,true);
 	Tree.B.Entry(T::BackForward,C::Heavy,true,TEXT("Axe.Meteor"));
 	Tree.B.Entry(T::Counter,C::Heavy,true,TEXT("Axe.CounterDive"));
+}
+
+// Run from both installers: FBuilder::Add deliberately leaves already saved
+// moves alone. A fresh axe has four lights, the combo upgrade adds five/six.
+bool Upgrade(UGhostMoveSetDataAsset& Set, bool& bDirty)
+{
+	const auto Retired = [](FName ID)
+	{
+		return ID == TEXT("Axe.Air1") || ID == TEXT("Axe.Air2") || ID == TEXT("Axe.Air3") ||
+			ID == TEXT("Axe.AirWhirl") || ID == TEXT("Axe.Leap");
+	};
+	bDirty |= Set.Moves.RemoveAll([&](const auto& M) { return Retired(M.ID); }) > 0;
+	bDirty |= Set.Skills.RemoveAll([&](const auto& S) { return Retired(S.Move) || Retired(S.Alternate); }) > 0;
+	auto Assign = [&bDirty](auto& Out, auto Value)
+	{
+		if (Out != Value) { Out = Value; bDirty = true; }
+	};
+	Assign(Set.AirLight,FName(TEXT("Axe.Drop")));
+	for (auto& M : Set.Moves)
+	{
+		for (auto& B : M.Branches)
+			if (Retired(B.Next)) Assign(B.Next, Set.AirLight);
+		if (Retired(M.FollowUp)) Assign(M.FollowUp, Set.AirLight);
+	}
+	FTree Tree(Set);
+	if (!Tree.Ready()) return false;
+	Air(Tree);
+	Dives(Tree);
+	for (auto& M : Set.Moves)
+	{
+		if (M.Action != E::DiveStart && M.Action != E::DiveLoop && M.Action != E::DiveLand) continue;
+		using S = EGhostAxeSlam;
+		const bool bLight = M.ID == TEXT("Axe.Drop") || M.ID == TEXT("Axe.DropLoop") || M.ID == TEXT("Axe.DropLand");
+		const bool bHeavy = M.ID == TEXT("Axe.Dive") || M.ID == TEXT("Axe.Loop") || M.ID == TEXT("Axe.Land");
+		Assign(M.AxeSlam,bLight ? S::Light : bHeavy ? S::Heavy : S::Special);
+		if (M.Action == E::DiveStart) Assign(M.DrawFrame,M.StartFrame);
+		if (M.Action != E::DiveLand) continue;
+		if (M.Hits.Num() != 1) return false;
+		auto& Hit = M.Hits[0];
+		Assign(Hit.bMeleeImpact,true);
+		// A radial displacement is assigned only to secondary heavy victims.
+		Assign(Hit.Reaction.PushDistance,0.f);
+		Assign(Hit.Knockback,0.f);
+		const int32 Link = Hit.End + (bLight ? 6 : 9);
+		Assign(M.LinkFrom,Link);
+		Assign(M.DodgeFrom,Link);
+		Assign(M.BufferSeconds,.28f);
+		Tree.B.Branch(M.ID,C::Light,Set.GroundLight,Link,M.EndFrame);
+	}
+	// The slow preparation ends five source keys before the blade becomes
+	// active. Preserve every authored hit, pause, dodge and heavy exit.
+	// Windup is measured from the move's entry to its first live frame.
+	// The charged release, gap closers, assist and counter keep their timing.
+	struct FTiming { const TCHAR* Name; float Windup, Swing; };
+	constexpr FTiming Timings[] = {
+		{TEXT("Axe.Light1"),.28f,1.55f}, {TEXT("Axe.Light2"),.29f,1.52f}, {TEXT("Axe.Light3"),.30f,1.55f},
+		{TEXT("Axe.Light4"),.35f,1.51f}, {TEXT("Axe.Light5"),.34f,1.60f}, {TEXT("Axe.Light6"),.39f,1.65f},
+		{TEXT("Axe.Tear"),.30f,1.50f}, {TEXT("Axe.Double"),.28f,1.53f}, {TEXT("Axe.Launcher"),.26f,1.51f},
+		{TEXT("Axe.Spin"),.27f,1.46f}, {TEXT("Axe.Whirl"),.28f,1.48f},
+		{TEXT("Axe.Reverse"),.24f,1.47f}, {TEXT("Axe.Wheel"),.25f,1.49f},
+		{TEXT("Axe.Haft"),.23f,1.46f}, {TEXT("Axe.Press"),.24f,1.48f},
+		{TEXT("Axe.Crush"),.33f,1.53f}, {TEXT("Axe.Heavy"),.34f,1.49f}
+	};
+	for (const auto& Timing : Timings)
+	{
+		const FName ID(Timing.Name);
+		auto* M = Set.Moves.FindByPredicate([ID](const auto& Def) { return Def.ID == ID; });
+		if (!M) continue; // The combo installer supplies the remaining entries.
+		if (M->Hits.IsEmpty() || M->FPS() <= 0.f) return false;
+		const int32 Key = M->Hits[0].Start - 5;
+		const float Frames = Timing.Windup * M->FPS() - 5.f / Timing.Swing;
+		if (Key <= M->StartFrame || Frames <= 0.f) return false;
+		Assign(M->Rate,Timing.Swing);
+		Assign(M->SwingFrame,Key);
+		Assign(M->WindupRate,float(Key-M->StartFrame)/Frames);
+	}
+	bDirty |= Tree.B.Changed();
+	return Tree.bValid && Tree.B.IsValid();
 }
 
 static void Assists(FTree& Tree)
@@ -451,10 +536,10 @@ bool BuildGhostAxe()
 	if (!Tree.Ready() || !Equip(*Set,Tree)) return false;
 	Ground(Tree);
 	Techniques(Tree);
-	Air(Tree);
-	Dives(Tree);
+	bool bDirty = false;
+	if (!Upgrade(*Set,bDirty)) return false;
 	Assists(Tree);
-	if (!Tree.bValid || !Tree.B.Finish() || !Attach(Set)) return false;
+	if (!Tree.bValid || !Tree.B.Finish(bDirty) || !Attach(Set)) return false;
 	UE_LOG(LogTemp,Display,TEXT("Ghost axe ready: %d moves, %d techniques"),Set->Moves.Num(),Set->Skills.Num());
 	return true;
 }

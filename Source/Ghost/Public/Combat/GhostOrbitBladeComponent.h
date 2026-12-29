@@ -18,6 +18,9 @@ public:
 	UGhostOrbitBladeComponent();
 	void Equip(UGhostBladeTrajectoryProfile* NewProfile);
 	void ResetBlades(bool bKeepDebris = false);
+	/** An execution owns the two visible meshes, with no collision pass or planted return. */
+	void PoseExecution(const FTransform& Left, const FTransform& Right, float Weight, bool bReturn);
+	void EndExecutionPose();
 	bool IsRecalling() const;
 	void LeaveFighter();
 	void ResolveDetached(const FGhostHitContext& Contact, uint32 Serial);
@@ -55,6 +58,7 @@ private:
 	float ReleasedRate = 0.f;
 	TSet<TWeakObjectPtr<AActor>> Resolved;
 	bool bLeaving = false;
+	bool bExecutionPose = false;
 	FTransform Pose[2];
 	float Remaining = 0.f;
 	TOptional<FVector> ReturnPoint;

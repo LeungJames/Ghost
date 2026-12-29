@@ -35,11 +35,27 @@ namespace GhostHUD
 {
 	struct FHint { const TCHAR* Keys; const TCHAR* Action; };
 
+	struct FMeleeMeter
+	{
+		float Fill;
+		FLinearColor Color;
+		const TCHAR* Label;
+		explicit FMeleeMeter(const UGhostCombatComponent& Combat)
+		{
+			const float Left = Combat.PressureLeft();
+			Fill = Left > 0.f ? FMath::Min(1.f,Left / 1.5f) : Combat.EnemyPoiseRatio();
+			Color = Left > .35f ? FLinearColor(.18f,.95f,.82f) :
+				Left > 0.f ? FLinearColor(1.f,.29f,.1f) : FLinearColor(1.f,.69f,.21f);
+			Label = Left > .35f ? TEXT("BREAK") : Left > 0.f ? TEXT("RECOVERING") :
+				Combat.HasAttackArmor() ? TEXT("ARMOR") : TEXT("POISE");
+		}
+	};
+
 	static const TCHAR* LightHint(const APawn& Player, bool bAir)
 	{
 		if (!bAir) return TEXT("Light");
 		const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
-		return Combat && !Combat->HasAirStrikeRemaining() ? TEXT("Air limit") : TEXT("Air light");
+		return Combat && Combat->InAirDescent() ? TEXT("Falling light") : TEXT("Air light");
 	}
 
 	static FString WeaponLabel(const APawn& Player)
@@ -423,6 +439,13 @@ void AGhostGymHUD::DrawHUD()
 		Enemy->IsA<AGhostBossCharacter>() ? TEXT("WARDEN") :
 		Enemy->IsA<AGhostRangedEnemyCharacter>() ? TEXT("PYROMANCER") : TEXT("BOXER");
 	const bool bEnemyDown = HealthBar(Enemy, Opponent, Coral, true);
+	if (!bEnemyDown && Enemy->Combat->UsesMeleePoise())
+	{
+		const GhostHUD::FMeleeMeter Meter(*Enemy->Combat);
+		Rect(Width-436.f,69.f,388.f,3.f,FLinearColor(.1f,.11f,.14f));
+		Rect(Width-48.f-388.f*Meter.Fill,69.f,388.f*Meter.Fill,3.f,Meter.Color);
+		Label(Meter.Label,Width-48.f,91.f,Meter.Color,1.f);
+	}
 	const TCHAR* Status = bPlayerDown || bEnemyDown ? TEXT("K.O.   /   RESETTING")
 		: Practice && Practice->IsActive() ? TEXT("COMBAT LAB")
 		: (Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING"));
@@ -568,6 +591,12 @@ void AGhostEclipseHUD::DrawFormation(const AGhostGymGameMode& Gym, const APawn& 
 		if (bLocked) DrawRect(Ice,(L-3)*Unit,(Y-3)*Unit,(Length+6)*Unit,11*Unit);
 		DrawRect(Ink,(L-2)*Unit,(Y-2)*Unit,(Length+4)*Unit,9*Unit);
 		DrawRect(Fill,L*Unit,Y*Unit,Length*Ratio*Unit,5*Unit);
+		if (Member->Combat->UsesMeleePoise() && (bLocked || Member->Combat->IsMeleeBroken() || Member->Combat->EnemyPoiseRatio() < 1.f))
+		{
+			const GhostHUD::FMeleeMeter Meter(*Member->Combat);
+			DrawRect(Ink,(L-1)*Unit,(Y+7)*Unit,(Length+2)*Unit,5*Unit);
+			DrawRect(Meter.Color,L*Unit,(Y+8)*Unit,Length*Meter.Fill*Unit,3*Unit);
+		}
 		if (bWinding)
 		{
 			DrawRect(Ink,(L-1)*Unit,(Y-10)*Unit,(Length+2)*Unit,5*Unit);
@@ -705,6 +734,14 @@ void AGhostEclipseHUD::DrawHUD()
 	DrawClash(*Player, Unit);
 	DrawParty(*Player, Unit, 44.f, bFull ? Y+14.f : Y+36.f);
 	if (!bFull) Label(GhostHUD::WeaponLabel(*Player), 44.f, Y + 22.f, 14.f, Ice);
+	if (!Gym->IsHorde() && Enemy->Combat->UsesMeleePoise() && !Enemy->Health->IsDead())
+	{
+		const GhostHUD::FMeleeMeter Meter(*Enemy->Combat);
+		const float End = Width-44.f, PY = Y+Thickness+7.f;
+		Rect(End-Length-2.f,PY-2.f,Length+4.f,9.f,Ink);
+		Rect(End-Length*Meter.Fill,PY,Length*Meter.Fill,5.f,Meter.Color);
+		Label(Meter.Label,End,PY+19.f,14.f,Meter.Color,1.f);
+	}
 	if (Rival)
 	{
 		const float End = Width-44.f, PY = Y + Thickness+7.f;

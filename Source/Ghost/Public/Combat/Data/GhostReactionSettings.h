@@ -15,7 +15,9 @@ enum class EGhostReactionType : uint8
 	Launch,
 	Air,
 	Slam,
-	Death
+	Death,
+	AirLeft,
+	AirRight
 };
 
 USTRUCT(BlueprintType)

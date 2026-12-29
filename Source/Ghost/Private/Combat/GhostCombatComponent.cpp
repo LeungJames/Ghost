@@ -21,6 +21,11 @@
 #include "Characters/GhostCharacter.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
+#include "Characters/GhostHordeFighter.h"
+#include "Characters/GhostBossCharacter.h"
+#include "Characters/GhostRivalCharacter.h"
+#include "AI/GhostHordeDirector.h"
+#include "Training/GhostGymGameMode.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostWoundComponent.h"
 #include "Combat/GhostPoiseComponent.h"
@@ -84,10 +89,43 @@ void UGhostCombatComponent::BeginPlay()
 	Approach = Character->FindComponentByClass<UGhostApproachComponent>();
 	Equipment = Character->FindComponentByClass<UGhostEquipmentComponent>();
 	if (Equipment) Equipment->Initialize(MoveSet);
+	// Install only on ordinary melee actors. Bosses already own a distinct default subobject.
+	if (!Poise && Character->IsA<AGhostEnemyCharacter>() && !Character->IsA<AGhostBossCharacter>() &&
+		!Character->IsA<AGhostRivalCharacter>() && !Character->IsA<AGhostRangedEnemyCharacter>())
+	{
+		MeleePoise = NewObject<UGhostPoiseComponent>(Character);
+		MeleePoise->ConfigureMelee();
+		MeleePoise->RegisterComponent();
+		SetMeleePoiseEnabled(true);
+	}
+}
+
+void UGhostCombatComponent::SetMeleePoiseEnabled(bool bEnabled)
+{
+	if (!MeleePoise || bEnabled == UsesMeleePoise()) return;
+	MeleePoise->ResetPoise();
+	Poise = bEnabled ? MeleePoise.Get() : nullptr;
+	bTookOpeningHit = bMeleeSwing = bShortReaction = false;
+	MeleeOutcome = EGhostMeleeOutcome::None;
+}
+
+float UGhostCombatComponent::EnemyPoiseRatio() const { return Poise ? Poise->GetRatio() : 1.f; }
+bool UGhostCombatComponent::IsMeleeBroken() const { return UsesMeleePoise() && Poise->IsBroken(); }
+float UGhostCombatComponent::PressureLeft() const { return IsMeleeBroken() ? Poise->TimeLeft() : 0.f; }
+
+bool UGhostCombatComponent::HasAttackArmor() const
+{
+	return Poise && !Poise->IsBroken() && (!UsesMeleePoise() || bMeleeSwing);
+}
+
+bool UGhostCombatComponent::ResistsControl() const
+{
+	return Poise && (!UsesMeleePoise() || bMeleeSwing || Poise->IsRecovering());
 }
 
 void UGhostCombatComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (AirReleaseElapsed >= 0.f || AirPartner.IsValid()) EndAirMotion();
 	if (Movement && Character && Character->GetMesh()) Thaw();
 	Super::EndPlay(Reason);
 }
@@ -223,7 +261,6 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	const bool bReaction = Kind == EGhostAction::Reaction;
 	const bool bAir = Movement->IsFalling();
 	if (!bReaction && (IsStunned() || IsFrozen() || Move->bAir != bAir)) return false;
-	if (Kind == EGhostAction::AirStrike && !bCounter && !HasAirStrikeRemaining()) return false;
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
 	const bool bCarryTarget = Active && (((Active->Action == EGhostAction::AirStrike || Active->Action == EGhostAction::Shoot) && bConfirmed) ||
 		Active->Action == EGhostAction::Rise);
@@ -234,9 +271,25 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (ActiveSet && ActiveSet != Set) SetDrawn(false);
 	const float Pushed = bLinkedInput && bConfirmed && !bClashed ? PushedDistance : 0.f;
 	const auto PreviousTarget = Target;
+	// A hit on a bystander cannot authorize holding whichever opponent is
+	// selected next. Only continue a launch, tether/volley or existing pair.
+	const bool bCarryAir = (Active && Active->Action == EGhostAction::Rise) || HangRemaining > 0.f ||
+		(AirPartner.IsValid() && AirPartner->Character.Get() == PreviousTarget.Get());
+	const bool bAxeStart = Kind == EGhostAction::DiveStart && Move->AxeSlam != EGhostAxeSlam::None;
+	const bool bAxePhase = Active && Active->AxeSlam != EGhostAxeSlam::None && Move->AxeSlam == Active->AxeSlam &&
+		(Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
+	const bool bKeepBreak = bAxePhase && CanBreakLink();
+	const auto* Chased = ChasedVictim.Get();
+	const bool bConfirmedChase = Chased && Chased->Character.Get() == PreviousTarget.Get() &&
+		Chased->ResetSerial == ChasedReset && Chased->Movement->IsFalling();
+	const bool bCarryAxe = bConfirmedChase || (bCarryAir && (!Active || Active->Action != EGhostAction::Rise)) ||
+		(!Active && Chain && Chain->IsAnchor(PreviousTarget.Get()));
+	const bool bDropTogether = bAxePhase && Kind == EGhostAction::DiveLoop && Move->AxeSlam == EGhostAxeSlam::Heavy &&
+		AirPartner.IsValid() && AirPartner->Character.Get() == PreviousTarget.Get();
 	const bool bQuickRelease = Active && Active->Action == EGhostAction::Charge && Active->TapMove == ID &&
 		GuardAttack == AttackSerial && GuardPressedAt >= 0.;
 	FinishMove(true);
+	ChasedVictim.Reset();
 	ActiveSet = Set;
 	if (Equipment)
 		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
@@ -246,6 +299,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	CastWindows.Reset();
 	Playing = *Move;
 	Move = Active = &Playing;
+	if (!bAxePhase) AxeCutTarget.Reset();
+	if (bAxeStart) PrepareAxeSlam();
 	bClashed = false;
 	Frame = float(Move->StartFrame);
 	if (BladeHeat)
@@ -256,7 +311,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	bConfirmed = bChase = false;
 	Trace->ResetAttack();
 	const bool bAim = !bReaction && Character->IsA<AGhostCharacter>() &&
-		(!Move->Hits.IsEmpty() || (Kind == EGhostAction::DiveStart && Move->Distance > 0));
+		(!Move->Hits.IsEmpty() || bAxeStart || (Kind == EGhostAction::DiveStart && Move->Distance > 0));
 	if (bAim)
 	{
 		const bool bShot = Kind == EGhostAction::Shoot || (!Move->Hits.IsEmpty() && Move->Hits[0].Shape == EGhostHitShape::Spell);
@@ -265,8 +320,24 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 			Target = Targeting ? Targeting->GetLockedTarget() : nullptr;
 			AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		}
+		else if (ID == Set->LandingLight)
+		{
+			// Never acquire a bystander when the airborne target disappeared.
+			Target = ForcedTarget;
+			if (!Target.IsValid())
+			{
+				Playing.Warp.bEnabled = false;
+				Playing.Distance = 0.f;
+			}
+		}
+		else if (bAxePhase && PreviousTarget.IsValid()) Target = PreviousTarget;
 		else if (IsValid(ForcedTarget)) Target = ForcedTarget;
 		else SelectTarget(bShot);
+		if (bAxeStart && Target.IsValid() && Playing.Distance > 0.f)
+		{
+			const float Gap = Character->GetSimpleCollisionRadius() + Target->GetSimpleCollisionRadius() + Move->ApproachGap;
+			Playing.Distance = FMath::Clamp(float(Character->GetHorizontalDistanceTo(Target.Get())) - Gap, 0.f, Playing.Distance);
+		}
 		if (Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
 		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
@@ -287,7 +358,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	const bool bWarped = Montage != nullptr;
 	if (!Montage)
 		Montage = Anim->PlaySlotAnimationAsDynamicMontage(Move->Animation, TEXT("DefaultSlot"), Move->BlendIn,
-			Move->BlendOut, Move->Rate, 1, 0.f, Frame / Move->FPS());
+			Move->BlendOut, Move->SwingFrame > Move->StartFrame ? Move->WindupRate : Move->Rate, 1, 0.f, Frame / Move->FPS());
 	if (!Montage)
 	{
 		FinishMove(false);
@@ -295,7 +366,30 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	}
 	if (bCounter)
 		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Counter(*this);
+	// A failed montage or a cancelled approach must not advance the chain.
+	if (Kind != EGhostAction::Dodge || bAir)
+	{
+		ResumeLight = 0;
+		if (!bAir && Kind == EGhostAction::Strike && Set->LightAt(1))
+			for (const auto& Branch : Move->Branches)
+				if (Branch.Command == EGhostCommand::Light && Branch.Technique == EGhostTechnique::Normal && !Branch.bRequireHit)
+				{
+					if (const auto* Next = Set->Find(Branch.Next)) ResumeLight = Next->GroundBeat;
+					break;
+				}
+	}
+	if (bKeepBreak) BreakLinkAttack = AttackSerial;
+	else ClearBreakLink();
+	if (bAxePhase && Kind == EGhostAction::DiveLand && Pending.Input == EGhostCommand::Light &&
+		!Pending.bAutomatic && Pending.Remaining >= -UE_SMALL_NUMBER)
+	{
+		Pending.Remaining = Move->BufferSeconds;
+		Pending.bBreakLink = bKeepBreak;
+	}
 	ClearCounter();
+	MeleeOutcome = EGhostMeleeOutcome::None;
+	bMeleeSwing = UsesMeleePoise() && !bReaction && !Move->Hits.IsEmpty() &&
+		Move->Hits[0].Shape == EGhostHitShape::Fist && !FGhostThreat::IsSpecial(*Move);
 	bCounterDive = bContinueDive || (bCounter && Kind == EGhostAction::DiveStart);
 	if (bCounterDive && Kind == EGhostAction::DiveLand)
 	{
@@ -312,7 +406,10 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	}
 	if (Move->DrawFrame >= 0 && Frame >= Move->DrawFrame) SetDrawn(true);
 	bOrbitDiveTarget = Kind == EGhostAction::DiveStart && bCarryTarget;
-	if (Kind == EGhostAction::AirStrike) ++AirHits;
+	LandingFrame = MAX_uint64;
+	LandingTarget.Reset();
+	if (Kind == EGhostAction::AirStrike && Character->IsA<AGhostCharacter>())
+		StartAirStrike(bCarryAir ? PreviousTarget.Get() : nullptr);
 	if (Kind == EGhostAction::Dodge)
 	{
 		bPerfectDodge = EvadeIncomingAttacks(Set->PerfectDodge);
@@ -333,7 +430,11 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	else if (!bReaction)
 	{
 		Character->ConsumeMovementInputVector();
-		if (Kind == EGhostAction::DiveStart)
+		if (bAxeStart)
+			StartAxeSlam(bCarryAxe && Target == PreviousTarget);
+		else if (bAxePhase && Kind == EGhostAction::DiveLoop && Move->AxeSlam != EGhostAxeSlam::Special)
+			BeginDive(Move->VerticalSpeed,bDropTogether);
+		else if (Kind == EGhostAction::DiveStart)
 		{
 			// Give the blade pass its own window before starting the downward impulse.
 			if (Set->OrbitProfile)
@@ -367,8 +468,12 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	return true;
 }
 
-void UGhostCombatComponent::FinishMove(bool bChain)
+void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 {
+	// A new action, approach or grapple can take ownership during free fall,
+	// when there is no longer an active montage to finish.
+	if (AirReleaseElapsed >= 0.f) EndAirMotion();
+	if (!bChain) ClearBreakLink();
 	if (Chain && Chain->Pulling())
 	{
 		Chain->Cancel();
@@ -385,7 +490,19 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 	if (Telegraph.IsValid()) Telegraph->Destroy();
 	Telegraph.Reset();
 	const FName ID = Active->ID;
+	if (ResumeLight && Active->Action == EGhostAction::Strike)
+		ResumeUntil = GetWorld()->GetTimeSeconds() + 2.;
 	const float Blend = Active->BlendOut;
+	if (bReleaseAir)
+	{
+		AirReleaseElapsed = 0.f;
+		AdvanceAirRelease(0.f);
+	}
+	else if (Active->Action == EGhostAction::AirStrike ||
+		(Active->Action == EGhostAction::DiveStart && Active->AxeSlam != EGhostAxeSlam::None)) EndAirMotion();
+	if (!bChain || Active->Action == EGhostAction::DiveLand) AxeCutTarget.Reset();
+	const bool bLandingTap = Pending.bOnLanding && Active->bAir && Movement->IsFalling();
+	bMeleeSwing = bShortReaction = bFastPunchReaction = false;
 	Active = nullptr;
 	bPerfectDodge = false;
 	if (Warp) Warp->Stop();
@@ -398,7 +515,7 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 	Montage = nullptr;
 	if (!bChain)
 	{
-		Pending = {};
+		if (!bLandingTap) Pending = {};
 		bConfirmed = bChase = false;
 		SetDrawn(false);
 		if (!Movement->IsFalling()) Target.Reset();
@@ -411,6 +528,11 @@ void UGhostCombatComponent::FinishMove(bool bChain)
 
 void UGhostCombatComponent::InterruptMove()
 {
+	ChasedVictim.Reset();
+	ResumeLight = 0;
+	LandingFrame = MAX_uint64;
+	LandingTarget.Reset();
+	if (AirPartner.IsValid()) EndAirMotion();
 	if (Chain) Chain->Cancel();
 	ResetDirection();
 	ClearCounter();
@@ -444,6 +566,8 @@ void UGhostCombatComponent::ResetCombat()
 	AGhostCombatProjectile::Clear(*GetWorld(), Character);
 	if (Targeting) Targeting->ResetLock();
 	if (Poise) Poise->ResetPoise();
+	bTookOpeningHit = false;
+	MeleeOutcome = EGhostMeleeOutcome::None;
 	if (FX) FX->Reset();
 	if (Warp) Warp->Stop();
 	StunRemaining = Frame = 0;
@@ -456,16 +580,111 @@ void UGhostCombatComponent::ResetCombat()
 void UGhostCombatComponent::SetHang(float Duration, float Speed)
 {
 	if (!Movement) return;
+	if (Duration > 0 && UsesMeleePoise() && ResistsControl()) return;
 	HangRemaining = Duration;
 	Movement->GravityScale = Duration > 0 ? .12f * NormalGravity : NormalGravity;
 	if (Duration > 0) Movement->Velocity.Z = Speed;
 }
 
-void UGhostCombatComponent::ReleaseJuggle()
+bool UGhostCombatComponent::InAirDescent() const
 {
+	return Movement && Movement->IsFalling() && (AirHits > MaxHoverStrikes ||
+		(AirHits == MaxHoverStrikes && (!Active || Active->Action != EGhostAction::AirStrike)));
+}
+
+void UGhostCombatComponent::StartAirStrike(ACharacter* Previous)
+{
+	// Count a successfully started action once, including a miss. Neither
+	// additional contacts nor a new weapon can buy another suspended swing.
+	++AirHits;
+	HangRemaining = 0.f;
+	const bool bHover = AirHits <= MaxHoverStrikes;
+	Movement->GravityScale = bHover ? 0.f : .15f * NormalGravity;
+	Movement->Velocity.Z = bHover ? 0. : FMath::Min(-75., Movement->Velocity.Z);
+	if (Previous && Target.Get() == Previous)
+		if (auto* Partner = Previous->FindComponentByClass<UGhostCombatComponent>()) PairAirTarget(*Partner);
+}
+
+void UGhostCombatComponent::PairAirTarget(UGhostCombatComponent& Other)
+{
+	// Only an airborne, controllable victim follows the player's vertical
+	// motion. A grounded grapple anchor never becomes a launched target.
+	if (!Other.Movement || !Other.Movement->IsFalling() || !Other.Health || Other.Health->IsDead() ||
+		Other.ResistsControl() || UGhostExecutionComponent::Protected(Other.Character)) return;
+	if (AirPartner.IsValid() && AirPartner.Get() != &Other) return;
+	if (Other.AirPartner.IsValid() && Other.AirPartner.Get() != this) return;
+	AirPartner = &Other;
+	Other.AirPartner = this;
+	Other.HangRemaining = 0.f;
+	Other.Movement->GravityScale = AirHits <= MaxHoverStrikes || (Active && Active->AxeSlam != EGhostAxeSlam::None)
+		? 0.f : .15f * Other.NormalGravity;
+	Other.Movement->Velocity.Z = Movement->Velocity.Z;
+}
+
+void UGhostCombatComponent::AdvanceAirRelease(float Delta)
+{
+	// Only the attacker advances the blend. Both movement components sample
+	// the same gravity fraction on their next step and keep their own velocity.
+	constexpr float Duration = .14f;
+	AirReleaseElapsed += Delta;
+	if (AirReleaseElapsed >= Duration || !Movement->IsFalling() || IsStunned() ||
+		UGhostExecutionComponent::Occupied(Character))
+	{
+		EndAirMotion();
+		return;
+	}
+	const float Scale = FMath::Lerp(.15f, 1.f, FMath::SmoothStep(0.f, Duration, AirReleaseElapsed));
+	Movement->GravityScale = NormalGravity * Scale;
+	if (auto* Other = AirPartner.Get(); Other && Other->AirPartner.Get() == this)
+		Other->Movement->GravityScale = Other->NormalGravity * Scale;
+}
+
+void UGhostCombatComponent::EndAirMotion()
+{
+	AirReleaseElapsed = -1.f;
+	if (auto* Other = AirPartner.Get(); Other && Other->AirPartner.Get() == this)
+	{
+		Other->AirPartner.Reset();
+		// The player's swing still owns its gravity if the target dies or recovers.
+		if (!Other->Character->IsA<AGhostCharacter>()) Other->SetHang(0.f);
+	}
+	AirPartner.Reset();
 	SetHang(0.f);
-	// Keep any existing descent, but discard the upward nudge from the last juggle.
-	Movement->Velocity.Z = FMath::Min(0., Movement->Velocity.Z);
+}
+
+bool UGhostCombatComponent::CanLandLight() const
+{
+	if (!Character || !Character->IsPlayerControlled() || !Movement || !Movement->IsMovingOnGround() ||
+		IsStunned() || UGhostExecutionComponent::Occupied(Character) ||
+		(Approach && Approach->Running()) || (Chain && Chain->Pulling())) return false;
+	if (!bWasAir) return LandingFrame == GFrameCounter && !Active;
+	return AirHits > 0 && (!Active || (Active->Action == EGhostAction::AirStrike && !Active->bUninterruptible));
+}
+
+bool UGhostCombatComponent::ConsumeLandingLight()
+{
+	// Input delegates may run before or after our PostPhysics landing tick.
+	// Before it, leave the one pending edge for the ground transition.
+	if (!Movement->IsMovingOnGround() || bWasAir) return false;
+	auto* Set = SelectedSet();
+	const bool bValid = Set && CanLandLight() && Pending.Input == EGhostCommand::Light &&
+		!Pending.bAutomatic && !Pending.bBreakLink && Pending.Remaining >= -UE_SMALL_NUMBER;
+	const auto Direction = Pending.Direction;
+	Pending = {};
+	if (!bValid) return false;
+	auto* Previous = Targeting ? Targeting->GetLockedTarget() : nullptr;
+	if (!Previous) Previous = LandingTarget.Get();
+	if (Previous)
+	{
+		// Apply the ordinary melee range and line-of-sight checks. A different
+		// soft target must not silently inherit this landing attack.
+		const auto Toward = Previous->GetActorLocation() - Character->GetActorLocation();
+		if (!Targeting || UGhostExecutionComponent::Protected(Previous) ||
+			Targeting->SelectTarget(Toward, false, Previous) != Previous) Previous = nullptr;
+	}
+	AttackDirection = Direction.GetSafeNormal2D();
+	const FName ID = Set->Find(Set->LandingLight) ? Set->LandingLight : Set->GroundLight;
+	return StartMove(Set, ID, false, true, Previous);
 }
 
 void UGhostCombatComponent::BeginDive(float Speed, bool bCarryTarget)
@@ -475,13 +694,15 @@ void UGhostCombatComponent::BeginDive(float Speed, bool bCarryTarget)
 	// Only carry a confirmed juggle into the slam. Damage is dealt once, on landing.
 	if (!bCarryTarget || !Target.IsValid() || Character->GetDistanceTo(Target.Get()) > 190.f) return;
 	auto* Victim = Target->FindComponentByClass<UGhostCombatComponent>();
-	if (!Victim || !Victim->Movement->IsFalling() || Victim->Health->IsDead()) return;
+	if (!Victim || !Victim->Movement->IsFalling() || Victim->Health->IsDead() || Victim->ResistsControl() ||
+		UGhostExecutionComponent::Protected(Target.Get())) return;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostDive), false, Character);
 	Params.AddIgnoredActor(Target.Get());
 	if (GetWorld()->LineTraceTestByChannel(Character->GetActorLocation(), Target->GetActorLocation(), ECC_Visibility, Params)) return;
 	Victim->SetHang(0);
 	Victim->Movement->Velocity = FVector(0,0,Speed);
-	Victim->StunRemaining = FMath::Max(Victim->StunRemaining, .4f);
+	if (!Victim->UsesMeleePoise() || Victim->IsMeleeBroken())
+		Victim->StunRemaining = FMath::Max(Victim->StunRemaining, .4f);
 }
 
 void UGhostCombatComponent::Freeze(float Duration)
@@ -517,12 +738,21 @@ void UGhostCombatComponent::Thaw()
 	Movement->SetComponentTickEnabled(bMovementWasEnabled);
 }
 
-void UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit)
+bool UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source)
 {
-	if (!Poise || !Poise->Apply(Hit)) return;
+	if (!Poise || !Poise->Apply(Hit)) return false;
 	InterruptMove();
 	Movement->StopMovementImmediately();
-	TryStartMove(Poise->BreakMove);
+	if (!TryStartMove(Poise->BreakMove) && UsesMeleePoise()) TryStartMove(MoveSet->GroundHit);
+	if (UsesMeleePoise())
+	{
+		bTookOpeningHit = true;
+		if (Source && Source->IsPlayerControlled())
+			if (auto* Hero = Source->FindComponentByClass<UGhostCombatComponent>()) Hero->GrantBreakLink(Character);
+		if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
+			Gym->Director->NotifyMeleeBreak(*CastChecked<AGhostEnemyCharacter>(Character));
+	}
+	return true;
 }
 
 bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& Hit)
@@ -530,7 +760,7 @@ bool UGhostCombatComponent::ReceiveHit(AActor* Attacker, const FGhostHitWindow& 
 	return ResolveDamage(Attacker, Hit, nullptr);
 }
 
-bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
+bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact, bool bDetached)
 {
 	if (UGhostExecutionComponent::Protected(Character)) return false;
 	if (!Health || Health->IsDead() || (Hit.Threat == EGhostThreatType::Normal && Active &&
@@ -539,6 +769,8 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	ResetDirection();
 	ClearCounter();
 	LastPush = 0.f;
+	if (Hit.bMeleeImpact)
+		if (auto* Fighter = Cast<AGhostHordeFighter>(Character)) Fighter->ReserveSlamImpact();
 	float DamageTaken = Hit.Damage;
 	if (const auto* Lab = GhostPractice::Active(GetWorld()); Lab && Lab->Health!=0)
 		DamageTaken = FMath::Min(DamageTaken,FMath::Max(0.f,Health->Health-1.f));
@@ -547,6 +779,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	if (auto* Orbit = GetOwner()->FindComponentByClass<UGhostOrbitBladeComponent>()) Orbit->ResetBlades();
 	if (Health->IsDead())
 	{
+		if (UsesMeleePoise()) Poise->ResetPoise();
 		InterruptMove();
 		Movement->StopMovementImmediately();
 		if (MoveSet)
@@ -555,16 +788,66 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		Freeze(Hit.HitStop);
 		return true;
 	}
-	if (Poise || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger ||
+	const FName Previous = CurrentMove();
+	if (UsesMeleePoise() && !FGhostThreat::IsSpecialAttack(Character))
+	{
+		const bool bMelee = Hit.bMeleeImpact || Hit.Shape == EGhostHitShape::Blade || Hit.Shape == EGhostHitShape::Fist ||
+			Hit.Shape == EGhostHitShape::OrbitBlade;
+		const bool bOpening = !bMeleeSwing && !bTookOpeningHit && bMelee && !Hit.bLowStagger;
+		const bool bRecovery = bOpening && Active && !Active->Hits.IsEmpty();
+		FGhostHitWindow Cost = Hit;
+		if (bRecovery)
+			Cost.PoiseDamage = (Hit.PoiseDamage < 0 ? Hit.Damage * Poise->StandardDamageScale : Hit.PoiseDamage)
+				+ Poise->RecoveryBonus;
+		const bool bWasBroken = Poise->IsBroken();
+		if (bWasBroken && bMelee && !bDetached) Poise->RefreshPressure();
+		const bool bNewBreak = !bWasBroken && !Poise->IsRecovering() &&
+			ApplyPoise(Cost, bMelee && !bDetached ? Cast<ACharacter>(Attacker) : nullptr);
+		// Initial break consumes this reaction. Keep the target nearby even on a combo finisher.
+		if (bOpening && !bWasBroken && !bNewBreak && !Poise->IsRecovering())
+		{
+			bTookOpeningHit = true;
+			InterruptMove();
+			StunRemaining = FMath::Clamp(Hit.Stun,.08f,.16f);
+			FGhostHitWindow Tap = Hit;
+			Tap.LaunchSpeed = Tap.Knockback = 0.f;
+			Tap.Reaction.Type = EGhostReactionType::Default;
+			if (!Hit.bMeleeImpact) Tap.Reaction.PushDistance = FMath::Min(12.f, Tap.Reaction.PushDistance);
+			ResolveReaction(Attacker,Tap,Contact,Previous);
+			bShortReaction = true;
+			Freeze(Hit.HitStop);
+		}
+		else if (bWasBroken && !Hit.bLowStagger && Hit.Shape != EGhostHitShape::Shot)
+		{
+			InterruptMove();
+			StunRemaining = FMath::Min(Hit.Stun,Poise->TimeLeft());
+			FGhostHitWindow Follow = Hit;
+			if (Hit.Presentation && Hit.Presentation->Cue.bCounter)
+			{
+				Follow.Knockback = 0.f;
+				Follow.Reaction.PushDistance = FMath::Min(24.f,Follow.Reaction.PushDistance);
+			}
+			ResolveReaction(Attacker,Follow,Contact,Previous);
+			Freeze(Hit.HitStop);
+		}
+		// A spent opening or the initial poise break can skip ResolveReaction.
+		// Displace a secondary directly, without adding another stagger or hit.
+		if (Hit.bMeleeImpact && Hit.Reaction.PushDistance > 0.f && LastPush <= 0.f && Attacker && !ResistsControl())
+			SlideOnGround((Character->GetActorLocation()-Attacker->GetActorLocation()).GetSafeNormal2D(), Hit.Reaction);
+		OnReceivedHit.Broadcast(Attacker,DamageTaken);
+		return true;
+	}
+	if ((Poise && !UsesMeleePoise()) || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger ||
 		(Active && FGhostThreat::IsSpecialAttack(Character)))
 	{
-		ApplyPoise(Hit);
+		if (!UsesMeleePoise()) ApplyPoise(Hit);
 		OnReceivedHit.Broadcast(Attacker, DamageTaken);
 		return true;
 	}
 	InterruptMove();
 	StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
-	ResolveReaction(Attacker, Hit, Contact);
+	ResolveReaction(Attacker, Hit, Contact, Previous);
+	bFastPunchReaction = Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher;
 	OnReceivedHit.Broadcast(Attacker, DamageTaken);
 	Freeze(Hit.HitStop);
 	return true;
@@ -575,6 +858,10 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	AActor* Other = Contact.Victim;
 	auto* Victim = Other->FindComponentByClass<UGhostCombatComponent>();
 	if (!Victim || Victim == this || Other->IsA<AGhostCharacter>() == Character->IsA<AGhostCharacter>()) return false;
+	const bool bAxeCut = !CastSerial && !bSecondary && Active && Active->AxeSlam == EGhostAxeSlam::Light &&
+		Active->Action == EGhostAction::DiveStart;
+	if (bAxeCut && (AxeCutTarget.IsValid() || !Victim->Movement->IsFalling() ||
+		(Target.IsValid() && Target.Get() != Other))) return false;
 	if (auto* Guard = Other->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->Block(Contact,Hit,Fraction,GuardResult))
 	{
 		// A stance can break without taking damage. The defender already gets
@@ -594,12 +881,16 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	}
 	const auto* SourceMontage = Montage.Get();
 	const bool bProtected = Victim->Poise && !Victim->Poise->IsBroken();
+	const bool bArmored = Victim->HasAttackArmor();
 	FGhostResolvedHit Resolved;
 	Resolved.Contact = Contact;
 	Resolved.Profile = Hit.Presentation;
 	Resolved.Ignition = Hit.Ignition;
 	Resolved.AttackSerial = CastSerial ? CastSerial : AttackSerial;
 	const bool bDetached = bSecondary || (CastSerial && (!Active || CastSerial != AttackSerial));
+	Resolved.bAirStrike = !bDetached && Active && Active->Action == EGhostAction::AirStrike &&
+		Character->IsA<AGhostCharacter>() && Movement->IsFalling() && Victim->Movement->IsFalling() &&
+		(Hit.Shape == EGhostHitShape::Blade || Hit.Shape == EGhostHitShape::Fist);
 	auto& Cue = Resolved.Cue;
 	if (Hit.Presentation) Cue = Hit.Presentation->Cue;
 	else Cue.Stop = Hit.HitStop;
@@ -616,6 +907,8 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		Cue.Strength *= 1.25f;
 	}
 	FGhostHitWindow Damage = Hit;
+	if (!bDetached && Active && Active->AxeSlam != EGhostAxeSlam::None && Hit.bMeleeImpact)
+		ApplyAxeImpact(*Victim, Damage);
 	Damage.HitStop = Cue.Stop;
 	if (Hit.Ignition && Damage.PoiseDamage<0.f && Victim->Poise)
 	{
@@ -636,7 +929,8 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			Cue.SlowSeconds = FMath::Max(.15f,Cue.SlowSeconds);
 		}
 	}
-	if (!Victim->ResolveDamage(Character, Damage, &Contact)) return false;
+	if (!Victim->ResolveDamage(Character, Damage, &Contact, bDetached)) return false;
+	if (bAxeCut && Active && Montage.Get() == SourceMontage) DropAxeTarget(*Victim);
 	if (Wounds)
 	{
 		if (Hit.Wound == EGhostWoundAction::Apply && !Victim->Health->IsDead())
@@ -645,7 +939,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	}
 	Resolved.bKilled = Victim->Health->IsDead();
 	Resolved.bBrokePoise = !Resolved.bKilled && bProtected && Victim->Poise->IsBroken();
-	Resolved.bArmored = !Resolved.bKilled && bProtected && !Resolved.bBrokePoise;
+	Resolved.bArmored = !Resolved.bKilled && bArmored && !Resolved.bBrokePoise;
 	// Keep V2's short attacker-only stop against live super armor. A longer
 	// stop here would also extend the player's held clash pose.
 	if (bSecondary) Cue.Stop = 0.f;
@@ -679,6 +973,14 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		return true;
 	}
 	if (!Active || Montage.Get() != SourceMontage) return true;
+	// A reaction interrupts the victim's motion on every contact, including
+	// the second hit of a multi-hit swing. Restore the pair, not the budget.
+	if (Active->Action == EGhostAction::AirStrike && Character->IsA<AGhostCharacter>() &&
+		Movement->IsFalling() && (!bConfirmed || Target.Get() == Other))
+	{
+		PairAirTarget(*Victim);
+		if (AirPartner.Get() == Victim) Target = Victim->Character;
+	}
 	if (!bConfirmed)
 	{
 		if (Active->Action == EGhostAction::Launcher &&
@@ -687,35 +989,12 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			bChase = true;
 			Target = Victim->Character;
 		}
-		else if (Active->Action == EGhostAction::Shoot && Active->bAir && Active->VerticalSpeed >= 0.f && AirVolleys < 2 &&
+		else if (Active->Action == EGhostAction::Shoot && Active->bAir && Active->VerticalSpeed >= 0.f && AirVolleys < 2 && !InAirDescent() &&
 			Victim->Movement->IsFalling() && !Victim->Health->IsDead())
 		{
 			++AirVolleys;
 			SetHang(.38f, 15.f);
 			Victim->SetHang(.38f, 15.f);
-			Target = Victim->Character;
-		}
-		else if (Active->Action == EGhostAction::AirStrike && Chain && Chain->IsAnchor(Victim->Character.Get()) &&
-			Movement->IsFalling() && Target.Get() == Other)
-		{
-			// A grounded boss supports only the attacker's juggle. Never lift or stall the boss.
-			if (HasAirStrikeRemaining() && !Victim->Health->IsDead()) SetHang(.48f, 25.f);
-			else ReleaseJuggle();
-		}
-		else if (Active->Action == EGhostAction::AirStrike && Victim->Movement->IsFalling() && !Victim->Health->IsDead())
-		{
-			// A late tap or weapon swap can spend the last strike on a chain opener.
-			if (HasAirStrikeRemaining())
-			{
-				const float Correction = FMath::Clamp(float(Other->GetActorLocation().Z - Character->GetActorLocation().Z), -40.f, 40.f);
-				SetHang(.48f, 25.f + Correction);
-				Victim->SetHang(.48f, 25.f - Correction);
-			}
-			else
-			{
-				ReleaseJuggle();
-				Victim->ReleaseJuggle();
-			}
 			Target = Victim->Character;
 		}
 	}
@@ -741,6 +1020,8 @@ void UGhostCombatComponent::TickMove(float Delta)
 	SampleTick = GFrameCounter;
 	SampleStart = From;
 	Frame = Anim->Montage_GetPosition(Montage) * M.FPS();
+	if (M.SwingFrame > M.StartFrame && From < M.SwingFrame && Frame >= M.SwingFrame)
+		Anim->Montage_SetPlayRate(Montage, M.Rate);
 	if (BladeHeat) BladeHeat->Advance(*this);
 	UpdatePursuit();
 	if (Approach) Approach->Align(*this, Delta);
@@ -793,6 +1074,17 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 {
 	const auto& M = *Active;
 	if (IsFrozen() || Consume(From)) return;
+	if (bMeleeSwing && Frame >= M.Hits.Last().End + 1.f)
+	{
+		bMeleeSwing = false;
+		if (MeleeOutcome == EGhostMeleeOutcome::None)
+		{
+			MeleeOutcome = EGhostMeleeOutcome::Miss;
+			UGhostCombatRecorder::EndAttack(*this);
+		}
+		if (CastChecked<AGhostEnemyCharacter>(Character)->ContinueMeleeCombo() || !Active) return;
+		bTookOpeningHit = false;
+	}
 	// Continuous fire may chain at a real branch, but never reserves the manual input buffer.
 	if (bShootDown && M.Action == EGhostAction::Shoot && Pending.Input == EGhostCommand::None &&
 		M.Branches.ContainsByPredicate([&](const auto& Branch)
@@ -826,14 +1118,21 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 		UGhostCombatRecorder::EndAttack(*this);
 		if (M.Action == EGhostAction::Reaction && !M.FollowUp.IsNone() && StartMove(ActiveSet,M.FollowUp)) return;
 		if (M.Action == EGhostAction::DiveStart && StartMove(ActiveSet, M.FollowUp)) return;
-		FinishMove(false);
+		const bool bReleaseAir = M.Action == EGhostAction::AirStrike && Character->IsA<AGhostCharacter>() && Movement->IsFalling();
+		FinishMove(false, bReleaseAir);
 	}
 }
 
 void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta, Type, Tick);
+	// The poise deadline runs on world time, even during local hit stop.
+	if (!Character->IsA<AGhostCharacter>() && (AirPartner.IsStale() ||
+		(AirPartner.IsValid() && (!Movement->IsFalling() || Health->IsDead() || ResistsControl() ||
+			UGhostExecutionComponent::Occupied(Character))))) EndAirMotion();
+	if (AirReleaseElapsed >= 0.f) AdvanceAirRelease(Delta);
 	if (UGhostExecutionComponent::Occupied(Character)) return;
+	if (Active && Active->Action == EGhostAction::AirStrike && Health->IsDead()) InterruptMove();
 	if (bPerfectDodge && (Health->IsDead() || !Character->IsPlayerControlled())) InterruptMove();
 	if (IsFrozen())
 	{
@@ -846,30 +1145,48 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 			return;
 		}
 		Thaw();
+		if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ResumeAfterParry();
 		Delta = 0.f;
 	}
 	if (Chain) Chain->Advance(*this,Delta);
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
+	if (auto* Chased = ChasedVictim.Get(); Chased && !Chased->Movement->IsFalling()) ChasedVictim.Reset();
 	if (CounterRemaining > 0.f && Delta > 0.f &&
 		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= 0.f) ClearCounter();
 	if (bChase && Active)
 	{
 		bChase = false;
-		if (Target.IsValid() && Target->GetCharacterMovement()->IsFalling())
+		const bool bHeld = bStandaloneLaunch ? bLaunchDown && MovePress == LaunchPress : bHeavyDown && MovePress == HeavyPress;
+		const auto* Life = Target.IsValid() ? Target->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+		if (bHeld && Life && !Life->IsDead() && Target->GetCharacterMovement()->IsFalling())
 		{
 			Movement->SetMovementMode(MOVE_Falling);
 			Movement->Velocity = FVector(0,0,Target->GetCharacterMovement()->Velocity.Z);
-			StartMove(ActiveSet, Active->FollowUp);
+			// The launch button and the confirmed contact are both still valid.
+			// Preserve that identity through natural Rise completion only, up to
+			// the next action. Soft targeting or a new hard lock cannot claim it.
+			const auto Launched = Target;
+			if (StartMove(ActiveSet, Active->FollowUp) && Active && Active->Action == EGhostAction::Rise &&
+				Launched.IsValid() && Target == Launched)
+			{
+				ChasedVictim = Launched->FindComponentByClass<UGhostCombatComponent>();
+				if (ChasedVictim.IsValid()) ChasedReset = ChasedVictim->ResetSerial;
+			}
 		}
 	}
 	const bool bAir = Movement->IsFalling();
 	if (FX && bWasAir != bAir && !Active && !IsStunned()) FX->AirChanged(bAir);
 	if (bWasAir && Movement->IsMovingOnGround())
 	{
+		ChasedVictim.Reset();
+		const bool bNatural = CanLandLight();
+		const auto Previous = Target;
+		const uint32 Before = ResetSerial;
+		const auto Buffered = Pending;
 		if (Chain) Chain->Land();
 		bAirDodged = false;
 		AirHits = AirVolleys = 0;
-		if (!Active || !Active->bUninterruptible) Target.Reset();
+		if (!Active || (!Active->bUninterruptible && Active->AxeSlam == EGhostAxeSlam::None)) Target.Reset();
 		SetHang(0);
 		if (Active && (Active->Action == EGhostAction::DiveStart || Active->Action == EGhostAction::DiveLoop))
 		{
@@ -882,9 +1199,25 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 			InterruptMove();
 			bShootDown = bContinueFire;
 		}
+		if (bNatural && !Active && !IsStunned() && ResetSerial == Before)
+		{
+			LandingFrame = GFrameCounter;
+			LandingTarget = Previous;
+			if (Buffered.Input == EGhostCommand::Light && Buffered.Technique == EGhostTechnique::Normal &&
+				!Buffered.bBreakLink && !Buffered.bAutomatic)
+			{
+				Pending = Buffered;
+				Pending.bOnLanding = true;
+			}
+		}
 	}
 	bWasAir = bAir;
 	StunRemaining = FMath::Max(0.f, StunRemaining - Delta);
+	if ((bFastPunchReaction || bShortReaction) && StunRemaining <= 0.f)
+	{
+		if (Active && Active->Action == EGhostAction::Reaction) FinishMove(false);
+		bFastPunchReaction = bShortReaction = false;
+	}
 	if (HangRemaining > 0)
 	{
 		HangRemaining -= Delta;
@@ -926,7 +1259,8 @@ FString UGhostCombatComponent::DebugString() const
 	if (Pending.Technique != EGhostTechnique::Normal)
 		Windows += TEXT(" ") + UEnum::GetValueAsString(Pending.Technique);
 	if (CanCounter()) Windows += FString::Printf(TEXT(" COUNTER %.2f"), CounterRemaining);
-	if (bWasAir) Windows += FString::Printf(TEXT(" air %d/%d + %d/2"), AirHits, MaxAirHits, AirVolleys);
+	if (bWasAir) Windows += FString::Printf(TEXT(" air %d %s + %d/2"), AirHits,
+		InAirDescent() ? TEXT("descending") : TEXT("hover"), AirVolleys);
 	const auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>();
 	Windows += FString::Printf(TEXT(" window %d slide %.0fcm time %.2fx"), LastWindow, LastPush, Time ? Time->Rate() : 1.f);
 	return FString::Printf(TEXT("%s f%.1f | %s %.0fms | %s%s%s | stun %.2f stop %.2f"),

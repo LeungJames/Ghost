@@ -21,8 +21,10 @@ public:
 	bool Destination(const AGhostEnemyCharacter& Fighter, FVector& Out) const;
 	void PathFailed(const AGhostEnemyCharacter& Fighter);
 	FName ProposedAttack(const AGhostHordeFighter& Fighter, const APawn& Player) const;
-	void Commit(AGhostHordeFighter& Fighter, FName Move);
-	void FinishAttack(const AGhostHordeFighter& Fighter, FName Move);
+	FName ChooseContinuation(const AGhostHordeFighter& Fighter, const APawn& Player, TConstArrayView<FName> Choices) const;
+	void Commit(AGhostHordeFighter& Fighter, FName Move, bool bContinuation = false);
+	void FinishAttack(const AGhostHordeFighter& Fighter, FName Move, bool bContinuation = false);
+	void NotifyMeleeBreak(AGhostEnemyCharacter& Broken);
 	static bool Telegraph(const AGhostEnemyCharacter& Fighter, float& Progress);
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
@@ -46,15 +48,20 @@ private:
 	struct FArrival
 	{
 		TWeakObjectPtr<AGhostHordeFighter> Actor;
+		// INDEX_NONE has already fired in this combo. MAX_int32 is held
+		// provisionally for a finisher and must be replaced on every link.
 		int32 ReleaseFrame;
 		double At, End;
 		bool bSpecial;
 	};
 	TArray<FArrival> Arrivals;
+	double AttacksPausedUntil = 0.;
 	double LastBoltAt = -1., SpecialReadyAt = 0.;
 	bool bPreferCaster = false;
 	bool bSuspended = false;
 	void Assign(bool bRanged, const APawn& Player, double Now);
 	void Position(const APawn& Player, double Now);
+	bool CanReserve(const AGhostHordeFighter& Fighter, const APawn& Player, const FGhostMoveDefinition& Move,
+		FArrival* HeldFinish = nullptr) const;
 	static double Arrival(const FGhostMoveDefinition& Move, const FGhostHitWindow& Hit, double Distance);
 };

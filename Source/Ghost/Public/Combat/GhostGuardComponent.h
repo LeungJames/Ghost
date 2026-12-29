@@ -47,8 +47,11 @@ public:
 	void Reset();
 	/** Player input: raise the stance. The parry edge itself lives on the combat component. */
 	void Press();
-	/** Player input: lower the stance, or end it when a parry or an action interrupts it. */
+	/** Player input: lower the stance and forget the held button. */
 	void Release();
+	/** Replace the stance with the hit-stop pose without releasing the physical button. */
+	void SuspendForParry();
+	void ResumeAfterParry();
 protected:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
@@ -73,5 +76,5 @@ private:
 	bool Faces(FVector Toward) const;
 	void Absorb(float Amount, bool bLeft);
 	void Raise();
-	void Lower();
+	void Lower(bool bKeepButton = false);
 };

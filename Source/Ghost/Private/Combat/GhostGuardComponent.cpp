@@ -100,10 +100,14 @@ void UGhostGuardComponent::Raise()
 	}
 }
 
-void UGhostGuardComponent::Lower()
+void UGhostGuardComponent::Lower(bool bKeepButton)
 {
-	if (!bHolding) return;
+	// A parry suspends the pose only. An explicit release or reset must still
+	// clear the button while the pose is already down.
+	const bool bWasHolding = bHolding;
 	bHolding = false;
+	if (!bKeepButton && bPlayer && Combat && Combat->IsGuardHeld()) Combat->ReleaseGuard();
+	if (!bWasHolding) return;
 	++StanceId;
 	Recoil = FVector::ZeroVector;
 	bBraced = false;
@@ -116,7 +120,6 @@ void UGhostGuardComponent::Lower()
 	StanceSet = nullptr;
 	if (Combat)
 	{
-		if (bPlayer && Combat->IsGuardHeld()) Combat->ReleaseGuard();
 		// Mirror the raise: only the stance that unsheathed the blade puts it back.
 		if (bDrewBlade) Combat->SetDrawn(false);
 		bDrewBlade = false;
@@ -131,6 +134,19 @@ void UGhostGuardComponent::Press()
 void UGhostGuardComponent::Release()
 {
 	Lower();
+}
+
+void UGhostGuardComponent::SuspendForParry()
+{
+	Lower(true);
+}
+
+void UGhostGuardComponent::ResumeAfterParry()
+{
+	if (!bPlayer || bHolding || !Combat || !Combat->IsGuardHeld() || Combat->IsFrozen()) return;
+	// Only SubmitGuard may timestamp a new parry. A held press just blocks.
+	if (Combat->Character && Combat->Character->IsPlayerControlled() && !Combat->IsBusy()) Raise();
+	if (!bHolding) Combat->ReleaseGuard();
 }
 
 void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
@@ -169,6 +185,8 @@ void UGhostGuardComponent::Present(FGhostGuardResult& Result, const FGhostHitWin
 
 void UGhostGuardComponent::Parry(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bLeft, bool bShatter)
 {
+	// Disabled hit stop has no thaw callback.
+	ResumeAfterParry();
 	FGhostGuardResult Result;
 	Result.Contact = Contact;
 	Result.Outcome = EGhostGuardOutcome::Parry;
@@ -214,6 +232,7 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 	}
 	else if (Cue.Weapon == W::Fist) Cost = Cue.bCharged ? 75.f : bHeavy ? 38.f : 12.f;
 	else if (Cue.Weapon == W::Axe) Cost = Cue.bCharged ? 100.f : bHeavy ? 48.f : 24.f;
+	if (Hit.GuardCostOverride >= 0.f) Cost = Hit.GuardCostOverride;
 	const bool bLeft = (Contact.ImpactPoint-GetOwner()->GetActorLocation()).Dot(GetOwner()->GetActorRightVector()) < 0.;
 	const float Before = Posture;
 	Absorb(Cost,bLeft);

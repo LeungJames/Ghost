@@ -8,7 +8,7 @@ class UGhostCombatComponent;
 class UGhostHealthComponent;
 class UGhostHitDetectionComponent;
 
-/** Shared enemy pawn. The default selection policy is the gym's single punch. */
+/** Shared enemy pawn. Fixed training drills may still play individual moves. */
 UCLASS()
 class GHOST_API AGhostEnemyCharacter : public ACharacter
 {
@@ -28,8 +28,10 @@ public:
 
 	/** Called by both the StateTree condition and its task. Selection must be side-effect free. */
 	virtual FName SelectAttack(const APawn& Target, bool bPursuing) const;
-	virtual void AttackStarted(FName MoveID) {}
-	virtual float AttackRecovery() const { return PunchCooldown; }
+	virtual void AttackStarted(FName MoveID);
+	virtual float AttackRecovery() const;
+	/** Called after the last active frame has resolved, before recovery. */
+	bool ContinueMeleeCombo();
 
 	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="1", Units="cm"))
 	float PunchRange = 150.f;
@@ -44,6 +46,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="0", Units="s"))
 	float PunchCooldown = 1.5f;
 
+	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="0", Units="s"))
+	float MeleeComboCooldown = .65f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat")
 	TObjectPtr<UGhostHealthComponent> Health;
 
@@ -53,8 +58,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat")
 	TObjectPtr<UGhostHitDetectionComponent> HitDetection;
 
+protected:
+	virtual bool StartMeleeLink(const APawn& Target, TConstArrayView<FName> Choices);
+
 private:
 	void RestartBehavior();
+	int32 MeleeStep = 0;
+	bool bPreviousBlock = false;
 
 	UPROPERTY(EditInstanceOnly, Category="Combat|AI")
 	bool bPassive = false;

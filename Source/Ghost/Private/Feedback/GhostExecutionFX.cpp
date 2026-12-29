@@ -3,13 +3,17 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostOrbitBladeComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Feedback/GhostCombatAudioBus.h"
+#include "Feedback/GhostCombatAudioProfile.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostMoonFXComponent.h"
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "GameFramework/Character.h"
+#include "GhostExecutionWeapons.h"
 #include "GhostSurfaceBatch.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
@@ -149,13 +153,16 @@ static void Blade(FBatch& Ink, FBatch& Light, FVector Origin, FVector Front, FVe
 void UGhostExecutionComponent::EffectsAt(float Before)
 {
 	using namespace GhostJudgment;
+	using Weapon = EGhostExecutionWeapon;
 	const auto* Target = Other.Body.Get();
 	if (!Target) return;
-	const bool bMagic = Scene.IsMage();
+	const bool bStaff = Scene.IsMage() && (Scene.Weapon==Weapon::Legacy || Scene.Weapon==Weapon::Staff);
 	const FVector At = Target->GetMesh()->GetSocketLocation(TEXT("spine_04"));
-	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>())
+	auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>();
+	if (Audio)
 		Audio->ExecutionBeat((Scene.KillFrame-Frame)/FMath::Max(.01f,30.f*Scene.PlayRate*UGameplayStatics::GetGlobalTimeDilation(this)),At);
 	const bool bRender = FApp::CanEverRender() && Hero->GetNetMode() != NM_DedicatedServer;
+	if (Scene.Weapon==Weapon::Orbit) PoseBlades(*Hero,Scene,Frame,bKilled ? KillPoint : At);
 	auto Emit = [&](UNiagaraSystem* System, FVector Where, float Size)
 	{
 		if (!System || !bRender || GhostFeedback::ParticleScale() <= 0.f || Effects.Num() >= 8) return;
@@ -163,26 +170,92 @@ void UGhostExecutionComponent::EffectsAt(float Before)
 			FRotator::ZeroRotator,FVector::OneVector*Size,true,true,ENCPoolMethod::None))
 			Effects.Add(Effect);
 	};
+	auto Foley = [&](EGhostFoley Kind, FVector Where, int32 Index, float Gain, float Pitch)
+	{
+		const auto* Bank = Audio ? Audio->Profile() : nullptr;
+		const auto* Layer = Bank ? Bank->Layers.Find(Kind) : nullptr;
+		if (!Layer || Layer->Variations.IsEmpty()) return;
+		Sound(this,Voices,Layer->Variations[Index%Layer->Variations.Num()],Where,Gain*Layer->Gain*Bank->Gain,Pitch);
+	};
+	auto Element = [&](FName Name, FVector Where, float Volume, float Pitch)
+	{
+		if (GhostFeedback::Audio())
+			if (const auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>())
+				Sound(this,Voices,FX->ElementSounds.FindRef(Name),Where,Volume,Pitch);
+	};
 	if (Before < 0)
 	{
-		Sound(this,Voices,Profile->ChargeSound,Stage.Origin,.44f,bMagic ? .91f : 1.1f);
-		if (bMagic) Emit(Profile->Arcane,Hero->GetMesh()->GetSocketLocation(TEXT("hand_r")),.8f);
+		switch (Scene.Weapon)
+		{
+		case Weapon::Fist: Foley(EGhostFoley::ExhaleF,Stage.Origin,Scene.bComplex ? 2 : 0,.4f,1.12f); break;
+		case Weapon::Guns: Foley(EGhostFoley::Plate,Stage.Origin,1,.3f,1.3f); break;
+		case Weapon::Axe: Foley(EGhostFoley::Pull,Stage.Origin,0,.43f,.86f); break;
+		case Weapon::Orbit: Element(TEXT("RiftCut"),Stage.Origin,.36f,1.23f); break;
+		case Weapon::Briar: Element(TEXT("Wind"),Stage.Origin,.45f,1.35f); break;
+		default: Sound(this,Voices,Profile->ChargeSound,Stage.Origin,.44f,bStaff ? .91f : 1.1f); break;
+		}
+		if (bStaff) Emit(Profile->Arcane,Hero->GetMesh()->GetSocketLocation(TEXT("hand_r")),.8f);
 	}
-	for (int32 Beat : Scene.Beats)
+	// Every crossed contact gets its accent, even across a long frame. Damage
+	// stays exclusively in Strike. The two barrels share the last contact.
+	for (int32 I=0; I<=Scene.Beats.Num(); ++I)
 	{
+		const bool bFinal = I==Scene.Beats.Num();
+		if (bFinal && !bKilled) break;
+		const int32 Beat = bFinal ? Scene.KillFrame : Scene.Beats[I];
 		if (Before >= Beat || Frame < Beat) continue;
-		const FVector Accent = Scene.Style == EGhostExecutionStyle::ThunderCourt ?
+		const FVector Accent = bFinal ? KillPoint : Scene.Style == EGhostExecutionStyle::ThunderCourt ?
 			Stage.TargetOrigin + Stage.Right.RotateAngleAxis(Beat*13.f,FVector::UpVector)*105 : At;
-		if (bMagic) Emit(Profile->Arcane,Accent,.73f);
-		Sound(this,Voices,bMagic ? Profile->ChargeSound.Get() : Profile->BladeSound.Get(),Accent,.39f,1.13f-Beat*.003f);
+		switch (Scene.Weapon)
+		{
+		case Weapon::Guns:
+		{
+			const bool bBoth = bFinal && !Scene.bComplex;
+			for (int32 Hand=0; Hand<2; ++Hand)
+			{
+				if (!bBoth && Hand!=(I%2)) continue;
+				if (const auto* Gun = Barrel(*Hero,Hand!=0))
+					Sound(this,Voices,Gun->ShotSound,Hero->GetMesh()->GetSocketLocation(Gun->Bone),
+						bBoth ? .48f : .65f, Hand ? 1.035f : .965f);
+			}
+			break;
+		}
+		case Weapon::Fist:
+			Foley(Scene.bComplex && I==1 ? EGhostFoley::Fall : bFinal ? EGhostFoley::ImpactBone : EGhostFoley::Body,
+				Accent,I,bFinal ? .89f : .65f,bFinal ? .84f : 1.18f-I*.053f);
+			break;
+		case Weapon::Axe: Foley(EGhostFoley::Chop,Accent,I,bFinal ? .82f : .48f,bFinal ? .8f : 1.05f); break;
+		case Weapon::Orbit:
+			Element(bFinal ? TEXT("RiftBurst") : TEXT("RiftCut"),Accent,bFinal ? .74f : .43f,1.12f-I*.085f);
+			if (auto* Moon = Hero->FindComponentByClass<UGhostMoonFXComponent>())
+				Moon->Impact(Accent,false,Scene.bComplex && I==0 ? FVector::UpVector : Stage.Right,bFinal);
+			break;
+		case Weapon::Briar:
+			Foley(bFinal ? EGhostFoley::Burst : EGhostFoley::Tear,Accent,I,bFinal ? .71f : .37f,1.36f-I*.1f);
+			if (bFinal) Element(TEXT("Wind"),Accent,.62f,.81f);
+			break;
+		default:
+			if (!bFinal)
+			{
+				if (bStaff) Emit(Profile->Arcane,Accent,.73f);
+				Sound(this,Voices,bStaff ? Profile->ChargeSound.Get() : Profile->BladeSound.Get(),Accent,.39f,1.13f-Beat*.003f);
+			}
+			break;
+		}
 	}
 	for (const auto& Window : Scene.Swings)
-		if (Before < Window.X && Frame >= Window.X)
+	{
+		if (Before >= Window.X || Frame < Window.X) continue;
+		if (Scene.Weapon==Weapon::Axe)
+			Foley(EGhostFoley::AxeWind,Hero->GetActorLocation(),Window.X,.72f,Window.Y<Scene.KillFrame ? 1.08f : .84f);
+		else if (Scene.DrawsSword())
 			Sound(this,Voices,Profile->BladeSound,Lead.Body->GetActorLocation(),.72f,Scene.IsBoss() ? .71f : .94f);
+	}
 	if (bKilled && Before < Scene.KillFrame && Frame >= Scene.KillFrame)
 	{
-		if (bMagic) Emit(Profile->Arcane,KillPoint,Scene.IsBoss() ? 1.38f : 1.f);
-		Sound(this,Voices,Profile->EndSound,KillPoint,Scene.IsBoss() ? .65f : .82f,Scene.IsBoss() ? .72f : .96f);
+		if (bStaff) Emit(Profile->Arcane,KillPoint,Scene.IsBoss() ? 1.38f : 1.f);
+		if (Scene.DrawsSword() || bStaff || Scene.Weapon==Weapon::Axe)
+			Sound(this,Voices,Profile->EndSound,KillPoint,Scene.IsBoss() ? .65f : .82f,Scene.IsBoss() ? .72f : .96f);
 		if (auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>())
 		{
 			if (Scene.Style == EGhostExecutionStyle::GiantBlade) FX->IceFan(KillPoint,Stage.Forward);
@@ -195,6 +268,7 @@ void UGhostExecutionComponent::EffectsAt(float Before)
 void UGhostExecutionComponent::DrawEffects()
 {
 	using namespace GhostJudgment;
+	using Weapon = EGhostExecutionWeapon;
 	if (!Surface)
 	{
 		Surface = NewObject<UProceduralMeshComponent>(Hero,NAME_None,RF_Transient);
@@ -218,10 +292,19 @@ void UGhostExecutionComponent::DrawEffects()
 	const float K = Frame-Scene.KillFrame;
 	const float Size = Scene.IsBoss() ? 1.61f : 1.f;
 	const float Density = GhostFeedback::ParticleScale();
-	if (Scene.IsMage())
+	const bool bLegacy = Scene.Weapon==Weapon::Legacy;
+	const FLinearColor Tint = bLegacy ? (Scene.IsMage() ? Violet : Ice) : WeaponTint(Scene.Weapon);
+	if (!bLegacy)
+	{
+		FBatch Glass;
+		const GhostWeaponVisuals::FView View{Ink, Light, Glass, Eye, Side, Up, Density};
+		const FWeaponView Performance{View,Scene,*Hero,*Target,Frame,Origin,Floor,KillPoint};
+		Performance.Draw();
+	}
+	if ((bLegacy && Scene.IsMage()) || Scene.Weapon==Weapon::Staff)
 	{
 		if (Stage.bDuel) BindBlade(Light,*Target,Eye,Frame,-K);
-		const float Warm = FMath::SmoothStep(0.f,16.f,Frame);
+		const float Warm = FMath::SmoothStep(0.f,bLegacy ? 16.f : 7.f,Frame);
 		const float Fade = Warm*(1.f-FMath::SmoothStep(0.f,16.f,K));
 		const bool bVoid = Scene.Style == EGhostExecutionStyle::VoidCollapse;
 		const float Radius = (bVoid ? 154.f : 127.f)*Size*(.52f+.48f*Warm);
@@ -270,21 +353,25 @@ void UGhostExecutionComponent::DrawEffects()
 					Bolt(Light,Point,Eye,1.f-Age/9.f,Frame,Beat);
 				}
 			}
-			else if (K < 0.f)
+			else if (K < 0.f || (!bLegacy && K<6.f))
 			{
 				// Two sets of chains climb past each other. The top follows the
 				// lifted chest, then both ends contract into the real kill point.
-				const float Close = FMath::SmoothStep(-12.f,1.5f,K);
+				const float Close = FMath::SmoothStep(-12.f,bLegacy ? 1.5f : 0.f,K);
 				const FVector Bottom = FMath::Lerp(Floor,Origin,Close*.84f);
 				const FVector Crown = Origin + Z*((120.f-76.f*Close)*Warm);
-				for (int32 I = 0; I < 8; ++I)
+				for (int32 I = 0; I < (bLegacy ? 8 : 2); ++I)
 				{
 					const float Sign = I%2 ? -1.f : 1.f;
+					const float Catch = !bLegacy && Scene.Beats.IsValidIndex(I+1) ?
+						FMath::SmoothStep(-5.f,0.f,Frame-Scene.Beats[I+1]) : 0.f;
+					const float Loosen = bLegacy ? 0.f : FMath::SmoothStep(0.f,6.f,K);
 					auto Path = [&](float T)
 					{
-						const float Angle = I*45.f + Sign*(Frame*.82f+T*148.f);
+						const float Angle = bLegacy ? I*45.f + Sign*(Frame*.82f+T*148.f)
+							: I*180.f+Sign*(T*320.f+Frame*3.7f+64.f*Catch);
 						const FVector D = Stage.Forward.RotateAngleAxis(Angle,Z);
-						const float R = Radius*(1.f-.87f*Close)*(.33f+.79f*FMath::Sin(UE_PI*T));
+						const float R = Radius*(1.f-.87f*Close + Loosen*.68f)*(1.f-.34f*Catch)*(.33f+.79f*FMath::Sin(UE_PI*T));
 						return FMath::Lerp(Bottom,Crown,T) + D*R;
 					};
 					FVector Prev = Path(0);
@@ -295,7 +382,7 @@ void UGhostExecutionComponent::DrawEffects()
 						const FVector Link = (Prev+Next)*.5;
 						const FVector Long = (Next-Prev)*.59;
 						const FVector Short = Eye.Cross(Long).GetSafeNormal()*(J%2 ? 1.4 : 3.8);
-						const float A = Fade*(.7f+.27f*FMath::Sin(U*15.f-Frame*.49f+I));
+						const float A = Fade*(1.f-Loosen)*(.7f+.27f*FMath::Sin(U*15.f-Frame*.49f+I));
 						Line(Ink,Prev,Next,Eye,8.6f,Deep,A);
 						Line(Light,Prev,Next,Eye,13.f,Arcane,A*.19f);
 						for (int32 S : {-1,1})
@@ -306,8 +393,8 @@ void UGhostExecutionComponent::DrawEffects()
 						Prev = Next;
 					}
 					const FVector Glint = Path(FMath::Frac(Frame*.048f+I*.618f)*Warm);
-					Light.Star(Glint,Up*15,Side*4,Crystal,Fade);
-					Light.Star(Glint,Side*26,Up*4,Arcane,Fade);
+					Light.Star(Glint,Up*15,Side*4,Crystal,Fade*(1.f-Loosen));
+					Light.Star(Glint,Side*26,Up*4,Arcane,Fade*(1.f-Loosen));
 				}
 			}
 			if (bKilled && Scene.IsBoss() && K < 16.f)
@@ -323,19 +410,26 @@ void UGhostExecutionComponent::DrawEffects()
 	for (const auto& Sweep : Scene.Swings)
 	{
 		if (Frame < Sweep.X || Frame > Sweep.Y || !GhostFeedback::Trails()) continue;
-		if (const auto* Player = Cast<AGhostCharacter>(Hero); Player && Player->GetSword() && Combat->MoveSet)
+		const bool bAxe = Scene.Weapon==Weapon::Axe;
+		if (!bAxe && !Scene.DrawsSword()) continue;
+		const auto* Player = Cast<AGhostCharacter>(Hero);
+		const auto* Grip = bAxe ? VisibleWeapon(*Hero) : Combat->MoveSet.Get();
+		if (Grip && Player && (bAxe || Player->GetSword()))
 		{
-			const FTransform Pose = Player->GetSword()->GetComponentTransform();
-			const FVector Root = Pose.TransformPosition(Combat->MoveSet->BladeBase);
-			const FVector Tip = Pose.TransformPosition(Combat->MoveSet->BladeTip);
+			const FTransform Pose = bAxe ? Grip->Grip*Hero->GetMesh()->GetSocketTransform(TEXT("hand_r")) :
+				Player->GetSword()->GetComponentTransform();
+			const FVector Root = Pose.TransformPosition(Grip->BladeBase);
+			const FVector Tip = Pose.TransformPosition(Grip->BladeTip);
 			const FVector Edge = Tip+(Tip-Root)*(Scene.IsBoss() ? .73 : .13);
-			Line(Ink,Root,Edge,Eye,12.f,Ice,.75f);
+			Line(Ink,Root,Edge,Eye,12.f,Tint,.75f);
 			Line(Light,Root,Edge,Eye,3.f,Crystal,.87f);
 			if (Scene.IsBoss() && bKilled) Line(Light,Edge,KillPoint,Eye,4.f,Ice,1.f-K/6.f);
 		}
-		const FVector Axis = Scene.IsBoss() ? -Z : Stage.Right.RotateAngleAxis(Stage.Side*29.f,Stage.Forward);
+		const float Tilt = bLegacy ? 29.f : Scene.bComplex ? -42.f : 8.f;
+		const FVector Axis = bAxe ? (Sweep.Y<Scene.KillFrame ? Z : -Z) :
+			Scene.IsBoss() ? -Z : Stage.Right.RotateAngleAxis(Stage.Side*Tilt,Stage.Forward);
 		Blade(Ink,Light,Hero->GetActorLocation()+Z*18,Stage.Forward,Axis,
-			(Frame-Sweep.X)/(Sweep.Y-Sweep.X),132.f*Size,Ice);
+			(Frame-Sweep.X)/(Sweep.Y-Sweep.X),(bAxe ? 148.f : 132.f)*Size,Tint);
 	}
 	if (bKilled && K < 19.f && GhostFeedback::Contact())
 	{
@@ -343,9 +437,10 @@ void UGhostExecutionComponent::DrawEffects()
 		const float Flash = 1.f-FMath::SmoothStep(.03f,.35f,T);
 		const float A = FMath::Square(1.f-T);
 		const FVector Point = KillPoint + Eye*9;
-		const FVector Axis = Side.RotateAngleAxis(Scene.IsMage() ? 71.f : -24.f,Eye);
+		const float Angle = Scene.Weapon==Weapon::Guns ? 0.f :
+			(Scene.Weapon==Weapon::Axe || Scene.Weapon==Weapon::Fist) ? 88.f : Scene.IsMage() ? 71.f : -24.f;
+		const FVector Axis = Side.RotateAngleAxis(Angle,Eye);
 		const FVector Across = Eye.Cross(Axis);
-		const FLinearColor Tint = Scene.IsMage() ? Violet : Ice;
 		Light.Star(Point,Axis*(148*Size),Across*(5*Size),Crystal,Flash);
 		Light.Star(Point,Across*(83*Size),Axis*(3*Size),Tint,Flash);
 		FRandomStream Random(19);
@@ -361,7 +456,7 @@ void UGhostExecutionComponent::DrawEffects()
 			Ink.Star(P,Length*1.6,Width*2,Deep,A);
 			Light.Star(P,Length,Width,I%4 ? Tint : Crystal,(1.f-T)*.76f);
 			if (!Scene.IsMage() && I%4 == 0)
-				Ink.Star(P,Side*28,Up*17,Ice,A*.19f);
+				Ink.Star(P,Side*28,Up*17,Tint,A*.19f);
 		}
 	}
 	Ink.Apply(Surface,0);
@@ -370,6 +465,8 @@ void UGhostExecutionComponent::DrawEffects()
 
 void UGhostExecutionComponent::ClearEffects()
 {
+	if (IsValid(Hero) && Scene.Weapon==EGhostExecutionWeapon::Orbit)
+		if (auto* Blades = Hero->FindComponentByClass<UGhostOrbitBladeComponent>()) Blades->EndExecutionPose();
 	for (auto& Voice : Voices) if (Voice.IsValid()) Voice->Stop();
 	Voices.Reset();
 	for (auto& FX : Effects) if (FX.IsValid()) FX->DeactivateImmediate();

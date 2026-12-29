@@ -1,5 +1,6 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Components/StaticMeshComponent.h"
@@ -38,7 +39,9 @@ static void Updraft(const FView& View, const ACharacter& Hero, FName Move, float
 
 void UGhostWeaponFXComponent::DrawSurface()
 {
-	const auto& Style = Combat->CurrentSet()->Style;
+	const auto* Equipment = OwnerCharacter->FindComponentByClass<UGhostEquipmentComponent>();
+	const auto* Set = Equipment && Equipment->PresentedSet() ? Equipment->PresentedSet() : Combat->CurrentSet();
+	const auto& Style = Set->Style;
 	if (!Style.Slash || !Style.Glow)
 	{
 		if (Surface && bHasGeometry) Surface->ClearAllMeshSections();
@@ -78,7 +81,6 @@ void UGhostWeaponFXComponent::DrawSurface()
 	const FQuat Eye = Cam ? Cam->GetCameraRotation().Quaternion() : OwnerCharacter->GetActorQuat();
 	GhostWeaponVisuals::FView DrawFX{State.Ink, State.Light, State.Glass, -Eye.GetForwardVector(),
 		Eye.GetRightVector(), Eye.GetUpVector(), GhostFeedback::ParticleScale()};
-	const auto* Set = Combat->CurrentSet();
 	const auto* Hero = Cast<AGhostCharacter>(OwnerCharacter);
 	if (Hero && Hero->GetSword() && Hero->GetSword()->IsVisible() && !Set->WaveCharge.IsNone() && GhostFeedback::Attached())
 	{

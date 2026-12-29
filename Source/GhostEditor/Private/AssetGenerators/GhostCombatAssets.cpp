@@ -128,8 +128,11 @@ bool CreateSet(bool bEnemy)
 		return Existing && Existing->CheckMoves(Errors);
 	}
 	auto* Set = Create<UGhostMoveSetDataAsset>(Package);
-	auto* Shake = Load<UCameraShakeAsset>(TEXT("/Game/Combat/Camera/CS_GhostImpact"));
-	if (!Shake) return false;
+	// The standalone melee migration can bootstrap an enemy set before the camera assets exist.
+	const FString ShakePath = TEXT("/Game/Combat/Camera/CS_GhostImpact");
+	const bool bUseShake = !bEnemy || FPackageName::DoesPackageExist(ShakePath);
+	auto* Shake = bUseShake ? Load<UCameraShakeAsset>(ShakePath) : nullptr;
+	if (bUseShake && !Shake) return false;
 	Set->Moves.Reserve(40);
 	auto Move = [&](FName ID, const FString& File, E Action, bool bAir, int32 End, int32 Dodge = -1, float Distance = 0) -> FGhostMoveDefinition&
 	{

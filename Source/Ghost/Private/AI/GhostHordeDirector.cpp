@@ -1,5 +1,6 @@
 #include "AI/GhostHordeDirector.h"
 
+#include "AI/GhostMeleeCombo.h"
 #include "Characters/GhostHordeFighter.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Combat/GhostCombatComponent.h"
@@ -12,6 +13,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Ghost/Ghost.h"
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
 #include "Training/GhostGymGameMode.h"
@@ -62,7 +64,7 @@ namespace GhostHorde
 
 	static bool CanAct(const AGhostHordeFighter& Fighter)
 	{
-		return !Fighter.Health->IsDead() && !Fighter.IsPassive() && !Fighter.Combat->IsBusy()
+		return !Fighter.Health->IsDead() && !Fighter.IsPassive() && !Fighter.Combat->IsBusy() && !Fighter.IsRecoiling()
 			&& !Fighter.GetCharacterMovement()->IsFalling();
 	}
 
@@ -111,6 +113,7 @@ void UGhostHordeDirector::ResetFormation()
 {
 	Slots.Reset();
 	Arrivals.Reset();
+	AttacksPausedUntil = 0.;
 	LastBoltAt = -1.;
 	bSuspended = false;
 	auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
@@ -124,6 +127,7 @@ void UGhostHordeDirector::ResetFormation()
 	{
 		auto* Fighter = Cast<AGhostHordeFighter>(Enemy.Get());
 		if (!Fighter) continue;
+		Fighter->ClearRecoil();
 		if (auto* Mage = Cast<AGhostRangedEnemyCharacter>(Fighter)) Mage->ResetSight();
 		auto& Slot = Slots.AddDefaulted_GetRef();
 		Slot.Actor = Fighter;
@@ -150,6 +154,7 @@ void UGhostHordeDirector::Suspend(bool bPause)
 		Slot.VisibleTicks = 0;
 		Slot.RerouteUntil = Slot.FeintUntil = 0.;
 		Slot.LastProgress = GetWorld()->GetTimeSeconds();
+		if (auto* Fighter = Slot.Actor.Get()) Fighter->ClearRecoil();
 		if (auto* Mage = Cast<AGhostRangedEnemyCharacter>(Slot.Actor.Get())) Mage->ResetSight();
 		if (bPause && Slot.Actor.IsValid())
 		{
@@ -159,6 +164,22 @@ void UGhostHordeDirector::Suspend(bool bPause)
 		}
 		Slot.Ready = GetWorld()->GetTimeSeconds() + .50;
 	}
+}
+
+void UGhostHordeDirector::NotifyMeleeBreak(AGhostEnemyCharacter& Broken)
+{
+	if (bSuspended || Broken.Health->IsDead()) return;
+	const double Now = GetWorld()->GetTimeSeconds();
+	AttacksPausedUntil = FMath::Max(AttacksPausedUntil, Now + 1.);
+	for (auto& Slot : Slots)
+	{
+		auto* Fighter = Slot.Actor.Get();
+		if (!Fighter) continue;
+		Fighter->ReceiveBreakWave(Broken);
+		if (Fighter->IsRecoiling()) Slot.bHasGoal = false;
+	}
+	UE_LOG(LogGhost,Verbose,TEXT("Horde %s broken at %.3f, new attacks paused until %.3f"),
+		*Broken.GetName(),Now,AttacksPausedUntil);
 }
 
 bool UGhostHordeDirector::Destination(const AGhostEnemyCharacter& Fighter, FVector& Out) const
@@ -203,6 +224,7 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 {
 	if (bSuspended || !GhostHorde::CanAct(Fighter)) return NAME_None;
 	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < AttacksPausedUntil) return NAME_None;
 	const auto* Slot = Slots.FindByPredicate([&](const FSlot& S){ return S.Actor.Get() == &Fighter; });
 	if (!Slot || !Slot->bHasTurn || Now >= Slot->AssignedUntil || !Slot->Committed.IsNone() || Slot->VisibleTicks < 2
 		|| !GhostHorde::FView(Player).Readable(Fighter)) return NAME_None;
@@ -221,7 +243,7 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 			ID = Spells[Slot->Turns % UE_ARRAY_COUNT(Spells)];
 		}
 	}
-	else if (Distance <= 144.) ID = TEXT("Enemy.Punch");
+	else if (Distance <= 144.) ID = Fighter.Combat->UsesMeleePoise() ? GhostMelee::Fast1 : FName(TEXT("Enemy.Punch"));
 	else if (Now < Slot->FeintUntil) return NAME_None;
 	else if (Distance >= 187. && Distance <= 310. && Slot->Turns % 2 == 0) ID = TEXT("Enemy.Lunge");
 	const auto* Set = Fighter.Combat->CurrentSet();
@@ -244,23 +266,68 @@ FName UGhostHordeDirector::ProposedAttack(const AGhostHordeFighter& Fighter, con
 				return Variant;
 		}
 	}
-	// A volley is one commitment. Keep every one of its predicted arrivals
-	// clear of the other role, including projectiles already in the air.
-	for (const auto& Hit : Move->Hits)
+	return CanReserve(Fighter,Player,*Move) ? ID : NAME_None;
+}
+
+bool UGhostHordeDirector::CanReserve(const AGhostHordeFighter& Fighter, const APawn& Player,
+	const FGhostMoveDefinition& Move, FArrival* HeldFinish) const
+{
+	if (Move.Hits.IsEmpty()) return false;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const double Distance = Fighter.GetHorizontalDistanceTo(&Player);
+	auto Clear = [&](double At)
 	{
-		const double At = Now + Arrival(*Move, Hit, Distance);
 		for (const auto& Booking : Arrivals)
-			if (FMath::Abs(Booking.At - At) < .65) return NAME_None;
+			if (Booking.Actor.Get() != &Fighter && FMath::Abs(Booking.At - At) < .65) return false;
 		// A retreat can delay a bolt past its original reservation.
 		if (const auto* Hero = Cast<ACharacter>(&Player))
 			for (TActorIterator<AGhostCombatProjectile> It(GetWorld()); It; ++It)
 				if (It->IsEnemyBoltInFlight() && FMath::Abs(Now + It->TimeToContact(*Hero) - At) < .65)
-					return NAME_None;
+					return false;
+		return true;
+	};
+	for (const auto& Hit : Move.Hits)
+		if (!Clear(Now + Arrival(Move,Hit,Distance))) return false;
+	if (!Fighter.Combat->UsesMeleePoise() || !GhostMelee::CanLink(Move.ID)) return true;
+
+	// Don't spend the only available ending on another jab. Protect one
+	// possible finisher until the actual hit result and distance are known.
+	const auto* Set = Fighter.Combat->CurrentSet();
+	const double LinkAt = Now + (Move.Hits.Last().End + 1. - Move.StartFrame) / FMath::Max(1.f,Move.FPS()*Move.Rate);
+	for (FName ID : {GhostMelee::FinishFast, GhostMelee::FinishSlow})
+	{
+		const auto* End = Set ? Set->Find(ID) : nullptr;
+		if (!End || !End->Animation || !GhostMelee::IsFinisher(*End)) continue;
+		const auto& Hit = End->Hits.Last();
+		const double At = LinkAt + Arrival(*End,Hit,Distance);
+		if (!Clear(At)) continue;
+		if (HeldFinish)
+		{
+			HeldFinish->At = At;
+			HeldFinish->End = At + (Hit.End + 1. - Hit.Start) / FMath::Max(1.f,End->FPS()*End->Rate);
+		}
+		return true;
 	}
-	return ID;
+	return false;
 }
 
-void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID)
+FName UGhostHordeDirector::ChooseContinuation(const AGhostHordeFighter& Fighter, const APawn& Player,
+	TConstArrayView<FName> Choices) const
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (bSuspended || Now < AttacksPausedUntil || Fighter.IsRanged() || Fighter.IsRecoiling()) return NAME_None;
+	const auto* Slot = Slots.FindByPredicate([&](const FSlot& S){ return S.Actor.Get() == &Fighter; });
+	if (!Slot || Slot->Committed.IsNone() || Slot->Committed != Fighter.Combat->CurrentMove() ||
+		Slot->VisibleTicks < 2 || !GhostHorde::FView(Player).Readable(Fighter)) return NAME_None;
+	for (const auto& Booking : Arrivals)
+		if (Booking.bSpecial && Now < Booking.End + FGhostThreat::GroupSeparation) return NAME_None;
+	const auto* Set = Fighter.Combat->CurrentSet();
+	for (FName ID : Choices)
+		if (const auto* Move = Set ? Set->Find(ID) : nullptr; Move && CanReserve(Fighter,Player,*Move)) return ID;
+	return NAME_None;
+}
+
+void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID, bool bContinuation)
 {
 	const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
 	const auto* Set = Fighter.Combat->CurrentSet();
@@ -268,17 +335,24 @@ void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID)
 	if (bSuspended || !Move || !Player || Move->Hits.IsEmpty()) return;
 	const double Now = GetWorld()->GetTimeSeconds();
 	for (auto& Slot : Slots)
-		if (Slot.Actor.Get() == &Fighter && Slot.Committed.IsNone())
+		if (Slot.Actor.Get() == &Fighter && Slot.Committed.IsNone() != bContinuation)
 		{
 			Slot.Committed = MoveID;
 			Slot.bHasTurn = Slot.bHasGoal = false;
-			++Slot.Turns;
+			if (!bContinuation) ++Slot.Turns;
 			const float FPS = FMath::Max(1.f,Move->FPS()*Move->Rate);
 			const bool bSpecial = FGhostThreat::IsSpecial(*Move);
+			if (Fighter.Combat->UsesMeleePoise() && GhostMelee::CanLink(MoveID))
+			{
+				FArrival Ender{Slot.Actor,MAX_int32,0.,0.,false};
+				if (CanReserve(Fighter,*Player,*Move,&Ender)) Arrivals.Add(Ender);
+			}
 			for (const auto& Hit : Move->Hits)
 			{
 				const double At = Now + Arrival(*Move, Hit, Fighter.GetHorizontalDistanceTo(Player));
 				Arrivals.Add({Slot.Actor,Hit.Start,At,At + (Hit.End + 1. - Hit.Start) / FPS,bSpecial});
+				UE_LOG(LogGhost,Verbose,TEXT("Horde %s turn=%d move=%s start=%.3f arrival=%.3f"),
+					*Fighter.GetName(),Slot.Turns,*MoveID.ToString(),Now,At);
 			}
 			if (bSpecial)
 			{
@@ -289,7 +363,7 @@ void UGhostHordeDirector::Commit(AGhostHordeFighter& Fighter, FName MoveID)
 		}
 }
 
-void UGhostHordeDirector::FinishAttack(const AGhostHordeFighter& Fighter, FName MoveID)
+void UGhostHordeDirector::FinishAttack(const AGhostHordeFighter& Fighter, FName MoveID, bool bContinuation)
 {
 	for (auto& Slot : Slots)
 	{
@@ -312,8 +386,10 @@ void UGhostHordeDirector::FinishAttack(const AGhostHordeFighter& Fighter, FName 
 					continue;
 				}
 			}
-			Booking.Actor.Reset();
+			if (bContinuation) Booking.ReleaseFrame = INDEX_NONE;
+			else Booking.Actor.Reset();
 		}
+		if (bContinuation) return;
 		Slot.Committed = NAME_None;
 		Slot.bHasTurn = false;
 		Slot.Ready = Now + Fighter.AttackRecovery();
@@ -323,6 +399,7 @@ void UGhostHordeDirector::FinishAttack(const AGhostHordeFighter& Fighter, FName 
 
 void UGhostHordeDirector::Assign(bool bRanged, const APawn& Player, double Now)
 {
+	if (Now < AttacksPausedUntil) return;
 	FSlot* Next = nullptr;
 	double Best = TNumericLimits<double>::Max();
 	for (auto& Slot : Slots)

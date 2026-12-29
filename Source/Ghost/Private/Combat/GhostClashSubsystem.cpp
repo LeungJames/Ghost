@@ -23,6 +23,27 @@ namespace GhostClash
 	{
 		return Hit.Shape == EGhostHitShape::Blade || Hit.Shape == EGhostHitShape::Fist || Hit.Shape == EGhostHitShape::OrbitBlade;
 	}
+
+	// Swinging hands can extend through the attacker mid-juggle. Anchor the
+	// spark to the nearest part of the victim's body at the contact height.
+	static FName AirContact(const USkeletalMeshComponent& Mesh, FVector Point, FVector& Bone)
+	{
+		static const FName Body[] = {TEXT("head"), TEXT("spine_04"), TEXT("spine_02"),
+			TEXT("pelvis"), TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r")};
+		FName Closest;
+		double Nearest = UE_DOUBLE_BIG_NUMBER;
+		for (FName Joint : Body)
+		{
+			if (Mesh.GetBoneIndex(Joint) == INDEX_NONE) continue;
+			const FVector At = Mesh.GetSocketLocation(Joint);
+			const double Error = FVector::DistSquared(At, Point);
+			if (Error >= Nearest) continue;
+			Nearest = Error;
+			Closest = Joint;
+			Bone = At;
+		}
+		return Closest;
+	}
 }
 
 TStatId UGhostClashSubsystem::GetStatId() const
@@ -170,7 +191,12 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		if (GhostClash::IsMelee(Hit))
 		{
 			FVector Bone;
-			Event.Contact.HitBone = Victim->Character->GetMesh()->FindClosestBone(Event.Point, &Bone);
+			auto* Mesh = Victim->Character->GetMesh();
+			const bool bJuggle = Source->Active->Action == EGhostAction::AirStrike && Source->Character->IsA<AGhostCharacter>() &&
+				Victim->Movement->IsFalling() && !Victim->ResistsControl();
+			Event.Contact.HitBone = bJuggle ? GhostClash::AirContact(*Mesh, Event.Point, Bone) : NAME_None;
+			if (Event.Contact.HitBone.IsNone())
+				Event.Contact.HitBone = Mesh->FindClosestBone(Event.Point, &Bone);
 			if (!Event.Contact.HitBone.IsNone())
 				Event.Contact.ImpactPoint = Bone + (Event.Point - Bone).GetClampedToMaxSize(9.);
 		}
@@ -186,6 +212,11 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		const uint32 Attack = Source->AttackSerial;
 		FGhostGuardResult Guard;
 		const bool bApplied = Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time, &Guard);
+		if (Source->bMeleeSwing && Source->AttackSerial == Attack)
+		{
+			if (Guard.Outcome != EGhostGuardOutcome::None) Source->MeleeOutcome = EGhostMeleeOutcome::Block;
+			else if (bApplied) Source->MeleeOutcome = EGhostMeleeOutcome::Hit;
+		}
 		if (Victim->ResetSerial == Event.ResetSerial)
 			UGhostCombatRecorder::Contact(*Source,Attack,HitIndex,Event.Time,bApplied,Guard);
 		if (bApplied && LiveMove(Event.Move))
@@ -213,7 +244,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 {
 	ResetDirection();
 	// A successful parry ends the held stance. The pose below replaces it for the hit stop.
-	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Release();
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->SuspendForParry();
 	const FGhostHitWindow Incoming = Enemy.Active->Hits[Contact.HitIndex];
 	const bool bBlue = Incoming.Threat == EGhostThreatType::Blue;
 	const auto Settings = CurrentSet()->PerfectClash;
@@ -232,6 +263,15 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	CounterRemaining = Settings.CounterSeconds;
 	const bool bHadArmor = Enemy.Poise && !Enemy.Poise->IsBroken();
 	if (bBlue) Enemy.DefeatThreat();
+	else if (Enemy.UsesMeleePoise())
+	{
+		const bool bParry = Window == FGhostThreat::InstantGuard;
+		Enemy.MeleeOutcome = bParry ? EGhostMeleeOutcome::Parry : EGhostMeleeOutcome::Clash;
+		FGhostHitWindow Cost;
+		Cost.PoiseDamage = !bParry ? Enemy.Poise->ClashCost :
+			Incoming.bMeleeFinisher ? Enemy.Poise->Maximum : Enemy.Poise->ParryCost;
+		Enemy.ApplyPoise(Cost, Character);
+	}
 	else if (Enemy.Poise)
 	{
 		FGhostHitWindow Cost;

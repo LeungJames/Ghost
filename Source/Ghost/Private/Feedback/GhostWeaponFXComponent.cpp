@@ -459,8 +459,8 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	{
 		if (!Hit.Cue.bSlam && (Hit.bBrokePoise || Hit.WoundStacks || Hit.bKilled))
 			GroundShock(C.ImpactPoint,C.AttackDirection,Hit.bBrokePoise ? 190.f : 156.f,Hit.Cue.Tint,Hit.Cue.Strength*1.3f);
-		if (!Hit.Ignition && (C.MoveID == TEXT("Katana.Ground.Light04") || C.MoveID == TEXT("Katana.Ground.Heavy")))
-			IceFan(C.ImpactPoint, C.AttackDirection, C.MoveID == TEXT("Katana.Ground.Heavy"));
+		if (!Hit.Ignition && C.MoveID == TEXT("Katana.Ground.Heavy"))
+			IceFan(C.ImpactPoint, C.AttackDirection, true);
 		if (C.MoveID == TEXT("Fist.Breaker")) Burn(C.ImpactPoint, C.AttackDirection, true);
 	}
 	if (!GhostFeedback::Contact()) return;
@@ -476,6 +476,19 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	B.bHeavy = Cue.bHeavy || Cue.bCounter || Cue.bCharged || Cue.bSlam || Hit.bKilled;
 	B.bArmor = Hit.bArmored;
 	B.bBreak = Hit.bBrokePoise;
+	if (Hit.bAirStrike && !B.bArmor && !B.bBreak && !Hit.bKilled)
+	{
+		if (const auto* Victim = Cast<ACharacter>(C.Victim.Get()))
+		{
+			auto* Mesh = Victim->GetMesh();
+			if (Mesh && Mesh->GetBoneIndex(C.HitBone) != INDEX_NONE)
+			{
+				B.AirMesh = Mesh;
+				B.AirBone = C.HitBone;
+				B.AirOffset = Mesh->GetSocketTransform(C.HitBone).InverseTransformPosition(B.Origin);
+			}
+		}
+	}
 	B.Size = FMath::Clamp((Profile ? Profile->Size : 1.f)*FMath::Sqrt(FMath::Max(.3f,Cue.Strength)), .5f, 1.65f);
 	if (Cue.Weapon == EWeapon::Fist) B.Size = FMath::Max(B.Size, B.bHeavy ? 1.28f : .89f);
 	if (B.bBreak) B.Size = 1.5f;

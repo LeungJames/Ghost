@@ -101,7 +101,7 @@ bool UGhostGravityMarkComponent::Burst(UGhostCombatComponent& Source, const FGho
 		bFirst = false;
 		auto* Target = Enemy->Combat.Get();
 		const float Now = Source.GetWorld()->GetTimeSeconds();
-		if (Source.ResetSerial == Reset && !Target->Poise && Now >= Target->GravityImmuneUntil && !Enemy->Health->IsDead())
+		if (Source.ResetSerial == Reset && !Target->ResistsControl() && Now >= Target->GravityImmuneUntil && !Enemy->Health->IsDead())
 		{
 			Target->GravityImmuneUntil = Now + 2.f;
 			Mark->Pull = Offset.GetSafeNormal2D()*FMath::Clamp(Offset.Size2D()-72.,0.,70.);

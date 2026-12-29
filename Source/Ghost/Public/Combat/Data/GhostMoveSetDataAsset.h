@@ -61,6 +61,9 @@ UENUM(BlueprintType)
 enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
 UENUM(BlueprintType)
+enum class EGhostAxeSlam : uint8 { None, Light, Heavy, Special };
+
+UENUM(BlueprintType)
 enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell, OrbitBlade, Wave };
 
 /** Incoming attack policy. A mixed attack can change policy between contacts. */
@@ -112,11 +115,17 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanClash = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanBeClashed = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) EGhostThreatType Threat = EGhostThreatType::Normal;
+	/** A perfect guard against this contact breaks a regular melee attacker's poise. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bMeleeFinisher = false;
+	/** Guard posture spent on a regular block. -1 uses the defender's default cost. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash, meta=(ClampMin="-1")) float GuardCostOverride = -1.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<USoundBase> ShotSound;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Shot) TObjectPtr<UMaterialInterface> TracerMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Knockback = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float LaunchSpeed = 0;
+	/** A close-range impact can earn the same pressure and break link as the blade. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bMeleeImpact = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float HitStop = .04f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UCameraShakeAsset> Shake;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UCameraRigAsset> Modifier;
@@ -148,13 +157,24 @@ struct GHOST_API FGhostMoveDefinition
 	GENERATED_BODY()
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) FName ID;
+	/** One-based position in the shared melee light chain. Zero for skills and other moves. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action, meta=(ClampMax="6")) uint8 GroundBeat = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) EGhostAction Action = EGhostAction::Strike;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) EGhostAxeSlam AxeSlam = EGhostAxeSlam::None;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) bool bAir = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) bool bUninterruptible = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) TObjectPtr<UAnimSequence> Animation;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) int32 StartFrame = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) int32 EndFrame = 30;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation, meta=(ClampMin="0.1")) float Rate = 1;
+	/** Switch to Rate at this source frame, preserving authored contact and cancel keys. */
+	UPROPERTY(EditAnywhere, Category=Animation) int32 SwingFrame = -1;
+	UPROPERTY(EditAnywhere, Category=Animation, meta=(ClampMin="0.1")) float WindupRate = 1.f;
+	float SecondsTo(float Key) const
+	{
+		const float Windup = SwingFrame > StartFrame ? FMath::Max(0.f, FMath::Min(Key, float(SwingFrame)) - StartFrame) : 0.f;
+		return (Windup / WindupRate + (Key-StartFrame-Windup) / Rate) / FPS();
+	}
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) float BlendIn = .055f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) float BlendOut = .11f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) int32 DrawFrame = -1;
@@ -196,6 +216,8 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
+	/** Natural landing follow-up, separate from a committed DiveLand. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName LandingLight;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName Launcher;
 	UPROPERTY(EditAnywhere, Category=Defense) TObjectPtr<UAnimSequence> ParryPose;
 	UPROPERTY(EditAnywhere, Category=Defense, meta=(ClampMin="0")) int32 ParryFrame = 0;
@@ -238,6 +260,7 @@ public:
 	TArray<FGhostMoveDefinition> Moves;
 
 	const FGhostMoveDefinition* Find(FName ID) const;
+	const FGhostMoveDefinition* LightAt(uint8 Beat) const;
 	const FGhostSkillEntry* FindSkill(EGhostTechnique Technique, EGhostCommand Command, bool bAir) const;
 	bool CheckMoves(TArray<FText>& Errors) const;
 #if WITH_EDITOR

@@ -1,11 +1,13 @@
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 
 #include "Animation/AnimSequence.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 
 namespace GhostCombatAssets
 {
+	bool CreateSet(bool bEnemy);
 	UAnimSequence* Locked(const FString& Source);
 	bool Save(UObject* Asset);
 }
@@ -27,10 +29,130 @@ namespace GhostHordeAssets
 		return false;
 	}
 
+	struct FMeleeStrike
+	{
+		FName ID;
+		const TCHAR* Clip;
+		FName Bone;
+		int32 Start, HitStart, HitEnd, End;
+		float Rate;
+		float Distance, Delay, Travel;
+		float Radius, Damage, Stun, Push;
+		bool bFinisher;
+	};
+
+	// Source frames at 30 Hz. Chaining on HitEnd + 1 gives contacts at .36, .64 and 1.08 / 1.46 s.
+	// The unarmed animation graph plants the feet. Use the turning left punch in
+	// the second half of MM_Attack_03 so contact follows the visible striking limb.
+	static const FMeleeStrike MeleeStrikes[] = {
+		{TEXT("Enemy.Fast1"), TEXT("MM_Attack_01"), TEXT("hand_r"),
+			0, 11, 13, 27, 1.02f, 26, .13f, .20f, 24, 7, .12f, 6, false},
+		{TEXT("Enemy.Fast2"), TEXT("MM_Attack_02"), TEXT("hand_l"),
+			4, 13, 15, 27, 1.65f, 21, 0.f, .16f, 24, 7, .12f, 6, false},
+		{TEXT("Enemy.FinishFast"), TEXT("MM_Attack_03"), TEXT("hand_l"),
+			8, 19, 25, 34, .97f, 36, .10f, .24f, 27, 14, .30f, 30, true},
+		{TEXT("Enemy.FinishSlow"), TEXT("MM_ChargedAttack"), TEXT("hand_r"),
+			0, 33, 35, 53, 1.45f, 56, .48f, .24f, 28, 18, .35f, 40, true}
+	};
+	static const FName PoiseBreakID(TEXT("Enemy.PoiseBreak"));
+
+	static UGhostCombatPresentationProfile* MeleeProfile(UGhostMoveSetDataAsset& Set,
+		UGhostCombatPresentationProfile* Source, bool bFinisher)
+	{
+		// Own the cues inside the move set, leaving the shared Punch profile untouched.
+		const FName Name = bFinisher ? TEXT("MeleeFinisher") : TEXT("MeleeRapid");
+		if (auto* Existing = FindObjectFast<UGhostCombatPresentationProfile>(&Set, Name)) return Existing;
+		auto* Profile = NewObject<UGhostCombatPresentationProfile>(&Set, Name, RF_Transactional, Source);
+		auto& Cue = Profile->Cue;
+		Cue.Weapon = EGhostWeaponFeel::Enemy;
+		Cue.bRapid = !bFinisher;
+		Cue.bHeavy = bFinisher;
+		Cue.Stop = bFinisher ? .06f : .025f;
+		Cue.FOV = bFinisher ? 2.8f : 1.f;
+		Cue.Shake = bFinisher ? .8f : .28f;
+		Cue.Strength = bFinisher ? 1.f : .65f;
+		Cue.Rumble = bFinisher ? .48f : .2f;
+		return Profile;
+	}
+
+	static bool InstallMeleePressure(UGhostMoveSetDataAsset& Set)
+	{
+		const int32 OriginalCount = Set.Moves.Num();
+		const auto* Punch = Set.Find(TEXT("Enemy.Punch"));
+		if (!Punch || Punch->Hits.IsEmpty()) return false;
+		// Appending moves can reallocate the array containing Punch.
+		const auto Template = Punch->Hits[0];
+		const auto SwingSound = Punch->Effects.Sound;
+		for (const auto& Row : MeleeStrikes)
+		{
+			if (Set.Find(Row.ID)) continue;
+			auto& Move = Set.Moves.AddDefaulted_GetRef();
+			Move.ID = Row.ID;
+			Move.Animation = GhostCombatAssets::Locked(
+				FString(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/")) + Row.Clip);
+			Move.StartFrame = Row.Start;
+			Move.EndFrame = Row.End;
+			Move.Rate = Row.Rate;
+			Move.BlendIn = Row.bFinisher ? .075f : .045f;
+			Move.Distance = Row.Distance;
+			Move.TravelDelay = Row.Delay;
+			Move.TravelSeconds = Row.Travel;
+			Move.Effects.Sound = SwingSound;
+			Move.Effects.SoundFrame = Row.HitStart - 3;
+			Move.Effects.Pitch = Row.bFinisher ? .88f : 1.1f;
+
+			auto& Hit = Move.Hits.AddDefaulted_GetRef();
+			Hit.Shape = EGhostHitShape::Fist;
+			Hit.Bone = Row.Bone;
+			Hit.Start = Row.HitStart;
+			Hit.End = Row.HitEnd;
+			Hit.Radius = Row.Radius;
+			Hit.Damage = Row.Damage;
+			Hit.Stun = Row.Stun;
+			Hit.bMeleeFinisher = Row.bFinisher;
+			Hit.GuardCostOverride = Row.bFinisher ? 38.f : 15.f;
+			Hit.Reaction.PushDistance = Row.Push;
+			Hit.Reaction.PushSeconds = Row.bFinisher ? .14f : .08f;
+			Hit.Reaction.Type = Row.bFinisher ? EGhostReactionType::Heavy :
+				Row.Bone == TEXT("hand_l") ? EGhostReactionType::LightRight : EGhostReactionType::LightLeft;
+			Hit.Shake = Template.Shake;
+			Hit.Impact = Template.Impact;
+			Hit.SwingSide = Row.Bone == TEXT("hand_l") ? -1.f : 1.f;
+			Hit.Presentation = MeleeProfile(Set, Template.Presentation.Get(), Row.bFinisher);
+			Hit.HitStop = Hit.Presentation->Cue.Stop;
+		}
+		if (!Set.Find(PoiseBreakID))
+		{
+			auto& Move = Set.Moves.AddDefaulted_GetRef();
+			Move.ID = PoiseBreakID;
+			Move.Action = EGhostAction::Reaction;
+			Move.Animation = GhostCombatAssets::Locked(TEXT("/Game/Katana/Animations/08_Hit/03_Hit_Large/AS_Hit_Large_F_Seq"));
+			Move.BlendIn = .02f;
+			Move.BlendOut = .09f;
+			if (Move.Animation && Move.FPS() > 0.f)
+			{
+				Move.EndFrame = FMath::Min(Move.Animation->GetNumberOfSampledKeys() - 1, FMath::RoundToInt(Move.FPS() * .65f));
+				Move.Rate = Move.EndFrame / (Move.FPS() * .6f);
+			}
+		}
+		if (!Validate(&Set) || (OriginalCount != Set.Moves.Num() && !GhostCombatAssets::Save(&Set)))
+		{
+			Set.Moves.SetNum(OriginalCount);
+			return false;
+		}
+		UE_LOG(LogTemp, Display, TEXT("Melee pressure %s: %d moves added"), *Set.GetName(), Set.Moves.Num() - OriginalCount);
+		return true;
+	}
+
 	static bool Mage(UGhostMoveSetDataAsset& Set, const FGhostHitWindow& TemplateHit)
 	{
 		Set.DisplayName = TEXT("Ember");
-		Set.Moves.RemoveAll([](const auto& Move){ return Move.ID == TEXT("Enemy.Punch"); });
+		Set.Moves.RemoveAll([](const auto& Move)
+		{
+			for (const auto& Strike : MeleeStrikes)
+				if (Move.ID == Strike.ID) return true;
+			return Move.ID == TEXT("Enemy.Punch") || Move.ID == PoiseBreakID;
+		});
 		Set.GroundLight = TEXT("Enemy.Mage.Bolt");
 		Set.Idle = Clip(TEXT("Idle"));
 		Set.Walk.Init(Clip(TEXT("Walk")),8);
@@ -126,6 +248,18 @@ namespace GhostHordeAssets
 		}
 		return Validate(Set) && GhostCombatAssets::Save(Set);
 	}
+}
+
+bool BuildGhostMeleePressure()
+{
+	// Bootstrap just these two data assets. BuildGhostHorde also installs maps and the mage.
+	if (!GhostCombatAssets::CreateSet(true)) return false;
+	auto* Boxer = LoadObject<UGhostMoveSetDataAsset>(nullptr,
+		TEXT("/Game/Combat/Data/DA_UnarmedEnemyMoveSet.DA_UnarmedEnemyMoveSet"));
+	if (!Boxer || !GhostHordeAssets::Build(*Boxer, false)) return false;
+	auto* Melee = LoadObject<UGhostMoveSetDataAsset>(nullptr,
+		TEXT("/Game/Combat/Data/DA_HordeMeleeMoveSet.DA_HordeMeleeMoveSet"));
+	return Melee && GhostHordeAssets::InstallMeleePressure(*Boxer) && GhostHordeAssets::InstallMeleePressure(*Melee);
 }
 
 bool BuildGhostHordeMoves()

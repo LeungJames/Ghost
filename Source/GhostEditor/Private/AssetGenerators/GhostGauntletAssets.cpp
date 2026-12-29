@@ -1,5 +1,7 @@
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Animation/AnimData/IAnimationDataController.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/StaticMesh.h"
 #include "Misc/PackageName.h"
@@ -45,6 +47,52 @@ static UAnimSequence* Clip(const FString& Name, bool bLock = true)
 	const FString Pack(TEXT("/Game/AnimationPacks/MartialArtsFightGame/Animations/"));
 	const FString Path = Pack + (Name.StartsWith(TEXT("Volume1_")) ? TEXT("Volume1/") : TEXT("Volume2/")) + Name;
 	return bLock ? Locked(Path) : Load<UAnimSequence>(Path);
+}
+
+// The flying kick is also used for the dive. Only the juggle copy should
+// omit the baked drop into the landing crouch after contact.
+static UAnimSequence* AirKick(UAnimSequence* Source)
+{
+	const FString Path(TEXT("/Game/Combat/Animations/AS_Fist_AirKick"));
+	if (FPackageName::DoesPackageExist(Path)) return Load<UAnimSequence>(Path);
+	auto* Copy = DuplicateObject<UAnimSequence>(Source, CreatePackage(*Path), TEXT("AS_Fist_AirKick"));
+	if (!Copy) return nullptr;
+	Copy->SetFlags(RF_Public | RF_Standalone | RF_Transactional);
+	const auto* Model = Copy->GetDataModel();
+	const FName Pelvis(TEXT("pelvis"));
+	if (!Model || Model == Source->GetDataModel() || !Model->IsValidBoneTrackName(Pelvis)) return nullptr;
+	TArray<FVector3f> Positions, Scales;
+	TArray<FQuat4f> Rotations;
+	const double Height = Model->GetBoneTrackTransform(Pelvis, FFrameNumber(0)).GetLocation().Z;
+	for (int32 I = 0; I < Model->GetNumberOfKeys(); ++I)
+	{
+		const auto Key = Model->GetBoneTrackTransform(Pelvis, FFrameNumber(I));
+		FVector P = Key.GetLocation();
+		if (I > 8) P.Z = FMath::Lerp(Height, P.Z, .12);
+		Positions.Add(FVector3f(P));
+		Rotations.Add(FQuat4f(Key.GetRotation()));
+		Scales.Add(FVector3f(Key.GetScale3D()));
+	}
+	if (!Copy->GetController().SetBoneTrackKeys(Pelvis, Positions, Rotations, Scales, false)) return nullptr;
+	Copy->PostEditChange();
+	return Save(Copy) ? Copy : nullptr;
+}
+
+bool UpgradeAirStrikes(UGhostMoveSetDataAsset& Set, bool& bDirty)
+{
+	for (auto& Move : Set.Moves)
+	{
+		if (!Move.Animation || Move.Action != E::AirStrike) continue;
+		// Same right punch without the extra 54 cm jump in the pelvis track.
+		if (Move.ID == TEXT("Fist.Air2") && Move.Animation->GetFName() == TEXT("Inplace_Jump_atk4_Locked"))
+			Move.Animation = Clip(TEXT("Zaxis_Anim_Jump_atk4"));
+		else if (Move.ID == TEXT("Fist.Air3") && Move.Animation->GetFName() == TEXT("Inplace_Jump_atk2_Zaxis_Locked"))
+			Move.Animation = AirKick(Move.Animation);
+		else continue;
+		if (!Move.Animation) return false;
+		bDirty = true;
+	}
+	return true;
 }
 
 static bool EnableLinks(UGhostMoveSetDataAsset* Katana)
@@ -203,7 +251,7 @@ static bool Populate(UGhostMoveSetDataAsset* Set, const UGhostMoveSetDataAsset& 
 	Hit(Air1, TEXT("hand_l"), 5, 8, 14, 9);
 	Link(Air1, C::Light, TEXT("Fist.Air2"));
 	Link(Air1, C::Heavy, Set->AirHeavy);
-	auto& Air2 = Move(TEXT("Fist.Air2"), TEXT("Inplace_Jump_atk4"), E::AirStrike, true, 9, 20, 17, 42);
+	auto& Air2 = Move(TEXT("Fist.Air2"), TEXT("Zaxis_Anim_Jump_atk4"), E::AirStrike, true, 9, 20, 17, 42);
 	Hit(Air2, TEXT("hand_r"), 13, 17, 15, 10);
 	Link(Air2, C::Light, TEXT("Fist.Air3"));
 	Link(Air2, C::Heavy, Set->AirHeavy);
@@ -224,7 +272,8 @@ static bool Populate(UGhostMoveSetDataAsset* Set, const UGhostMoveSetDataAsset& 
 	Shock.Knockback = 400;
 	Shock.Reaction.Type = EGhostReactionType::Slam;
 	Land.Effects.Sound = Load<USoundBase>(TEXT("/Game/Combat/Audio/S_Slam"));
-	return Validate(Set) && Save(Set);
+	bool bDirty = false;
+	return UpgradeAirStrikes(*Set, bDirty) && Validate(Set) && Save(Set);
 }
 }
 

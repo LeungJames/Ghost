@@ -4,12 +4,16 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostHitFlashComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "Kismet/GameplayStatics.h"
 #include "Training/GhostGymGameMode.h"
 #include "UObject/ConstructorHelpers.h"
@@ -19,6 +23,7 @@ AGhostHordeFighter::AGhostHordeFighter()
 	PrimaryActorTick.bCanEverTick = true;
 	Health->MaxHealth = 155.f;
 	PunchCooldown = 1.15f;
+	MeleeComboCooldown = .85f;
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	GetCharacterMovement()->MaxWalkSpeed = 370.f;
 }
@@ -44,7 +49,7 @@ void AGhostHordeFighter::BeginPlay()
 void AGhostHordeFighter::AttackEnded(FName MoveID)
 {
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
-		Gym->Director->FinishAttack(*this, MoveID);
+		Gym->Director->FinishAttack(*this, MoveID, bLinking);
 }
 
 FName AGhostHordeFighter::SelectAttack(const APawn& Target, bool bPursuing) const
@@ -56,8 +61,98 @@ FName AGhostHordeFighter::SelectAttack(const APawn& Target, bool bPursuing) cons
 
 void AGhostHordeFighter::AttackStarted(FName MoveID)
 {
+	Super::AttackStarted(MoveID);
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
 		Gym->Director->Commit(*this, MoveID);
+}
+
+bool AGhostHordeFighter::StartMeleeLink(const APawn& Target, TConstArrayView<FName> Choices)
+{
+	auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+	if (!Gym || !Gym->Director) return Super::StartMeleeLink(Target, Choices);
+	auto* Director = Gym->Director.Get();
+	const FName Next = Director->ChooseContinuation(*this,Target,Choices);
+	if (Next.IsNone()) return false;
+	const FName Previous = Combat->CurrentMove();
+	// StartMove ends the old montage synchronously. Retire its bookings but
+	// hold this turn until we know whether the new montage actually started.
+	TGuardValue<bool> Linking(bLinking,true);
+	if (!Combat->TryStartMove(Next) || Combat->CurrentMove() != Next)
+	{
+		if (Combat->CurrentMove() != Previous) Director->FinishAttack(*this, Previous);
+		return false;
+	}
+	Director->Commit(*this, Next, true);
+	return true;
+}
+
+void AGhostHordeFighter::ClearRecoil()
+{
+	SlamFrame = MAX_uint64;
+	WaveFrame = MAX_uint64;
+	Recoil = FVector::ZeroVector;
+	RecoilAge = 0.f;
+}
+
+void AGhostHordeFighter::ReceiveBreakWave(const AGhostEnemyCharacter& Broken)
+{
+	// A slam may hit the primary before or after the nearby fighters in a
+	// single resolver tick. Its slide takes precedence in either order.
+	if (SlamFrame == GFrameCounter) return;
+	if (&Broken == this)
+	{
+		ClearRecoil();
+		return;
+	}
+	const FVector Offset = GetActorLocation() - Broken.GetActorLocation();
+	const double Distance = Offset.Size2D();
+	if (Distance > 400. || Health->IsDead() || Combat->IsStunned() || IsPassive()) return;
+	const FVector Away = Offset.GetSafeNormal2D();
+	if (Combat->IsBusy())
+	{
+		// A windup already promised to the player never changes course.
+		const auto* Set = Combat->CurrentSet();
+		const auto* Move = Set ? Set->Find(Combat->CurrentMove()) : nullptr;
+		if (Move && !Move->Hits.IsEmpty() && WaveFrame != GFrameCounter)
+		{
+			WaveFrame = GFrameCounter;
+			if (auto* Flash = FindComponentByClass<UGhostHitFlashComponent>())
+			{
+				FGhostResolvedHit Pulse;
+				Pulse.bArmored = true;
+				Pulse.Contact.Victim = this;
+				Pulse.Contact.ImpactPoint = GetActorLocation() - Away * GetSimpleCollisionRadius();
+				Pulse.Contact.AttackDirection = Away;
+				Flash->Flash(Pulse,.75f);
+			}
+		}
+		return;
+	}
+	if (!GetCharacterMovement()->IsMovingOnGround()) return;
+	const FVector Push = Away * FMath::Lerp(45.,20.,Distance/400.);
+	// Resolve every break in the same simulation frame before moving anyone.
+	if (WaveFrame == GFrameCounter && Recoil.SizeSquared() >= Push.SizeSquared()) return;
+	WaveFrame = GFrameCounter;
+	Recoil = Push;
+	RecoilAge = 0.f;
+	if (auto* AI = GetController()) AI->StopMovement();
+	GetCharacterMovement()->StopMovementImmediately();
+}
+
+void AGhostHordeFighter::TickRecoil(float Delta)
+{
+	if (!IsRecoiling() || WaveFrame == GFrameCounter) return;
+	if (Combat->IsBusy() || IsPassive() || !GetCharacterMovement()->IsMovingOnGround())
+	{
+		ClearRecoil();
+		return;
+	}
+	constexpr float Duration = .15f;
+	const float Before = 1.f - RecoilAge / Duration;
+	RecoilAge = FMath::Min(RecoilAge + Delta, Duration);
+	const float After = 1.f - RecoilAge / Duration;
+	const FVector Step = Recoil * (Before*Before - After*After);
+	if (!UGhostApproachComponent::SafeStep(*this,Step,true) || RecoilAge >= Duration) ClearRecoil();
 }
 
 AGhostRangedEnemyCharacter::AGhostRangedEnemyCharacter()
@@ -106,6 +201,7 @@ FVector AGhostRangedEnemyCharacter::BoltAim(FVector From, FVector Fallback, floa
 void AGhostHordeFighter::Tick(float Delta)
 {
 	Super::Tick(Delta);
+	TickRecoil(Delta);
 	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 	if (Health->IsDead())
 	{

@@ -105,7 +105,7 @@ FVector FGhostThreat::Landing(const UGhostCombatComponent& Combat, const FGhostH
 void UGhostCombatComponent::DefeatThreat()
 {
 	if (!Health || Health->IsDead()) return;
-	const bool bBoss = Poise != nullptr;
+	const bool bBoss = Poise && !UsesMeleePoise();
 	if (bBoss)
 	{
 		FGhostHitWindow Cost;

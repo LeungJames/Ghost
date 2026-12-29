@@ -10,7 +10,11 @@ class USoundBase;
 class UMaterialInterface;
 
 UENUM(BlueprintType)
-enum class EGhostExecutionStyle : uint8 { Paired, StarCage, VoidCollapse, GiantBlade, ThunderCourt };
+enum class EGhostExecutionStyle : uint8 { Paired, StarCage, VoidCollapse, GiantBlade, ThunderCourt, Ranged };
+
+/** Legacy rows belong to the duel, boss and existing rear-only katana performances. */
+UENUM(BlueprintType)
+enum class EGhostExecutionWeapon : uint8 { Legacy, Katana, Fist, Axe, Guns, Staff, Orbit, Briar };
 
 /** Both actors are evaluated against the same 30 fps timeline, even when a source clip is 60 fps. */
 USTRUCT(BlueprintType)
@@ -40,6 +44,8 @@ struct GHOST_API FGhostExecutionScene
 {
 	GENERATED_BODY()
 	UPROPERTY(EditAnywhere) FName ID;
+	UPROPERTY(EditAnywhere) EGhostExecutionWeapon Weapon = EGhostExecutionWeapon::Legacy;
+	UPROPERTY(EditAnywhere) bool bComplex = false;
 	UPROPERTY(EditAnywhere) EGhostExecutionStyle Style = EGhostExecutionStyle::Paired;
 	UPROPERTY(EditAnywhere) bool bFromBehind = false;
 	UPROPERTY(EditAnywhere) FGhostExecutionTrack Hero;
@@ -55,7 +61,14 @@ struct GHOST_API FGhostExecutionScene
 	UPROPERTY(EditAnywhere) float OrbitAngle = 45.f;
 	UPROPERTY(EditAnywhere) float PreferredSide = 1.f;
 	bool IsBoss() const { return Style == EGhostExecutionStyle::GiantBlade || Style == EGhostExecutionStyle::ThunderCourt; }
-	bool IsMage() const { return Style != EGhostExecutionStyle::Paired && Style != EGhostExecutionStyle::GiantBlade; }
+	bool IsMage() const
+	{
+		return Weapon == EGhostExecutionWeapon::Staff || Weapon == EGhostExecutionWeapon::Orbit ||
+			Weapon == EGhostExecutionWeapon::Briar || Style == EGhostExecutionStyle::StarCage ||
+			Style == EGhostExecutionStyle::VoidCollapse || Style == EGhostExecutionStyle::ThunderCourt;
+	}
+	bool IsRanged() const { return IsMage() || Weapon == EGhostExecutionWeapon::Guns; }
+	bool DrawsSword() const { return Weapon == EGhostExecutionWeapon::Katana || (Weapon == EGhostExecutionWeapon::Legacy && !IsMage()); }
 	bool IsComplete() const;
 };
 
@@ -66,6 +79,7 @@ class GHOST_API UGhostExecutionProfile : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere) TArray<FGhostExecutionScene> Scenes;
 	UPROPERTY(EditAnywhere, Category=Range) float SwordRange = 300.f;
+	UPROPERTY(EditAnywhere, Category=Range) float GunRange = 1000.f;
 	UPROPERTY(EditAnywhere, Category=Range) float GiantRange = 400.f;
 	UPROPERTY(EditAnywhere, Category=Range) float MagicRange = 1000.f;
 	UPROPERTY(EditAnywhere, Category=Effects) TObjectPtr<UMaterialInterface> Ink;

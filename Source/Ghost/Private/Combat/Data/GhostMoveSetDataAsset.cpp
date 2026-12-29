@@ -15,6 +15,11 @@ const FGhostMoveDefinition* UGhostMoveSetDataAsset::Find(FName ID) const
 	return Moves.FindByPredicate([ID](const auto& Move) { return Move.ID == ID; });
 }
 
+const FGhostMoveDefinition* UGhostMoveSetDataAsset::LightAt(uint8 Beat) const
+{
+	return Beat ? Moves.FindByPredicate([Beat](const auto& M) { return M.GroundBeat == Beat; }) : nullptr;
+}
+
 const FGhostSkillEntry* UGhostMoveSetDataAsset::FindSkill(EGhostTechnique Technique, EGhostCommand Command, bool bAir) const
 {
 	return Skills.FindByPredicate([=](const FGhostSkillEntry& Entry)
@@ -35,6 +40,12 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (Link.IsNone() || !Find(Link)) Error(ID, TEXT("Missing destination move"));
 	};
 	CheckLink(NAME_None, GroundLight);
+	if (!LandingLight.IsNone())
+	{
+		const auto* Land = Find(LandingLight);
+		if (!Land || Land->bAir || Land->Action != EGhostAction::Strike || Land->Hits.Num() != 1)
+			Error(LandingLight, TEXT("Invalid natural landing light"));
+	}
 	if (PursuitLimit < 0.f) Error(NAME_None, TEXT("Invalid pursuit limit"));
 	if (CommandTiming.Neutral >= CommandTiming.Engage || CommandTiming.Neutral < 0 || CommandTiming.Engage > 1 ||
 		CommandTiming.DoubleTap <= 0 || CommandTiming.Reverse <= 0 || CommandTiming.ButtonGrace < 0)
@@ -77,7 +88,23 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 	for (const FGhostMoveDefinition& M : Moves)
 	{
 		if (M.ID.IsNone() || Seen.Contains(M.ID)) Error(M.ID, TEXT("Missing or duplicate ID"));
+		if (M.SwingFrame != -1 && (M.WindupRate <= 0.f || M.SwingFrame <= M.StartFrame ||
+			M.Hits.IsEmpty() || M.SwingFrame >= M.Hits[0].Start || M.Warp.bEnabled))
+			Error(M.ID, TEXT("Invalid split windup or incompatible warp"));
+		if (M.AxeSlam != EGhostAxeSlam::None)
+		{
+			const bool bLand = M.Action == EGhostAction::DiveLand;
+			const auto* Next = Find(M.FollowUp);
+			if (M.bAir == bLand || (bLand ? M.Hits.Num() != 1 || M.Hits[0].Shape != EGhostHitShape::Impact || !M.Hits[0].bMeleeImpact :
+				(M.Action != EGhostAction::DiveStart && M.Action != EGhostAction::DiveLoop) || !Next ||
+				Next->Action != (M.Action == EGhostAction::DiveStart ? EGhostAction::DiveLoop : EGhostAction::DiveLand) ||
+				Next->AxeSlam != M.AxeSlam || M.VerticalSpeed >= 0.f))
+				Error(M.ID, TEXT("Invalid axe smash phase"));
+		}
 		Seen.Add(M.ID);
+		if (M.GroundBeat && (M.GroundBeat > 6 || M.bAir || M.Action != EGhostAction::Strike ||
+			LightAt(M.GroundBeat) != &M || (M.GroundBeat == 1 && M.ID != GroundLight)))
+			Error(M.ID, TEXT("Invalid or duplicate ground light position"));
 		auto Valid = [&](int32 A, int32 B) { return A >= M.StartFrame && B >= A && B <= M.EndFrame; };
 		if ((M.RetreatDistance > 0.f && M.TravelDelay <= 0.f) || M.TravelDelay < 0.f || (M.Distance != 0.f && M.TravelSeconds <= 0.f))
 			Error(M.ID, TEXT("Invalid movement timing"));
@@ -87,6 +114,11 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			Error(M.ID, TEXT("Invalid blade trail window"));
 		for (const auto& H : M.Hits)
 		{
+			if (!FMath::IsFinite(H.GuardCostOverride) || (H.GuardCostOverride < 0.f && H.GuardCostOverride != -1.f))
+				Error(M.ID, TEXT("Guard cost must be -1 or non-negative"));
+			if (H.bMeleeFinisher && (H.Threat != EGhostThreatType::Normal || !H.bCanBeClashed ||
+				(H.Shape != EGhostHitShape::Fist && H.Shape != EGhostHitShape::Blade) || &H != &M.Hits.Last()))
+				Error(M.ID, TEXT("Expected a guardable melee finisher on the last hit"));
 			if (H.Shape == EGhostHitShape::OrbitBlade && (!OrbitProfile || !OrbitProfile->Mesh ||
 				OrbitProfile->Reach <= 0.f || OrbitProfile->HalfBlade <= 0.f || OrbitProfile->HoldSeconds <= 0.f))
 				Error(M.ID, TEXT("Missing or invalid orbit blade trajectory"));

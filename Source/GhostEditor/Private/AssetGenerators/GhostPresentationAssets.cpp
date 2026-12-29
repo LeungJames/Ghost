@@ -77,7 +77,7 @@ namespace GhostPresentationAssets
 				return TEXT("Rapid");
 			}
 		}
-		if (Move.Hits.Num() > 1 || ID.EndsWith(TEXT("Light04")) || ID == TEXT("Fist.Spin"))
+		if (Move.Hits.Num() > 1)
 		{
 			Tune(.078f, -4, .85f, 1.35f, .61f);
 			return TEXT("Last");

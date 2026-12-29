@@ -37,6 +37,7 @@ void UGhostAnimInstance::NativeInitializeAnimation()
 	LastTurnAngle = 0.f;
 	TravelSector = 0;
 	bLandingInMotion = false;
+	bAirStrikeRecovery = false;
 }
 
 void UGhostAnimInstance::ReturnToIdle()
@@ -109,6 +110,7 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const auto* Combat = Character->FindComponentByClass<UGhostCombatComponent>();
 	if (Combat && Combat->IsBusy())
 	{
+		bAirStrikeRecovery = false;
 		// Combat owns DefaultSlot. Forget the previous gait so it can be reacquired on recovery.
 		ActiveMontage = nullptr;
 		LocomotionState = EState::Idle;
@@ -144,7 +146,11 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	const auto* Set = Combat ? Combat->SelectedSet() : nullptr;
-	if (Set && Set->Idle && Movement->IsMovingOnGround())
+	const bool bInAir = LocomotionState == EState::JumpStart || LocomotionState == EState::Airborne;
+	// Equipped stance loops must not swallow the landing. Combat and a
+	// change of movement input can still take over immediately.
+	const bool bLanding = LocomotionState == EState::Land && bLandingInMotion == bMoving && !IsEnding();
+	if (Set && Set->Idle && Movement->IsMovingOnGround() && !(bAirStrikeRecovery && (bInAir || bLanding)))
 	{
 		const auto& Loops = bWalking ? Set->Walk : Set->Run;
 		const bool bStrafe = bMoving && Loops.Num() == 8;
@@ -163,9 +169,9 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 
-	const bool bInAir = LocomotionState == EState::JumpStart || LocomotionState == EState::Airborne;
 	if (Movement->IsFalling())
 	{
+		if (!bInAir) bAirStrikeRecovery = Combat && Combat->IsReleasingAirStrike();
 		LastTurnAngle = 0.f;
 		if (!bInAir && Velocity.Z > 0.f)
 		{
@@ -181,7 +187,8 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		bLandingInMotion = bMoving;
 		const TCHAR* Phase = bMoving && !bWalking ? TEXT("to_Run") : TEXT("End");
-		PlayClip(EState::Land, JumpClip(Phase, bMoving, MovementAngle), 0.45f);
+		// At capsule contact skip the airborne lead-in of the stationary landing.
+		PlayClip(EState::Land, JumpClip(Phase, bMoving, MovementAngle), 0.45f, bAirStrikeRecovery && !bMoving ? .21f : 0.f);
 		return;
 	}
 
@@ -199,7 +206,7 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	LastTurnAngle = 0.f;
 
-	if (LocomotionState == EState::Land && bLandingInMotion == bMoving && !IsEnding())
+	if (bLanding)
 	{
 		return;
 	}

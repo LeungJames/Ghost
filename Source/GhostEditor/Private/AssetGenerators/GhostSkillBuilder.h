@@ -124,7 +124,9 @@ public:
 		M.BlendIn = .025f;
 	}
 
-	bool Finish() const
+	bool IsValid() const { return bValid; }
+	bool Changed() const { return bChanged; }
+	bool Finish(bool bUpgrade = false) const
 	{
 		TArray<FText> Errors;
 		if (!Set.CheckMoves(Errors) || !bValid)
@@ -133,7 +135,7 @@ public:
 			UE_LOG(LogTemp, Error, TEXT("Failed to configure skills for %s"), *Set.GetName());
 			return false;
 		}
-		return !bChanged || GhostCombatAssets::Save(&Set);
+		return (!bChanged && !bUpgrade) || GhostCombatAssets::Save(&Set);
 	}
 
 private:

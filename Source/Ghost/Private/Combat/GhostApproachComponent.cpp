@@ -53,7 +53,7 @@ FVector UGhostApproachComponent::RushFocus() const
 	return (Focus.IsValid() ? FMath::Lerp(Start,Focus->GetActorLocation(),.58) : Start) + FVector::UpVector*34.f;
 }
 
-bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataAsset& Set, FName Move)
+bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataAsset& Set, FName Move, ACharacter* Broken)
 {
 	if (!GhostAutoApproach.GetValueOnGameThread() || !C.Targeting || Set.ChaseGap < 0.f) return false;
 	auto* Hero = CastChecked<AGhostCharacter>(C.Character);
@@ -62,8 +62,9 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	const FVector Input = Hero->GetCombatDirection();
 	const FVector Aim = (View + Input * .4).GetSafeNormal2D();
 	bLocked = C.Targeting->GetLockedTarget() != nullptr;
-	auto* Target = C.Targeting->SelectTarget(Aim,false,C.Target.Get(),bLocked ? 1000.f : 800.f);
-	if (!Target || (C.Active && C.Target.IsValid() && C.Target.Get()!=Target) || (bAir && !Target->GetCharacterMovement()->IsFalling())) return false;
+	auto* Target = C.Targeting->SelectTarget(Aim,false,Broken ? Broken : C.Target.Get(),bLocked ? 1000.f : 800.f);
+	if (!Target || (Broken && Target != Broken) || (!Broken && C.Active && C.Target.IsValid() && C.Target.Get()!=Target) ||
+		(bAir && !Target->GetCharacterMovement()->IsFalling())) return false;
 	const FVector Offset = Target->GetActorLocation() - Hero->GetActorLocation();
 	const FVector Dir = Offset.GetSafeNormal2D();
 	if ((!bLocked && Dir.Dot(View)<.55) || Input.Dot(Dir)<-.25 || FMath::Abs(Offset.Z)>160.) return false;
@@ -71,8 +72,13 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	const float Gap = Distance - Hero->GetSimpleCollisionRadius() - Target->GetSimpleCollisionRadius() - Set.ChaseGap;
 	if (Gap < 125.f || (C.Active && C.bConfirmed && Gap < 300.f)) return false;
 	const auto* Def = Set.Find(Move);
-	if (!Def || Def->bAir != bAir || (bAir && !C.HasAirStrikeRemaining())) return false;
+	if (!Def || Def->bAir != bAir) return false;
+	// The run-in owns this one opener until it starts or is cancelled. The
+	// outgoing move no longer has a cancel available during the approach.
+	const uint32 ResetAtGrant = C.BreakLinkReset;
 	C.FinishMove(false);
+	bPursueBreak = Broken != nullptr;
+	BreakReset = ResetAtGrant;
 	C.bClashed = false;
 	C.Equipment->Present(&Set);
 	C.Target = Focus = Target;
@@ -127,6 +133,7 @@ void UGhostApproachComponent::Cancel(bool bRestoreGrip)
 			Combat->Equipment->Present(Combat->SelectedSet());
 	}
 	Entry = NAME_None;
+	bPursueBreak = false;
 	Weapon.Reset();
 	Focus.Reset();
 }
@@ -138,6 +145,15 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	auto* HP = Enemy ? Enemy->FindComponentByClass<UGhostHealthComponent>() : nullptr;
 	auto* Lock = C.Targeting->GetLockedTarget();
 	const auto* Move = Weapon.IsValid() ? Weapon->Find(Entry) : nullptr;
+	if (bPursueBreak)
+	{
+		const auto* Victim = Enemy ? Enemy->FindComponentByClass<UGhostCombatComponent>() : nullptr;
+		if (!Victim || Victim->ResetSerial != BreakReset || !Victim->IsMeleeBroken())
+		{
+			Cancel();
+			return;
+		}
+	}
 	if (!Move || !HP || HP->IsDead() || C.IsStunned() || UGhostExecutionComponent::Protected(Enemy) ||
 		Lock != (bLocked ? Enemy : nullptr) || Move->bAir != C.Movement->IsFalling())
 	{
@@ -186,7 +202,7 @@ void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)
 	const auto& M = *C.Active;
 	const bool bRising = M.Action == EGhostAction::Rise;
 	const float Time = bRising ? .14f-(C.Frame-M.StartFrame)/(M.FPS()*M.Rate) :
-		M.Hits.IsEmpty() ? 0.f : (M.Hits[0].Start-C.Frame)/(M.FPS()*M.Rate);
+		M.Hits.IsEmpty() ? 0.f : M.SecondsTo(M.Hits[0].Start) - M.SecondsTo(C.Frame);
 	auto* Hero = CastChecked<AGhostCharacter>(C.Character);
 	auto* Enemy = C.Target.Get();
 	auto* HP = Enemy->FindComponentByClass<UGhostHealthComponent>();

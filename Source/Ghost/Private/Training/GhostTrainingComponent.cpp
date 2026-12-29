@@ -155,6 +155,7 @@ void UGhostTrainingComponent::Stop()
 	Fighter.Reset();
 	if (!Gym.IsValid()) return;
 	Gym->UseTrainingEnemy(nullptr);
+	if (auto* Original = Gym->GetEnemy()) Original->Combat->SetMeleePoiseEnabled(true);
 	Gym->ResetGym();
 	ApplyLoadout(OriginalLoadout);
 	if (auto* Original = Gym->GetEnemy()) Original->SetPassive(bRestorePassive);
@@ -184,6 +185,7 @@ void UGhostTrainingComponent::Place()
 	const float Speed = bShowing ? FMath::Min(Applied.Speed + 1, 2)*.25f : (Applied.Speed + 1)*.25f;
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
 		Time->SetTrainingSpeed(FMath::Clamp(Speed, .25f, 1.f));
+	Enemy->Combat->SetMeleePoiseEnabled(!IsDrilling() && Applied.Mode == 0);
 	Enemy->SetPassive(Applied.Mode != 0);
 	ApplyLoadout(PracticeLoadout);
 	// Rebase near a clear patch at the arena center. Preserve relative orientation,

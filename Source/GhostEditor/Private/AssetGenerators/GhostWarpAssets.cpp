@@ -98,13 +98,13 @@ bool Configure(UGhostMoveSetDataAsset* Set)
 	for (const FStrike& Strike : Strikes)
 	{
 		auto* Move = Set->Moves.FindByPredicate([&](const FGhostMoveDefinition& M) { return M.ID == Strike.ID; });
+		if (Move && (!Move->Warp.Source.IsNull() || Move->Warp.Animation)) continue;
 		if (!Move || !Move->Animation || Strike.EndFrame <= Move->StartFrame || Strike.EndFrame > Move->EndFrame)
 		{
 			UE_LOG(LogTemp, Error, TEXT("Missing or incompatible ground strike %s"), Strike.ID);
 			return false;
 		}
 		// Do not overwrite an artist's tuned warp or silently reconnect it after a pose swap.
-		if (!Move->Warp.Source.IsNull() || Move->Warp.Animation) continue;
 		FGhostWarpSettings Settings;
 		Settings.bEnabled = true;
 		Settings.Source = Move->Animation.Get();

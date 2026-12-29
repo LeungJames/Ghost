@@ -171,6 +171,7 @@ void UGhostPartyComponent::OnControl(APawn*, AController* Old, AController* Next
 
 void UGhostPartyComponent::OnStarted(FName)
 {
+	StopRetreat();
 	// Never leave an attacking hand or staff visually offset from the true origin.
 	EndArrival();
 }
@@ -198,6 +199,7 @@ void UGhostPartyComponent::Burst(UNiagaraSystem* FX, USoundBase* Sound, FVector 
 
 void UGhostPartyComponent::FinishTransition()
 {
+	StopRetreat();
 	EndArrival();
 	Outgoing.Clear();
 	for (auto& Effect : Bursts) if (Effect.IsValid()) Effect->DeactivateImmediate();

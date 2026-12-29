@@ -56,4 +56,5 @@ private:
 	int32 TravelSector = 0;
 	float LastTurnAngle = 0.f;
 	bool bLandingInMotion = false;
+	bool bAirStrikeRecovery = false;
 };

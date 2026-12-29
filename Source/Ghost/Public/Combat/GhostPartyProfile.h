@@ -50,6 +50,11 @@ public:
 	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0", Units="s")) float HitStop = .11f;
 	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0", Units="s")) float Stun = .65f;
 	UPROPERTY(EditAnywhere, Category=Assist, meta=(ClampMin="0")) float PoiseDamage = 25.f;
+	/** Horizontal center-to-center spacing after a ranged assist. */
+	UPROPERTY(EditAnywhere, Category="Assist|Spacing", meta=(ClampMin="0", Units="cm")) float AssistRange = 400.f;
+	UPROPERTY(EditAnywhere, Category="Assist|Spacing", meta=(ClampMin="0", Units="cm")) float GroundRetreat = 310.f;
+	UPROPERTY(EditAnywhere, Category="Assist|Spacing", meta=(ClampMin="0", Units="cm")) float AirRetreat = 250.f;
+	UPROPERTY(EditAnywhere, Category="Assist|Spacing", meta=(ClampMin="0.01", Units="s")) float RetreatSeconds = .26f;
 	UPROPERTY(EditAnywhere, Category=Assist) TObjectPtr<UNiagaraSystem> AssistFX;
 	UPROPERTY(EditAnywhere, Category=Assist) TObjectPtr<USoundBase> AssistSound;
 };

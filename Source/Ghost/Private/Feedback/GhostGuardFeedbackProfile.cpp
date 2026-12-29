@@ -2,7 +2,7 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "Combat/GhostBladeHeatComponent.h"
-#include "Combat/GhostPoiseComponent.h"
+#include "Characters/GhostBossCharacter.h"
 #include "GameFramework/Actor.h"
 
 UGhostGuardFeedbackProfile::UGhostGuardFeedbackProfile()
@@ -28,10 +28,11 @@ void UGhostGuardFeedbackProfile::Configure(FGhostGuardResult& Result, const FGho
 	const auto& C = Result.Contact;
 	const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
 	if (const auto* Force = MoveOverrides.Find(C.MoveID)) Result.Force = *Force;
+	else if (Hit.GuardCostOverride >= 0.f) Result.Force = Hit.bMeleeFinisher ? F::Heavy : F::Rapid;
 	else if (Hit.Shape == EGhostHitShape::Shot || Hit.Shape == EGhostHitShape::Spell) Result.Force = F::Projectile;
 	else if (Cue.bRapid && !Cue.bHeavy) Result.Force = F::Rapid;
 	else if (Cue.Weapon == W::Boss || Cue.Weapon == W::Axe ||
-		(C.Attacker && C.Attacker->FindComponentByClass<UGhostPoiseComponent>())) Result.Force = F::Massive;
+		(C.Attacker && C.Attacker->IsA<AGhostBossCharacter>())) Result.Force = F::Massive;
 	else if (Cue.bHeavy || Cue.bCharged || Cue.bCounter || Cue.bLaunch || Cue.bSlam ||
 		Hit.Reaction.Type == EGhostReactionType::Heavy || Hit.Shape == EGhostHitShape::Wave) Result.Force = F::Heavy;
 	else if (Hit.Shape == EGhostHitShape::Fist || Cue.Weapon == W::Fist) Result.Force = F::Fist;

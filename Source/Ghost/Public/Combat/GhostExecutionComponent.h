@@ -43,6 +43,11 @@ protected:
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
+	struct FChoice
+	{
+		int32 Index;
+		float Settle;
+	};
 	struct FStaging
 	{
 		TWeakObjectPtr<ACharacter> Target;
@@ -51,6 +56,8 @@ private:
 		float Distance = 0.f;
 		float Side = 1.f;
 		float Settle = 0.f;
+		float InitialYaw = 0.f;
+		TArray<FChoice,TInlineAllocator<2>> Choices;
 		bool bDuel = false;
 	};
 	struct FParticipant
@@ -81,13 +88,15 @@ private:
 	FStaging Stage;
 	FParticipant Lead, Other;
 	FName LastPlayed;
+	FRandomStream Variants;
 	bool bEntering = false, bExecuting = false, bKilled = false, bAnnounced = false;
 	float Frame = 0.f;
 	double ProtectedUntil = 0.;
 	FVector KillPoint = FVector::ZeroVector;
 
-	bool Select(FStaging& Result) const;
-	bool Place(ACharacter& Target, bool bMagic, FStaging& Result) const;
+	bool Select(FStaging& Result, bool bPreview = true) const;
+	bool Place(ACharacter& Target, bool bMagic, FStaging& Result, bool bPreview) const;
+	void ChooseShot(FStaging& Plan);
 	bool ClearStage(const FStaging& Proposed, const FGhostExecutionScene& Shot) const;
 	static FVector Location(const FStaging& Plan, const FGhostExecutionScene& Shot, float Time, bool bVictim);
 	void TakeControl(FParticipant& Fighter, ACharacter& Body, ACharacter& Partner);

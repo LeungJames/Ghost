@@ -33,6 +33,8 @@ bool BuildGhostAssists();
 
 bool BuildGhostHorde();
 
+bool BuildGhostMeleePressure();
+
 bool BuildGhostExecutions();
 
 bool BuildGhostArcaneMix();
@@ -87,6 +89,13 @@ public:
 			{
 				const bool Ok = BuildGhostHorde();
 				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildHorde %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
+			}));
+		BuildMeleePressureCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildMeleePressure"),
+			TEXT("Add missing pressure attacks and poise breaks to the two ordinary melee move sets."),
+			FConsoleCommandDelegate::CreateLambda([]()
+			{
+				const bool Ok = BuildGhostMeleePressure();
+				UE_LOG(LogTemp, Display, TEXT("Ghost.BuildMeleePressure %s"), Ok ? TEXT("PASS") : TEXT("FAIL"));
 			}));
 		BuildExecutionsCommand = MakeUnique<FAutoConsoleCommand>(TEXT("Ghost.BuildExecutions"),
 			TEXT("Install and validate the paired and ranged finishers."), FConsoleCommandDelegate::CreateLambda([]()
@@ -179,6 +188,7 @@ private:
 	TUniquePtr<FAutoConsoleCommand> BuildArcaneMixCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildExecutionsCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildHordeCommand;
+	TUniquePtr<FAutoConsoleCommand> BuildMeleePressureCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildAssistsCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildPartyCommand;
 	TUniquePtr<FAutoConsoleCommand> BuildMageCommand;

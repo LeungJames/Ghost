@@ -1,4 +1,5 @@
 #include "GhostWeaponVisuals.h"
+#include "Components/SkeletalMeshComponent.h"
 
 namespace GhostWeaponVisuals
 {
@@ -41,15 +42,31 @@ void FView::Impact(const FBurst& Hit) const
 	const FLinearColor Core = FMath::Lerp(Tint, FLinearColor::White, .72f);
 	const float T = Hit.Age/Hit.Life;
 	const float Size = Hit.Size * (bBlocked ? .68f : 1.f);
-	const float Flash = 1.f - FMath::SmoothStep(.02f, Hit.bBreak ? .23f : Hit.bHeavy ? .28f : .21f, T);
+	const auto* AirMesh = Hit.AirMesh.Get();
+	const float Flash = AirMesh ? 1.f - FMath::SmoothStep(.033f, .115f, Hit.Age)
+		: 1.f - FMath::SmoothStep(.02f, Hit.bBreak ? .23f : Hit.bHeavy ? .28f : .21f, T);
 	const float Glow = FMath::Square(1.f-T);
 	// Skeletal contacts may lie just inside armor. Bias the glint toward the eye.
-	const FVector P = Hit.Origin + ToEye*(Hit.bWall ? 3. : Hit.bArmor || Hit.bBreak ? 24. : 13.)
-		+ Hit.Normal*(Hit.bWall ? 2 : 0);
+	const FVector P = AirMesh && Flash > 0.f
+		? AirMesh->GetSocketTransform(Hit.AirBone).TransformPosition(Hit.AirOffset) + ToEye*30.
+		: Hit.Origin + ToEye*(Hit.bWall ? 3. : Hit.bArmor || Hit.bBreak ? 24. : 13.) + Hit.Normal*(Hit.bWall ? 2 : 0);
 	const FVector Aim = FVector::VectorPlaneProject(Hit.Axis, ToEye).GetSafeNormal(UE_SMALL_NUMBER, Right);
 	const FVector Across = FVector::CrossProduct(ToEye, Aim);
 	if (Flash > 0.f)
 	{
+		if (AirMesh)
+		{
+			const float Spread = FMath::Clamp(Hit.Age / .115f, 0.f, 1.f);
+			Light.Halo(P, Right*(21.*Size), Up*(21.*Size), Core, .68f*Flash);
+			// Short outward rays stay legible against the continuous weapon trail.
+			for (int32 I = 0; I < 7; ++I)
+			{
+				const FVector Ray = Aim.RotateAngleAxis(I*(360.f/7.f) + Hit.Seed%41, ToEye);
+				const FVector Width = FVector::CrossProduct(ToEye, Ray);
+				const double Reach = Size*(I%2 ? 22. : 30.)*(.62 + .65*Spread);
+				Light.Star(P + Ray*Reach, Ray*(Reach*.86), Width*(3.4*Size*Flash), I%2 ? Core : Tint, Flash);
+			}
+		}
 		const float Reach = (bGun ? 46.f : bSword ? 92.f : 55.f)*Size*(Hit.bHeavy ? 1.f : .62f);
 		const float L = Reach * (.7f + .3f*Flash);
 		Light.Star(P, Aim*L, Across*(6.f*Size), Core, Flash*.94f);

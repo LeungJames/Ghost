@@ -26,7 +26,7 @@ inline FLinearColor Hue(EWeapon Weapon)
 }
 
 // Small chronological buffers, independent of the animation currently selected.
-// Every entry is a world-space snapshot. Nothing keeps a victim or montage alive.
+// Snapshots never keep the victim or montage alive.
 template<int32 Limit, class Item>
 Item& Push(TArray<Item>& Items)
 {
@@ -57,6 +57,10 @@ struct FBurst
 	float Size, Radius, Density, Age = 0, Life = .38f;
 	int32 Seed;
 	bool bGround = false, bArmor = false, bBreak = false, bHeavy = false, bWall = false;
+	// Only the brief contact core follows a falling target. Fragments stay in world space.
+	TWeakObjectPtr<USkeletalMeshComponent> AirMesh;
+	FName AirBone;
+	FVector AirOffset = FVector::ZeroVector;
 };
 
 struct FRound

@@ -108,8 +108,19 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 	{
 		return Data.Action == EGhostEnemyAction::Dead ? EStatus::Running : EStatus::Failed;
 	}
+	Data.Remaining -= DeltaTime;
 	if (GhostEnemy::IsStaggered(*Enemy))
 	{
+		// Punishing the recovery of a committed combo should not erase the
+		// rest of its cooldown. Count the brief flinch toward it. In a horde,
+		// FinishAttack already owns the attacker's recovery deadline.
+		if (Enemy->Combat->UsesMeleePoise() &&
+			((Data.Action == EGhostEnemyAction::Punch && Data.bStartedPunch) || Data.Action == EGhostEnemyAction::Cooldown))
+		{
+			const auto* Gym = Enemy->GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+			if (!Gym || !Gym->Director)
+				return Data.Action == EGhostEnemyAction::Punch || Data.Remaining <= 0.f ? EStatus::Succeeded : EStatus::Running;
+		}
 		return Data.Action == EGhostEnemyAction::Stunned ? EStatus::Running : EStatus::Failed;
 	}
 	APawn* Target = GhostEnemy::GetTarget(*Enemy);
@@ -117,7 +128,6 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 	{
 		return Data.Action == EGhostEnemyAction::Idle ? EStatus::Running : EStatus::Failed;
 	}
-	Data.Remaining -= DeltaTime;
 	switch (Data.Action)
 	{
 	case EGhostEnemyAction::Chase:

@@ -59,6 +59,12 @@ private:
 	float Side = 1.f, EntrySeconds = .18f;
 	float PredictArrival() const;
 
+	FVector RetreatDirection = FVector::ZeroVector;
+	float RetreatDistance = 0.f, RetreatAge = 0.f;
+	void StartRetreat(FVector Away, float Range);
+	void StopRetreat();
+	UFUNCTION() void AdvanceRetreat(float DeltaSeconds, FVector OldLocation, FVector OldVelocity);
+
 	void ReleaseMove();
 	void SetFighter(bool bToMage);
 	void ChooseSide();

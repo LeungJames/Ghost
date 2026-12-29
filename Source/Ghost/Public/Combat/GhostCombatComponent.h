@@ -16,6 +16,7 @@ class UGhostWeaponFXComponent;
 class UGhostWarpComponent;
 class UGhostBoneImpactComponent;
 struct FGhostResolvedHit;
+enum class EGhostMeleeOutcome : uint8 { None, Hit, Block, Parry, Clash, Miss };
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostResolvedHitEvent, const FGhostResolvedHit&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FGhostGunFiredEvent, FName, bool);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostNativeContactEvent, const FGhostHitContext&);
@@ -70,9 +71,19 @@ public:
 	UFUNCTION(BlueprintPure) bool CanCounter() const { return CounterRemaining > 0.f && !IsStunned(); }
 	UFUNCTION(BlueprintPure) bool CounterFromLeft() const { return bCounterLeft; }
 	void ClearCounter();
+	void GrantBreakLink(ACharacter* Broken);
+	void SetMeleePoiseEnabled(bool bEnabled);
+	bool UsesMeleePoise() const { return MeleePoise && Poise == MeleePoise; }
+	bool IsMeleeBroken() const;
+	float EnemyPoiseRatio() const;
+	float PressureLeft() const;
+	bool HasAttackArmor() const;
+	bool ResistsControl() const;
+	EGhostMeleeOutcome LastMeleeOutcome() const { return MeleeOutcome; }
 	UFUNCTION(BlueprintPure) bool IsStunned() const;
 	UFUNCTION(BlueprintPure) bool IsFrozen() const { return FreezeRemaining > 0; }
-	bool HasAirStrikeRemaining() const { return AirHits < MaxAirHits; }
+	bool InAirDescent() const;
+	bool IsReleasingAirStrike() const { return AirReleaseElapsed >= 0.f; }
 	UFUNCTION(BlueprintPure) FName CurrentMove() const { return Active ? Active->ID : NAME_None; }
 	float GetFrame() const { return Frame; }
 	FString DebugString() const;
@@ -114,6 +125,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UGhostHitDetectionComponent> Trace;
 	UPROPERTY(Transient) TObjectPtr<UGhostHealthComponent> Health;
 	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> Poise;
+	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> MeleePoise;
+	EGhostMeleeOutcome MeleeOutcome = EGhostMeleeOutcome::None;
+	bool bMeleeSwing = false;
+	bool bTookOpeningHit = false;
+	bool bShortReaction = false;
+	bool bFastPunchReaction = false;
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Montage;
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Brace;
 	UPROPERTY(Transient) TObjectPtr<UGhostWeaponFXComponent> FX;
@@ -134,9 +151,19 @@ private:
 		bool bAutomatic = false;
 		bool bOnLanding = false;
 		FVector PressLocation = FVector::ZeroVector;
+		bool bBreakLink = false;
 		int32 Order() const;
 	};
 	FBufferedCommand Pending;
+	// Retain an ordinal, never an executable request, across rest and dodge.
+	uint8 ResumeLight = 0;
+	double ResumeUntil = 0.;
+	bool ShouldReserveLandingLight(const UGhostMoveSetDataAsset& Set) const;
+	TWeakObjectPtr<ACharacter> BreakLinkTarget;
+	uint32 BreakLinkAttack = 0;
+	uint32 BreakLinkReset = 0;
+	bool CanBreakLink() const;
+	void ClearBreakLink();
 	uint32 HeavyPress = 0, MovePress = 0, LaunchPress = 0;
 	bool bLaunchDown = false, bStandaloneLaunch = false;
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
@@ -157,10 +184,31 @@ private:
 	TSet<int32> PresentedWindows;
 	int32 LastWindow = INDEX_NONE;
 	float LastPush = 0.f;
-	bool ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
-	static constexpr int32 MaxAirHits = 3;
+	bool ResolveDamage(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact, bool bDetached = false);
+	// These are supported swings per flight, not a cap on attacks.
+	static constexpr int32 MaxHoverStrikes = 3;
 	int32 AirHits = 0;
 	int32 AirVolleys = 0;
+	TWeakObjectPtr<UGhostCombatComponent> AirPartner;
+	float AirReleaseElapsed = -1.f;
+	TWeakObjectPtr<ACharacter> LandingTarget;
+	uint64 LandingFrame = MAX_uint64;
+	bool CanLandLight() const;
+	bool ConsumeLandingLight();
+	void StartAirStrike(ACharacter* Previous);
+	void PairAirTarget(UGhostCombatComponent& Other);
+	// A completed chase can leave a short free-flight gap before an axe drop.
+	// This is a contact record only, never a request to suspend the victim.
+	TWeakObjectPtr<UGhostCombatComponent> ChasedVictim;
+	uint32 ChasedReset = 0;
+	// A light axe slam splits its budget across blade contact and touchdown.
+	TWeakObjectPtr<ACharacter> AxeCutTarget;
+	void PrepareAxeSlam();
+	void StartAxeSlam(bool bCarry);
+	void ApplyAxeImpact(UGhostCombatComponent& Victim, FGhostHitWindow& Damage);
+	void DropAxeTarget(UGhostCombatComponent& Victim);
+	void AdvanceAirRelease(float Delta);
+	void EndAirMotion();
 	bool bShootDown = false;
 	float Frame = 0, StunRemaining = 0, FreezeRemaining = 0, HangRemaining = 0;
 	float NormalGravity = 1;
@@ -173,11 +221,10 @@ private:
 	FVector AttackDirection = FVector::ZeroVector;
 	bool bMovementWasEnabled = true, bWasPaused = false;
 
-	void FinishMove(bool bChain);
+	void FinishMove(bool bChain, bool bReleaseAir = false);
 	bool EvadeIncomingAttacks(const FGhostPerfectDodgeSettings& Settings);
 	void SetDrawn(bool bDraw);
 	void SetHang(float Duration, float Speed = 0);
-	void ReleaseJuggle();
 	void BeginDive(float Speed, bool bCarryTarget);
 	void Freeze(float Duration);
 	void Thaw();
@@ -188,11 +235,12 @@ private:
 	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false, ACharacter* ForcedTarget = nullptr);
 	void BeginStep(const FGhostMoveDefinition& Move);
 	void StopStep();
-	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
+	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact, FName Previous);
+	void SlideOnGround(FVector Away, const FGhostReactionSettings& Slide);
 	void PreparePursuit(ACharacter* Previous, float Pushed);
 	void UpdatePursuit();
 	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial = 0, bool bFirst = true, bool bSecondary = false, float Fraction = 1.f, struct FGhostGuardResult* GuardResult = nullptr);
-	void ApplyPoise(const FGhostHitWindow& Hit);
+	bool ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source = nullptr);
 	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point, int32 Window);
 	void TickMove(float Delta);
 	void FinishMoveTick(float From);

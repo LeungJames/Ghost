@@ -3,6 +3,9 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "AI/GhostEnemyAIController.h"
+#include "AI/GhostMeleeCombo.h"
+#include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostWoundComponent.h"
 #include "Combat/GhostGravityMarkComponent.h"
@@ -13,7 +16,11 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Ghost/Ghost.h"
+#include "Kismet/GameplayStatics.h"
+#include "Training/GhostGymGameMode.h"
 #include "UObject/ConstructorHelpers.h"
 
 AGhostEnemyCharacter::AGhostEnemyCharacter()
@@ -72,11 +79,81 @@ void AGhostEnemyCharacter::SetPassive(bool bNewPassive)
 FName AGhostEnemyCharacter::SelectAttack(const APawn& Target, bool bPursuing) const
 {
 	const float Range = bPursuing ? FMath::Min(ChaseStopDistance, PunchRange) : PunchRange;
-	return Combat->MoveSet && GetDistanceTo(&Target) <= Range ? Combat->MoveSet->GroundLight : NAME_None;
+	const auto* Set = Combat->MoveSet.Get();
+	if (!Set || GetDistanceTo(&Target) > Range) return NAME_None;
+	return Combat->UsesMeleePoise() && Set->Find(GhostMelee::Fast1) ? GhostMelee::Fast1 : Set->GroundLight;
+}
+
+float AGhostEnemyCharacter::AttackRecovery() const
+{
+	return Combat->UsesMeleePoise() ? MeleeComboCooldown : PunchCooldown;
+}
+
+void AGhostEnemyCharacter::AttackStarted(FName MoveID)
+{
+	MeleeStep = Combat->UsesMeleePoise() && GhostMelee::CanLink(MoveID) ? 1 : 0;
+	bPreviousBlock = false;
+}
+
+bool AGhostEnemyCharacter::StartMeleeLink(const APawn& Target, TConstArrayView<FName> Choices)
+{
+	return Combat->TryStartMove(Choices[0]);
+}
+
+bool AGhostEnemyCharacter::ContinueMeleeCombo()
+{
+	const FName Current = Combat->CurrentMove();
+	if (!Combat->UsesMeleePoise() || !GhostMelee::CanLink(Current) || bPassive || Health->IsDead() ||
+		Combat->IsStunned() || Combat->IsFrozen() || !GetCharacterMovement()->IsMovingOnGround()) return false;
+	auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
+	const auto* HP = IsValid(Player) ? Player->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
+	const auto* AI = Cast<AGhostEnemyAIController>(GetController());
+	if (!HP || HP->IsDead() || !AI || (Gym && (Gym->bExecuting || Gym->BetweenWaves())) ||
+		UGhostExecutionComponent::Occupied(Player) || !AI->LineOfSightTo(Player)) return false;
+
+	const FVector Delta = Player->GetActorLocation() - GetActorLocation();
+	const double Distance = Delta.Size2D();
+	const float Turn = FMath::FindDeltaAngleDegrees(float(GetActorRotation().Yaw), float(Delta.Rotation().Yaw));
+	if (FMath::Abs(Turn) > 55.f || FMath::Abs(Delta.Z) > 100.) return false;
+	const auto* Guard = Player->FindComponentByClass<UGhostGuardComponent>();
+	const auto Outcome = Combat->LastMeleeOutcome();
+	const int32 Step = FMath::Max(1, MeleeStep);
+	auto Choices = GhostMelee::Choices(Current,Step,Outcome,bPreviousBlock,Guard && Guard->IsHolding(),
+		Combat->EnemyPoiseRatio(),Distance);
+	const auto* Set = Combat->CurrentSet();
+	Choices.RemoveAll([Set](FName ID)
+	{
+		const auto* Move = Set ? Set->Find(ID) : nullptr;
+		return !Move || !Move->Animation || Move->Hits.IsEmpty() ||
+			(!GhostMelee::CanLink(ID) && !GhostMelee::IsFinisher(*Move));
+	});
+	if (Choices.IsEmpty())
+	{
+		UE_LOG(LogGhost,Verbose,TEXT("%s ends %s: no move in reach at %.0f cm"),*GetName(),*Current.ToString(),Distance);
+		return false;
+	}
+	// Only correct aim between attacks. A dodge after the next tell still
+	// beats the committed step, including during a delayed finisher.
+	const FRotator Before = GetActorRotation();
+	SetActorRotation(FRotator(0, Before.Yaw + FMath::Clamp(Turn,-24.f,24.f), 0));
+	if (!StartMeleeLink(*Player,Choices))
+	{
+		SetActorRotation(Before);
+		UE_LOG(LogGhost,Verbose,TEXT("%s ends %s: no legal slot or move failed"),*GetName(),*Current.ToString());
+		return false;
+	}
+	MeleeStep = Step + 1;
+	bPreviousBlock = Outcome == EGhostMeleeOutcome::Block;
+	UE_LOG(LogGhost,Verbose,TEXT("%s link %d %s -> %s result=%d range=%.0f at=%.3f"),*GetName(),MeleeStep,
+		*Current.ToString(),*Combat->CurrentMove().ToString(),int32(Outcome),Distance,GetWorld()->GetTimeSeconds());
+	return true;
 }
 
 void AGhostEnemyCharacter::ResetAI()
 {
+	MeleeStep = 0;
+	bPreviousBlock = false;
 	RestartBehavior();
 }
 

@@ -89,7 +89,9 @@ bool UGhostGrappleComponent::TryLaunch()
 	for (auto It = ImmuneUntil.CreateIterator(); It; ++It)
 		if (!It.Key().IsValid() || It.Value() <= Now) It.RemoveCurrent();
 	if (ImmuneUntil.Contains(Other)) return false;
-	bPullSelf = Other->FindComponentByClass<UGhostPoiseComponent>() != nullptr;
+	const auto* Defender = Other->FindComponentByClass<UGhostCombatComponent>();
+	if (Defender && Defender->UsesMeleePoise() && Defender->ResistsControl()) return false;
+	bPullSelf = Defender && Defender->Poise && !Defender->UsesMeleePoise();
 	const FVector Aim = (Other->GetActorLocation()-Hero->GetActorLocation()).GetSafeNormal2D();
 	Stop = bPullSelf ? Hero->GetSimpleCollisionRadius()+Other->GetSimpleCollisionRadius()+FMath::Max(12.f,C->SelectedSet()->ChaseGap) : 120.f;
 	const float Distance = Hero->GetHorizontalDistanceTo(Other);
@@ -102,7 +104,9 @@ bool UGhostGrappleComponent::TryLaunch()
 	C->ResetDirection();
 	C->bShootDown = false;
 	C->Target = Other;
+	const double FallSpeed = C->InAirDescent() ? FMath::Min(0., C->Movement->Velocity.Z) : 0.;
 	C->Movement->StopMovementImmediately();
+	C->Movement->Velocity.Z = FallSpeed;
 	Hero->SetActorRotation(Aim.Rotation());
 	Elapsed = 0.f;
 	bCaught = false;
@@ -115,7 +119,7 @@ bool UGhostGrappleComponent::TryLaunch()
 	if (bAir)
 	{
 		bAirSpent = true;
-		C->SetHang(Duration);
+		if (!C->InAirDescent()) C->SetHang(Duration);
 	}
 	else Ready = Now+GroundDelay;
 	GhostFeedback::Sound(Hero,TEXT("MorphIce"),Hero->GetActorLocation(),.54f,.74f);
@@ -169,7 +173,7 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 		C.bShootDown = false;
 		C.SetHang(0.f);
 	};
-	if (!Enemy || FGhostThreat::IsSpecialAttack(Other) || Enemy->Health->IsDead() || UGhostExecutionComponent::Protected(Other) ||
+	if (!Enemy || (!bPullSelf && Enemy->ResistsControl()) || FGhostThreat::IsSpecialAttack(Other) || Enemy->Health->IsDead() || UGhostExecutionComponent::Protected(Other) ||
 		C.IsStunned() || Hero->GetDistanceTo(Other)>Range+50.f ||
 		(C.Targeting->GetLockedTarget() && C.Targeting->GetLockedTarget()!=Other)) return Abort();
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GhostChainLOS),false,Hero);
@@ -194,7 +198,7 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 			GhostChain::Release(Hero, HeroPose);
 			bAirSpent = true;
 			C.Movement->SetMovementMode(MOVE_Falling);
-			C.SetHang(Duration - Elapsed + .05f);
+			if (!C.InAirDescent()) C.SetHang(Duration - Elapsed + .05f);
 		}
 		else
 		{
@@ -205,7 +209,7 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 			if (bAir || Enemy->Movement->IsFalling())
 			{
 				Enemy->Movement->SetMovementMode(MOVE_Falling);
-				Enemy->SetHang(Duration);
+				if (!C.InAirDescent()) Enemy->SetHang(Duration);
 			}
 		}
 	}
@@ -216,11 +220,12 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	if (bPullSelf)
 	{
 		GhostChain::Pose(*Hero, HeroPose, Vault, 7.f + 15.f * T);
-		// The capsule travels with the leap. Finish at chest height, leaving the
-		// grounded target untouched. The crest adds lift even at point-blank range.
+		// A fresh vault can crest above its anchor. Once the first three swings
+		// are spent, the arc must not lift the capsule against the ongoing fall.
 		const FVector Aim = UGhostTargetingComponent::AimPoint(*Other) - StandOff;
 		Destination = FMath::Lerp(Departure, Aim, FMath::SmoothStep(0.f,1.f,T));
 		Destination.Z = FMath::Lerp(Departure.Z,Aim.Z,T) + 4.f*T*(1.f-T)*76.f;
+		if (C.InAirDescent()) Destination.Z = FMath::Min(Destination.Z, Hero->GetActorLocation().Z);
 	}
 	else
 	{
@@ -238,13 +243,14 @@ void UGhostGrappleComponent::Advance(UGhostCombatComponent& C, float Delta)
 	}
 	// On success the scabbard can blend back into the next attack.
 	EndTether();
+	if (bAir) AirTarget = Other;
 	if (Visuals && !Visuals->Fade(Surface)) ClearVisuals();
 	if (bPullSelf)
 	{
 		AirTarget = Other;
-		C.SetHang(.36f);
+		if (!C.InAirDescent()) C.SetHang(.36f);
 	}
-	else if (bAir)
+	else if (bAir && !C.InAirDescent())
 	{
 		C.SetHang(.19f);
 		Enemy->SetHang(.22f);

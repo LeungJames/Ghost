@@ -1,4 +1,5 @@
 #include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostPoiseComponent.h"
 
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -44,6 +45,7 @@ UGhostExecutionComponent::UGhostExecutionComponent()
 void UGhostExecutionComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	Variants.GenerateNewSeed();
 	Hero = CastChecked<ACharacter>(GetOwner());
 	Combat = Hero->FindComponentByClass<UGhostCombatComponent>();
 	if (!Profile && FPackageName::DoesPackageExist(GhostExecutions::ProfilePath))
@@ -124,13 +126,21 @@ void UGhostExecutionComponent::Release(FParticipant& Fighter, ACharacter* Partne
 bool UGhostExecutionComponent::TryExecute()
 {
 	FStaging Plan;
-	if (bEntering || !Select(Plan) || Occupied(Hero)) return false;
+	if (bEntering || !Select(Plan, false) || Occupied(Hero)) return false;
 	TGuardValue<bool> Guard(bEntering,true);
+	ChooseShot(Plan);
+	const auto& Selection = Profile->Scenes[Plan.Index];
+	// Snapshot the grip before InterruptMove clears a temporary shooting or combo presentation.
+	auto* Grip = Selection.Weapon == EGhostExecutionWeapon::Legacy ? Combat->MoveSet.Get() :
+		Selection.Weapon == EGhostExecutionWeapon::Guns ? Combat->Equipment->Ranged() : Combat->SelectedSet();
+	if (!Grip) return false;
 	auto* Target = Plan.Target.Get();
 	auto* Enemy = Target ? Target->FindComponentByClass<UGhostCombatComponent>() : nullptr;
 	if (!Enemy) return false;
 	const uint32 PlayerSerial = Combat->ResetSerial, EnemySerial = Enemy->ResetSerial;
 	// Finishing a move can synchronously reset the arena. Claim both participants only after callbacks finish.
+	// Let the old guard restore its sheath before the execution takes ownership of the hand.
+	Combat->ReleaseGuard();
 	Combat->InterruptMove();
 	if (!IsValid(Enemy) || !IsValid(Combat) || PlayerSerial != Combat->ResetSerial || EnemySerial != Enemy->ResetSerial) return false;
 	Enemy->InterruptMove();
@@ -149,12 +159,8 @@ bool UGhostExecutionComponent::TryExecute()
 	TakeControl(Lead,*Hero,*Target);
 	TakeControl(Other,*Target,*Hero);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Cancel(Hero);
-	if (Combat->MoveSet)
-	{
-		// Executions use the fighter's primary weapon without changing the saved slot.
-		if (Combat->Equipment) Combat->Equipment->Present(Combat->MoveSet);
-		if (auto* Player = Cast<AGhostCharacter>(Hero); Player && !Scene.IsMage()) Player->SetBladeDrawn(true,Combat->MoveSet->Grip);
-	}
+	if (Combat->Equipment) Combat->Equipment->Present(Grip);
+	if (auto* Player = Cast<AGhostCharacter>(Hero); Player && Scene.DrawsSword()) Player->SetBladeDrawn(true,Grip->Grip);
 	if (!Pose(Lead,Scene.Hero,false) || !Pose(Other,Scene.Victim,true))
 	{
 		Finish(false);
@@ -247,7 +253,16 @@ bool UGhostExecutionComponent::Pose(FParticipant& Fighter, const FGhostExecution
 	const float Seconds = Key / float(S->Clip->GetSamplingFrameRate().AsDecimal());
 	Anim->Montage_SetPosition(Montage,FMath::Min(Seconds,Montage->GetPlayLength()-.001f));
 	const FVector Facing = bVictim && !Scene.bFromBehind ? -Stage.Forward : Stage.Forward;
-	Body->SetActorLocationAndRotation(Location(Stage,Scene,Frame,bVictim),Facing.Rotation(),false,nullptr,ETeleportType::TeleportPhysics);
+	auto Rotation = Facing.Rotation();
+	if (bVictim && Scene.Weapon != EGhostExecutionWeapon::Legacy)
+	{
+		// Finish turning during the approach, before the first authored contact.
+		const float TurnEnd = FMath::Min(6.f, Scene.MatchFrame > 0 ? float(Scene.MatchFrame) :
+			float(Scene.Beats.IsEmpty() ? Scene.KillFrame : Scene.Beats[0]));
+		Rotation.Yaw = Stage.InitialYaw + FMath::FindDeltaAngleDegrees(double(Stage.InitialYaw), Rotation.Yaw) *
+			FMath::SmoothStep(0.f, FMath::Max(1.f,TurnEnd), Frame);
+	}
+	Body->SetActorLocationAndRotation(Location(Stage,Scene,Frame,bVictim),Rotation,false,nullptr,ETeleportType::TeleportPhysics);
 	return true;
 }
 
@@ -259,6 +274,8 @@ void UGhostExecutionComponent::Strike()
 	bKilled = true;
 	const float Damage = Victim->Health->Health;
 	KillPoint = Target->GetMesh()->GetSocketLocation(TEXT("spine_04"));
+	if (Scene.Weapon == EGhostExecutionWeapon::Fist)
+		KillPoint = FMath::Lerp(KillPoint,Target->GetMesh()->GetSocketLocation(TEXT("head")),Scene.bComplex ? .62 : .8);
 	if (Stage.bDuel)
 		if (auto* Visual = Target->FindComponentByClass<UGhostRivalVisualComponent>())
 			Visual->ExecutionBeat(true,Scene.IsMage(),KillPoint);
@@ -270,15 +287,27 @@ void UGhostExecutionComponent::Strike()
 	Hit.Contact.ImpactPoint = KillPoint;
 	Hit.Contact.AttackDirection = Stage.Forward;
 	Hit.Contact.ImpactNormal = -Stage.Forward;
-	Hit.Contact.SlashDirection = Scene.IsMage() ? -FVector::UpVector : (Stage.Right - FVector::UpVector*.56).GetSafeNormal();
-	Hit.Contact.HitBone = TEXT("spine_04");
+	Hit.Contact.SlashDirection = Scene.IsMage() || Scene.Weapon == EGhostExecutionWeapon::Axe
+		? -FVector::UpVector : (Stage.Right - FVector::UpVector*.56).GetSafeNormal();
+	Hit.Contact.HitBone = Scene.Weapon == EGhostExecutionWeapon::Fist ? TEXT("head") : TEXT("spine_04");
 	Hit.Contact.MoveID = Scene.ID;
 	Hit.Contact.HitIndex = 0;
 	Hit.Cue.Weapon = Scene.IsMage() ? EGhostWeaponFeel::Mage : EGhostWeaponFeel::Katana;
 	Hit.Cue.Strength = Scene.IsBoss() ? 1.8f : 1.35f;
 	Hit.Cue.Tint = Scene.IsMage() ? FLinearColor(.59f,.16f,1) : FLinearColor(1,.66f,.16f);
+	switch (Scene.Weapon)
+	{
+	case EGhostExecutionWeapon::Axe: Hit.Cue.Weapon = EGhostWeaponFeel::Axe; break;
+	case EGhostExecutionWeapon::Fist: Hit.Cue.Weapon = EGhostWeaponFeel::Fist; break;
+	case EGhostExecutionWeapon::Guns: Hit.Cue.Weapon = EGhostWeaponFeel::Gun; break;
+	case EGhostExecutionWeapon::Orbit: Hit.Cue.Weapon = EGhostWeaponFeel::Orbit; break;
+	case EGhostExecutionWeapon::Briar: Hit.Cue.Weapon = EGhostWeaponFeel::Briar; break;
+	default: break;
+	}
+	if (Scene.Weapon != EGhostExecutionWeapon::Legacy && Combat->Equipment)
+		if (auto* Set = Combat->Equipment->PresentedSet()) Hit.Cue.Tint = Set->Style.Tint;
 	Hit.Cue.bHeavy = true;
-	Hit.Cue.bSlam = Scene.IsBoss();
+	Hit.Cue.bSlam = Scene.IsBoss() || Scene.Weapon == EGhostExecutionWeapon::Axe;
 	Hit.Cue.SlowRate = .28f;
 	Hit.Cue.SlowSeconds = Scene.IsBoss() ? .26f : .17f;
 	Hit.Cue.Rumble = .88f;
@@ -287,6 +316,7 @@ void UGhostExecutionComponent::Strike()
 	// Normal damage resolution would start a second death montage and interrupt this pair.
 	Victim->Health->TakeHit(Damage);
 	if (!bExecuting || !Other.Body.IsValid() || !IsValid(Victim)) return;
+	if (Victim->UsesMeleePoise() && Victim->Health->IsDead()) Victim->Poise->ResetPoise();
 	if (auto* Flash = Target->FindComponentByClass<UGhostHitFlashComponent>())
 		Flash->Flash(Hit);
 	Victim->OnReceivedHit.Broadcast(Hero,Damage);
@@ -344,7 +374,7 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 	}
 	if (IsValid(Combat) && Combat->MoveSet)
 	{
-		if (auto* Player = Cast<AGhostCharacter>(Hero); Player && !Scene.IsMage()) Player->SetBladeDrawn(false,Combat->MoveSet->Grip);
+		if (auto* Player = Cast<AGhostCharacter>(Hero); Player && Scene.DrawsSword()) Player->SetBladeDrawn(false,Combat->MoveSet->Grip);
 		if (Combat->Equipment) Combat->Equipment->Present(Combat->SelectedSet());
 	}
 	if (Target)

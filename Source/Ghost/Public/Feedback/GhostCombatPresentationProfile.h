@@ -58,6 +58,7 @@ struct GHOST_API FGhostResolvedHit
 	bool bBrokePoise = false;
 	bool bKilled = false;
 	bool bFirstInWindow = false;
+	bool bAirStrike = false;
 };
 
 namespace GhostFeedback

@@ -139,7 +139,7 @@ void UGhostBriarComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
 	{
 		auto* Enemy = *It;
-		if (!Live(Enemy) || Enemy->Combat->Poise || Bound.Contains(Enemy) || Immunity.Contains(Enemy) ||
+		if (!Live(Enemy) || Enemy->Combat->ResistsControl() || Bound.Contains(Enemy) || Immunity.Contains(Enemy) ||
 			FGhostThreat::IsSpecialAttack(Enemy) || !Enemy->GetCharacterMovement()->IsMovingOnGround() ||
 			!Covers(Enemy->GetActorLocation(),SeedRadius,LinkHalfWidth)) continue;
 		Bound.Add(Enemy);

@@ -19,7 +19,23 @@ namespace GhostGround
 		using R = EGhostReactionType;
 		if (Hit.LaunchSpeed > 0.f) return R::Launch;
 		if (Hit.Reaction.Type == R::Slam) return R::Slam;
-		if (Defender.GetCharacterMovement()->IsFalling()) return R::Air;
+		if (Defender.GetCharacterMovement()->IsFalling())
+		{
+			if (!Contact) return R::Air;
+			// Read the force in the defender's frame. A straight jab has little
+			// lateral travel, but the hand tells us which shoulder takes the hit.
+			const FVector Right = Defender.GetActorRightVector();
+			double Push = Contact->SlashDirection.Dot(Right);
+			if (Hit.Shape == EGhostHitShape::Fist)
+			{
+				if (Contact->SourceBone == TEXT("hand_l") || Contact->SourceBone == TEXT("hand_r"))
+					Push = (Contact->SourceBone == TEXT("hand_l") ? 1. : -1.) *
+						FVector::CrossProduct(FVector::UpVector, Away).Dot(Right);
+				else return R::Air;
+			}
+			if (FMath::Abs(Push) < .25) return R::Air;
+			return Push < 0. ? R::AirLeft : R::AirRight;
+		}
 		if (Hit.Reaction.Type != R::Medium && Hit.Reaction.Type != R::Default) return Hit.Reaction.Type;
 
 		// Read the incoming side in defender space. Prefer the real contact for a head-on sweep.
@@ -48,7 +64,7 @@ namespace GhostGround
 	}
 }
 
-void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
+void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact, FName Previous)
 {
 	const FVector Back = -Character->GetActorForwardVector();
 	const FVector Away = Attacker ? (Character->GetActorLocation() - Attacker->GetActorLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Back) : Back;
@@ -73,14 +89,24 @@ void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWin
 	}
 	if (!MoveSet) return;
 	const FName* Mapped = MoveSet->Reactions.Moves.Find(Type);
+	// A second sweep from the same side can arrive at maximum bend. Recoil
+	// backwards instead of blending the already bent pose back into itself.
+	if ((Type == EGhostReactionType::AirLeft || Type == EGhostReactionType::AirRight) &&
+		(!Mapped || *Mapped == Previous))
+		Mapped = MoveSet->Reactions.Moves.Find(EGhostReactionType::Air);
 	const auto* Move = Mapped ? MoveSet->Find(*Mapped) : nullptr;
 	if (!Move || Move->Action != EGhostAction::Reaction)
 		Move = MoveSet->Find(Movement->IsFalling() ? MoveSet->AirHit : MoveSet->GroundHit);
 	if (!Move || Move->Action != EGhostAction::Reaction || !TryStartMove(Move->ID)) return;
-	const auto& Slide = Hit.Reaction;
+	SlideOnGround(Away,Hit.Reaction);
+}
+
+void UGhostCombatComponent::SlideOnGround(FVector Away, const FGhostReactionSettings& Slide)
+{
 	if (!Movement->IsMovingOnGround() || Slide.PushDistance <= 0.f || Slide.PushSeconds <= 0.f) return;
 	LastPush = GhostGround::Unobstructed(*Character, Away, Slide.PushDistance);
 	if (LastPush <= UE_KINDA_SMALL_NUMBER) return;
+	if (MotionID) StopStep();
 
 	// A position curve reaches the same endpoint even when a tick crosses the last key.
 	// CharacterMovement still owns floor following, collisions and any interruption.
@@ -141,7 +167,7 @@ void UGhostCombatComponent::PreparePursuit(ACharacter* Previous, float Pushed)
 	const float Extra = FMath::Min(Pushed, ActiveSet->PursuitLimit);
 	M.Warp.MaxDistance += Extra;
 	M.Distance += Extra;
-	const float Windup = (M.Hits[0].Start - M.StartFrame) / (M.FPS() * M.Rate);
+	const float Windup = M.SecondsTo(M.Hits[0].Start);
 	if (Windup > 0.f) M.TravelSeconds = FMath::Min(M.TravelSeconds, Windup);
 	bPursuing = true;
 }
