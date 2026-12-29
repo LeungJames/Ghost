@@ -139,9 +139,10 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			const FVector Limb = (Ankle.GetLocation() - Thigh.GetLocation()).GetSafeNormal();
 			const FVector Bend = FVector::VectorPlaneProject(Calf.GetLocation() - Thigh.GetLocation(), Limb);
 			const FVector Pole = Thigh.GetLocation() + Bend.GetSafeNormal(.01, bLanding ? FVector::RightVector : -Guard.Away) * 100.;
-			const float T = bBack ? FMath::SmoothStep(.22f, .97f, Guard.StepPhase)
+			const float T = bBack != Guard.bPlantRearFoot ? FMath::SmoothStep(.22f, .97f, Guard.StepPhase)
 				: FMath::SmoothStep(0.f, .65f, Guard.StepPhase);
-			const float Reach = bBack ? -FMath::Sin(2.f * PI * T) : -.48f * FMath::Sin(PI * T);
+			const float Reach = Guard.bPlantRearFoot ? (bBack ? .62f : -.65f) * FMath::Sin(PI * T)
+				: bBack ? -FMath::Sin(2.f * PI * T) : -.48f * FMath::Sin(PI * T);
 			const float Lift = (bBack ? .65f : .4f) * FMath::Sin(PI * T);
 			const FVector Goal = Ankle.GetLocation() - Shift + (Guard.Away * Reach + FVector::UpVector * Lift) * Guard.Step;
 			AnimationCore::SolveTwoBoneIK(Thigh, Calf, Ankle, Pole, Goal, false, 1., 1.);

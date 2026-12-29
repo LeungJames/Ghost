@@ -42,6 +42,9 @@ public:
 	void Parry(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bLeft, bool bShatter);
 	uint32 StanceSerial() const { return StanceId; }
 	bool IsSliding() const { return !Recoil.IsNearlyZero(); }
+	float FootworkScale() const;
+	float ResistancePhase() const;
+	void ClearResistance();
 	bool IsBraced() const { return bBraced; }
 	/** Spend posture without authorizing a riposte. Returns true on a new break. */
 	bool Strain(float Amount, FVector Away);
@@ -68,7 +71,9 @@ private:
 	uint32 StanceId = 0;
 	bool bBraced = false, bBreakDrawn = false;
 	FVector Recoil = FVector::ZeroVector;
-	double LastBlock = -1., SlideStart = 0., SlideEnd = 0.;
+	FGhostGuardMotion Motion;
+	double LastBlock = -1., ContactTime = -1.;
+	float RemainingTravel = 0.f;
 	float SlideBudget = 0.f;
 	void Slide(const FGhostGuardResult& Result);
 	void UpdateSlide();

@@ -8,15 +8,18 @@
 UGhostGuardFeedbackProfile::UGhostGuardFeedbackProfile()
 {
 	using F = EGhostGuardForce;
-	// Slide, seconds, FOV, forward, down, shake, sparks.
-	Blocks.Add(F::Rapid,      FGhostGuardTuning{ 7.f,.065f,.55f,-3.f, 1.f,.22f, 6});
-	Blocks.Add(F::Projectile, FGhostGuardTuning{ 6.f,.070f,.65f,-3.f, 1.f,.23f, 8});
-	Blocks.Add(F::Fist,       FGhostGuardTuning{14.f,.090f,.80f,-4.f, 1.f,.32f,10});
-	Blocks.Add(F::Blade,      FGhostGuardTuning{18.f,.110f,.85f,-5.f, 2.f,.39f,14});
-	Blocks.Add(F::Heavy,      FGhostGuardTuning{35.f,.160f,2.2f,-10.f,5.f,.68f,20});
-	Blocks.Add(F::Massive,    FGhostGuardTuning{48.f,.200f,2.5f,-14.f,8.f,.83f,26});
-	Parry = {0.f,.30f,-9.f,24.f,0.f,.90f,36};
-	Break = {0.f,.29f,3.6f,-15.f,10.f,1.1f,28};
+	// Motion (centimetres, brake, travel, recovery), then the independent camera and spark cue.
+	Blocks.Add(F::Rapid,      FGhostGuardTuning{{10,.045f,.080f,.130f},.065f,.55f,-3.f, 1.f,.22f, 6});
+	Blocks.Add(F::Projectile, FGhostGuardTuning{{ 7,.030f,.060f,.100f},.070f,.65f,-3.f, 1.f,.23f, 8});
+	Blocks.Add(F::Fist,       FGhostGuardTuning{{18,.060f,.100f,.155f},.090f,.80f,-4.f, 1.f,.32f,10});
+	Blocks.Add(F::Blade,      FGhostGuardTuning{{23,.065f,.115f,.170f},.110f,.85f,-5.f, 2.f,.39f,14});
+	Blocks.Add(F::Heavy,      FGhostGuardTuning{{38,.090f,.145f,.220f},.160f,2.2f,-10.f,5.f,.68f,20});
+	Blocks.Add(F::Rush,       FGhostGuardTuning{{48,.100f,.165f,.250f},.160f,2.2f,-10.f,5.f,.68f,20});
+	Blocks.Add(F::Massive,    FGhostGuardTuning{{55,.115f,.190f,.280f},.200f,2.5f,-14.f,8.f,.83f,26});
+	MoveOverrides.Add(TEXT("Rival.Rush"),F::Rush);
+	MoveOverrides.Add(TEXT("Rival.Mirror"),F::Rush);
+	Parry = {{},.30f,-9.f,24.f,0.f,.90f,36};
+	Break = {{},.29f,3.6f,-15.f,10.f,1.1f,28};
 }
 
 void UGhostGuardFeedbackProfile::Configure(FGhostGuardResult& Result, const FGhostHitWindow& Hit,

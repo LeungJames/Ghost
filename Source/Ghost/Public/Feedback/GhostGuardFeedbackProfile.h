@@ -11,15 +11,26 @@ enum class EGhostGuardOutcome : uint8 { None, Block, Break, Parry, Lethal };
 enum class EGhostGuardStyle : uint8 { Katana, Ember, Fist, Axe, Staff, Orbit, Briar };
 
 UENUM()
-enum class EGhostGuardForce : uint8 { Rapid, Projectile, Fist, Blade, Heavy, Massive };
+enum class EGhostGuardForce : uint8 { Rapid, Projectile, Fist, Blade, Heavy, Massive, Rush };
+
+/** All three times start together, after local hit stop. They never gate an action. */
+USTRUCT()
+struct GHOST_API FGhostGuardMotion
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0",ClampMax="75")) float Slide = 0.f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin="0")) float Brake = 0.f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin=".01")) float TravelSeconds = .1f;
+	UPROPERTY(EditAnywhere, meta=(ClampMin=".01")) float Recovery = .15f;
+};
 
 USTRUCT()
 struct GHOST_API FGhostGuardTuning
 {
 	GENERATED_BODY()
 
-	/** Ground travel in cm. Seconds use the unpaused, undilated clock. */
-	UPROPERTY(EditAnywhere, meta=(ClampMin="0",ClampMax="75")) float Slide = 0.f;
+	UPROPERTY(EditAnywhere) FGhostGuardMotion Motion;
 	UPROPERTY(EditAnywhere, meta=(ClampMin=".01")) float Seconds = .1f;
 	UPROPERTY(EditAnywhere) float FOV = 0.f;
 	/** Positive values push the camera forward and down, respectively. */
@@ -44,7 +55,7 @@ struct GHOST_API FGhostGuardResult
 	bool bLeft = false, bShatter = false;
 	float PostureBefore = 0.f, PostureAfter = 0.f;
 	FGhostGuardTuning Tuning;
-	bool IsHeavy() const { return Force == EGhostGuardForce::Heavy || Force == EGhostGuardForce::Massive; }
+	bool IsHeavy() const { return Force == EGhostGuardForce::Heavy || Force == EGhostGuardForce::Massive || Force == EGhostGuardForce::Rush; }
 };
 
 UCLASS()

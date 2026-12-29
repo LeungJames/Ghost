@@ -51,18 +51,16 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 	bBreak = Result.Outcome == EGhostGuardOutcome::Break;
 	Serial = Guard->StanceSerial();
 	Start = GetWorld()->GetAudioTimeSeconds();
-	Duration = bBreak ? FMath::Min(1.f, Guard->BreakSeconds) : Result.Tuning.Seconds;
+	Duration = bBreak ? FMath::Min(1.f, Guard->BreakSeconds) : Result.Tuning.Motion.Recovery;
 	Pose = {};
 	Pose.Away = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER, -GetOwner()->GetActorForwardVector());
 	const float Power = Result.Tuning.PoseStrength * (bBreak ? 1.4f : FMath::GetMappedRangeValueClamped(
-		FVector2f(5.f, 50.f), FVector2f(.25f, 1.f), Result.Tuning.Slide));
+		FVector2f(7.f, 55.f), FVector2f(.48f, 1.24f), Result.Tuning.Motion.Slide));
 	Pose.Lean = 12.f * Power;
 	Pose.Twist = (Result.bLeft ? -7.f : 7.f) * Power;
-	if (bBreak || Result.IsHeavy())
-	{
-		Pose.Drop = 6.f * Power;
-		Pose.Step = 10.f * Power;
-	}
+	Pose.Drop = (bBreak || Result.IsHeavy() ? 9.f : 6.f) * Power;
+	Pose.Step = (bBreak || Result.IsHeavy() ? 16.f : 7.f) * Power;
+	Pose.bPlantRearFoot = !bBreak;
 
 	using Grip = EGhostGuardStyle;
 	switch (Result.Style)
@@ -76,6 +74,7 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 		// Keep both hands on Frank's shaft. The entire upper body takes the blow.
 		Pose.Clip = AxeBlock.Get();
 		Pose.ClipWeight = .95f;
+		Pose.Drop *= 1.18f;
 		break;
 	case Grip::Fist:
 		if (bBreak)
@@ -83,12 +82,17 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 			Pose.Clip = FistBreak.Get();
 			Pose.ClipWeight = 1.f;
 		}
-		else Pose.Arm = 13.f * Power;
+		else
+		{
+			Pose.Arm = 16.f * Power;
+			Pose.Lean *= -.85f;
+		}
 		break;
 	default:
 		// Preserve the mage's individual guard grips. Absorb through wrist and elbows.
-		Pose.Arm = (bBreak ? -17.f : 7.f) * Power;
-		Pose.Wrist = (Result.Style == Grip::Staff ? 5.f : 9.f) * Power;
+		Pose.Arm = (bBreak ? -17.f : Result.Style == Grip::Briar ? 13.f : 8.f) * Power;
+		Pose.Wrist = (Result.Style == Grip::Staff ? 6.f : 9.f) * Power;
+		if (Result.Style == Grip::Orbit) Pose.Twist *= 1.7f;
 		break;
 	}
 }
@@ -98,7 +102,7 @@ bool UGhostGuardReactionComponent::Sample(FGhostGuardPose& Out)
 	if (!Guard || !Combat) return false;
 	Out = {};
 	const bool bImpact = SampleImpact(Out);
-	if (!Guard->IsHolding() || Combat->IsBusy()) return bImpact;
+	if ((!Guard->IsHolding() && !bImpact) || Combat->IsBusy()) return bImpact;
 	const auto* Set = Combat->SelectedSet();
 	// Some directional block clips carry the blade low during a turn. Keep
 	// their footwork and shoulder rhythm under the raised weapon pose.
@@ -121,10 +125,10 @@ bool UGhostGuardReactionComponent::Sample(FGhostGuardPose& Out)
 bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
 {
 	if (Duration <= 0.f) return false;
-	const float T = float((GetWorld()->GetAudioTimeSeconds() - Start) / Duration);
+	const float T = bBreak ? float((GetWorld()->GetAudioTimeSeconds() - Start) / Duration) : Guard->ResistancePhase();
 	auto* Owner = GetOwner<ACharacter>();
-	if (T < 0.f || T >= 1.f || Serial != Guard->StanceSerial() || !Owner || !Owner->GetMesh() ||
-		(bBreak ? !Guard->IsBroken() : !Guard->IsHolding() || Combat->IsBusy()))
+	if (T < 0.f || T >= 1.f || !Owner || !Owner->GetMesh() ||
+		(bBreak ? (!Guard->IsBroken() || Serial != Guard->StanceSerial()) : Combat->IsBusy()))
 	{
 		Duration = 0.f;
 		return false;
@@ -132,7 +136,7 @@ bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
 	Out = Pose;
 	Out.Away = Owner->GetMesh()->GetComponentQuat().UnrotateVector(Pose.Away);
 	const float Pulse = bBreak ? FMath::Min(1.f, T * 10.f) * (1.f - FMath::SmoothStep(.15f,.68f,T))
-		: (.4f + .6f * FMath::SmoothStep(0.f,.22f,T)) * (1.f - FMath::SmoothStep(.28f,1.f,T));
+		: (.65f + .35f * FMath::SmoothStep(0.f,.18f,T)) * (1.f - FMath::SmoothStep(.37f,1.f,T));
 	const float Brace = Guard->IsBraced() ? 1.3f : 1.f;
 	Out.Lean *= Pulse * Brace;
 	Out.Twist *= Pulse;

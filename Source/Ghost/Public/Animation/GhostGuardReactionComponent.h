@@ -26,6 +26,7 @@ struct FGhostGuardPose
 	float Drop = 0.f;
 	float Step = 0.f;
 	float StepPhase = 0.f;
+	bool bPlantRearFoot = false;
 };
 
 /** Cosmetic layer only. Guard owns the stance, collision, displacement and stun. */

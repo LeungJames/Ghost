@@ -180,7 +180,8 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		bWalking = Character->IsWalkingSlowly();
 	}
 	const bool bTraveling = LocomotionState == EState::Start || LocomotionState == EState::Loop;
-	const bool bMoving = GroundSpeed > 5.f || Acceleration.SizeSquared2D() > 1.f;
+	const bool bMoving = (!Guard || Guard->FootworkScale() > .2f) &&
+		(GroundSpeed > 5.f || Acceleration.SizeSquared2D() > 1.f);
 	if (bMoving)
 	{
 		const FVector Local = Character->GetActorQuat().UnrotateVector(GroundSpeed > 5.f ? Velocity : Acceleration);

@@ -26,6 +26,7 @@ void UGhostGuardComponent::BeginPlay()
 
 void UGhostGuardComponent::Reset()
 {
+	ClearResistance();
 	EndBreakPose();
 	++StanceId;
 	SlideBudget = 0.f;
@@ -92,8 +93,6 @@ void UGhostGuardComponent::Lower(bool bKeepButton)
 	if (!bKeepButton && bPlayer && Combat && Combat->IsGuardHeld()) Combat->ReleaseGuard();
 	if (!bWasHolding) return;
 	++StanceId;
-	Recoil = FVector::ZeroVector;
-	bBraced = false;
 	StanceSet = nullptr;
 	if (Combat)
 	{
@@ -132,6 +131,7 @@ bool UGhostGuardComponent::Strain(float Amount, FVector Away)
 	Posture = FMath::Max(0.f,Posture-Amount);
 	if (Posture > 0.f) return false;
 	bBroken = true;
+	ClearResistance();
 	VulnerableUntil = GetWorld()->GetTimeSeconds()+BreakSeconds;
 	Lower();
 	Combat->InterruptMove();
@@ -234,27 +234,51 @@ void UGhostGuardComponent::EndBreakPose()
 
 void UGhostGuardComponent::Slide(const FGhostGuardResult& Result)
 {
+	if (!Combat->Movement->IsMovingOnGround()) return;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	if (Now - LastBlock >= .3) SlideBudget = 75.f;
 	LastBlock = Now;
 	// Reserve the full requested path even if an obstacle stops travel. Opposite
 	// impulses may cancel, but cannot fund further movement in the same volley.
-	const float Distance = FMath::Clamp(Result.Tuning.Slide, 0.f, SlideBudget);
+	Motion = Result.Tuning.Motion;
+	const float Distance = FMath::Clamp(Motion.Slide, 0.f, SlideBudget);
 	SlideBudget -= Distance;
-	if (Distance <= 0.f) return;
 	Recoil += Result.PushDirection * Distance;
-	SlideStart = Now;
-	SlideEnd = Now + FMath::Max(.01f, Result.Tuning.Seconds);
+	ContactTime = Now;
+	RemainingTravel = 1.f;
 	bBraced = false;
+	// Arrest player locomotion even when a wall prevents all displacement.
+	Combat->Movement->StopMovementImmediately();
+	Combat->Character->ConsumeMovementInputVector();
+}
+
+void UGhostGuardComponent::ClearResistance()
+{
+	ContactTime = -1.;
+	Recoil = FVector::ZeroVector;
+	bBraced = false;
+}
+
+float UGhostGuardComponent::ResistancePhase() const
+{
+	if (ContactTime < 0.) return 1.f;
+	return FMath::Clamp(float(GetWorld()->GetAudioTimeSeconds() - ContactTime) /
+		FMath::Max(.01f, Motion.Recovery), 0.f, 1.f);
+}
+
+float UGhostGuardComponent::FootworkScale() const
+{
+	if (ContactTime < 0.) return 1.f;
+	const float Age = ResistancePhase() * Motion.Recovery;
+	return FMath::SmoothStep(Motion.Brake, Motion.Recovery, Age);
 }
 
 void UGhostGuardComponent::UpdateSlide()
 {
 	if (Recoil.IsNearlyZero()) return;
-	const double Now = GetWorld()->GetAudioTimeSeconds();
-	const double Duration = SlideEnd - SlideStart;
-	const double Remaining = Duration > 0. ? FMath::Clamp((SlideEnd-Now)/Duration,0.,1.) : 0.;
-	const FVector Step = Recoil * (1.-Remaining*Remaining);
+	const float Age = float(GetWorld()->GetAudioTimeSeconds() - ContactTime);
+	const float Remaining = FMath::Square(FMath::Max(0.f, 1.f - Age / FMath::Max(.01f, Motion.TravelSeconds)));
+	const FVector Step = Recoil * (1.f - Remaining / RemainingTravel);
 	if (!UGhostApproachComponent::SafeStep(*Combat->Character,Step,true))
 	{
 		bBraced = true;
@@ -262,7 +286,7 @@ void UGhostGuardComponent::UpdateSlide()
 		return;
 	}
 	Recoil -= Step;
-	SlideStart = Now;
+	RemainingTravel = Remaining;
 }
 
 void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick)
@@ -275,7 +299,16 @@ void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 	if (bHolding && (Combat->IsStunned() || Combat->Active ||
 		Combat->Movement->IsFalling() || StanceSet.Get() != Combat->CurrentSet())) Lower();
 	if (bHolding && (UGhostExecutionComponent::Occupied(GetOwner()) || Combat->Health->IsDead())) Lower();
-	if (bHolding && !Combat->IsFrozen()) UpdateSlide();
+	if (ContactTime >= 0. && !Combat->IsFrozen())
+	{
+		if (Combat->IsBusy() || !Combat->Character->IsPlayerControlled() || !Combat->Movement->IsMovingOnGround())
+			ClearResistance();
+		else
+		{
+			UpdateSlide();
+			if (ResistancePhase() >= 1.f) ClearResistance();
+		}
+	}
 	if (!bPlayer && Combat->IsFrozen() && VulnerableUntil > GetWorld()->GetTimeSeconds())
 		VulnerableUntil += Delta;
 	if (bBreakDrawn && (Combat->Active || Combat->Health->IsDead() || !Combat->IsStunned())) EndBreakPose();

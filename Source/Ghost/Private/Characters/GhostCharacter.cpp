@@ -342,12 +342,14 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 		const float Amount = FMath::Min(1.f, Magnitude);
 		if (Amount >= .55f) bAnalogWalk = false;
 		else if (Amount <= .42f) bAnalogWalk = true;
+		const float Footwork = Guard ? Guard->FootworkScale() : 1.f;
+		if (Footwork <= 0.f) return;
 		if (Guard && Guard->IsHolding())
 		{
 			const float Weight = FMath::Abs(Forward) / FMath::Max(SMALL_NUMBER, Magnitude);
 			const float Speed = FMath::Lerp(GuardSideSpeed, Forward >= 0.f ? GuardForwardSpeed : GuardBackSpeed, Weight);
 			// CharacterMovement applies stick magnitude and clamps keyboard diagonals.
-			GetCharacterMovement()->MaxWalkSpeed = Speed * (Guard->IsSliding() ? .12f : 1.f);
+			GetCharacterMovement()->MaxWalkSpeed = Speed;
 		}
 		else
 		{
@@ -362,8 +364,8 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 		const FVector RightDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
 
 		// add movement
-		AddMovementInput(ForwardDirection, Forward);
-		AddMovementInput(RightDirection, Right);
+		AddMovementInput(ForwardDirection, Forward * Footwork);
+		AddMovementInput(RightDirection, Right * Footwork);
 	}
 }
 
