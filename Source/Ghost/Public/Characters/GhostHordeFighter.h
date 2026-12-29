@@ -4,9 +4,6 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "GhostHordeFighter.generated.h"
 
-class UAnimMontage;
-class UAnimSequence;
-
 /** Horde-specific loadout, movement and shared attack scheduling. */
 UCLASS()
 class GHOST_API AGhostHordeFighter : public AGhostEnemyCharacter
@@ -28,8 +25,6 @@ private:
 	virtual bool StartMeleeLink(const APawn& Target, TConstArrayView<FName> Choices) override;
 	void TickRecoil(float Delta);
 	UFUNCTION() void AttackEnded(FName MoveID);
-	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Gait;
-	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Clip;
 	bool bLinking = false;
 	uint64 WaveFrame = MAX_uint64;
 	uint64 SlamFrame = MAX_uint64;

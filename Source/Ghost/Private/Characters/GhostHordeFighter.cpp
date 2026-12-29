@@ -1,9 +1,6 @@
 #include "Characters/GhostHordeFighter.h"
 
 #include "AI/GhostHordeDirector.h"
-#include "Animation/AnimInstance.h"
-#include "Animation/AnimMontage.h"
-#include "Animation/AnimSequence.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
@@ -14,7 +11,6 @@
 #include "Feedback/GhostHitFlashComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
-#include "Kismet/GameplayStatics.h"
 #include "Training/GhostGymGameMode.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -202,43 +198,4 @@ void AGhostHordeFighter::Tick(float Delta)
 {
 	Super::Tick(Delta);
 	TickRecoil(Delta);
-	if (Health->IsDead()) return;
-	auto* Anim = GetMesh()->GetAnimInstance();
-	const auto* Set = Combat->MoveSet.Get();
-	if (!Anim || !Set || Combat->IsBusy() || GetCharacterMovement()->IsFalling())
-	{
-		if (Anim && Gait && Anim->Montage_IsPlaying(Gait)) Anim->Montage_Stop(.09f, Gait);
-		Gait = nullptr;
-		Clip = nullptr;
-		return;
-	}
-	const float Speed = float(GetVelocity().Size2D());
-	const bool bRun = Speed > 213.f;
-	const auto& Loops = bRun ? Set->Run : Set->Walk;
-	int32 Direction = 0;
-	if (!IsRanged() && !IsPassive())
-	{
-		if (const auto* Hero = UGameplayStatics::GetPlayerPawn(this,0))
-		{
-			const double Facing = (Hero->GetActorLocation()-GetActorLocation()).Rotation().Yaw;
-			const double Yaw = FMath::FixedTurn(GetActorRotation().Yaw,Facing,500.*Delta);
-			SetActorRotation(FRotator(0,Yaw,0));
-			Direction = FMath::RoundToInt(FRotator::ClampAxis(GetVelocity().Rotation().Yaw-Yaw)/45.) % 8;
-		}
-	}
-	auto* Pose = Speed > 14.f && Loops.IsValidIndex(Direction) ? Loops[Direction].Get() : Set->Idle.Get();
-	if (!Pose) return;
-	const float Rate = Pose == Set->Idle ? 1.f : FMath::Clamp(Speed / (bRun ? 310.f : 150.f), .65f, 1.5f);
-	if (Clip == Pose && Gait && Anim->Montage_IsPlaying(Gait))
-	{
-		Anim->Montage_SetPlayRate(Gait, Rate);
-		return;
-	}
-	Clip = Pose;
-	Gait = Anim->PlaySlotAnimationAsDynamicMontage(Pose, TEXT("DefaultSlot"), .13f, .1f, Rate);
-	if (Gait)
-	{
-		const FName Section = Gait->GetSectionName(0);
-		Anim->Montage_SetNextSection(Section, Section, Gait);
-	}
 }

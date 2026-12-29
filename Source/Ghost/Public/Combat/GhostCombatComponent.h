@@ -86,6 +86,7 @@ public:
 	bool HasAttackArmor() const;
 	bool ResistsControl() const;
 	EGhostMeleeOutcome LastMeleeOutcome() const { return MeleeOutcome; }
+	bool IsChasingMiss() const { return ChaseElapsed >= 0.f; }
 	UFUNCTION(BlueprintPure) bool IsStunned() const;
 	UFUNCTION(BlueprintPure) bool IsFrozen() const { return FreezeRemaining > 0; }
 	bool InAirDescent() const;
@@ -132,8 +133,13 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UGhostHealthComponent> Health;
 	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> Poise;
 	UPROPERTY(Transient) TObjectPtr<class UGhostPoiseComponent> MeleePoise;
+	UPROPERTY(Transient) TObjectPtr<class UGhostSparringComponent> Sparring;
 	EGhostMeleeOutcome MeleeOutcome = EGhostMeleeOutcome::None;
 	bool bMeleeSwing = false;
+	float ChaseElapsed = -1.f;
+	float ChaseTravel = 0.f;
+	bool BeginMissChase();
+	void AdvanceMissChase(float Delta);
 	float PunchRecoilLeft = 0.f;
 	void DeflectPunch(FVector Away);
 	bool TickDeflectedPunch(float Delta);

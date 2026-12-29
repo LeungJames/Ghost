@@ -9,6 +9,8 @@
 #include "Animation/AnimationPoseData.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostPartyComponent.h"
+#include "Characters/GhostEnemyCharacter.h"
+#include "Combat/GhostSparringComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -72,6 +74,13 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		const auto* Mesh = InInstance->GetSkelMeshComponent();
 		const auto* Locomotion = Mesh ? Cast<UGhostAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
 		bCarrying = !bGuarded && !bLanding && Locomotion && Locomotion->SampleRunCarry(Guard);
+		if (!Locomotion && !bGuarded && !bLanding)
+			if (const auto* Enemy = Cast<AGhostEnemyCharacter>(InInstance->GetOwningActor()))
+			{
+				const auto* Stance = Enemy->FindComponentByClass<UGhostSparringComponent>();
+				bGuarded = Stance && Stance->Sample(Guard);
+				if (!bGuarded) bCarrying = Enemy->SampleBoxerStance(Guard);
+			}
 		Flight.Sample(Cast<ACharacter>(InInstance->GetOwningActor()), GetDeltaSeconds());
 		Limbs.Reset();
 		Applied = 0;
@@ -118,7 +127,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		};
 		Layer(Guard.Stance, Guard.StanceTime, Guard.StanceWeight);
 		Layer(Guard.Clip, Guard.ClipTime, Guard.ClipWeight);
-		if ((!bLanding && Guard.Step <= 0.f) || Guard.StepPhase >= 1.f) return;
+		if ((!bLanding && Guard.Step <= 0.f && Guard.Drop <= 0.f) || Guard.StepPhase >= 1.f) return;
 
 		// Lower the pelvis under load, then solve each foot from its original planted
 		// position. The leading foot lifts first, the rear leg catches the slide.

@@ -40,10 +40,9 @@ namespace GhostMelee
 			if (bCanAdd && Current != Lunge) Moves.Add(Lunge);
 			return Moves;
 		}
-		const bool bHit = Outcome == EGhostMeleeOutcome::Hit;
 		const bool bBlocked = Outcome == EGhostMeleeOutcome::Block;
-		const bool bMiss = Outcome == EGhostMeleeOutcome::Miss || Outcome == EGhostMeleeOutcome::None;
-		if (bCanAdd && Distance <= JabReach && !bMiss && (Step == 1 || bHit))
+		// Right, left, finish. Never restart the right jab on the third beat.
+		if (bCanAdd && Distance <= JabReach && Step == 1)
 			Moves.Add(Current == Fast1 ? Fast2 : Fast1);
 		const bool bSlow = (bBlocked && (bPreviousBlock || bHolding)) || Distance > JabReach;
 		Moves.Add(bSlow ? FinishSlow : FinishFast);

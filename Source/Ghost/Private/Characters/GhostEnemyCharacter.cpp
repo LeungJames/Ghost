@@ -9,6 +9,7 @@
 #include "AI/GhostMeleeCombo.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostGuardComponent.h"
+#include "Combat/GhostSparringComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostWoundComponent.h"
 #include "Combat/GhostGravityMarkComponent.h"
@@ -28,6 +29,7 @@
 
 AGhostEnemyCharacter::AGhostEnemyCharacter()
 {
+	PrimaryActorTick.bCanEverTick = true;
 	AIControllerClass = AGhostEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	bUseControllerRotationYaw = false;
@@ -41,7 +43,7 @@ AGhostEnemyCharacter::AGhostEnemyCharacter()
 	Movement->bOrientRotationToMovement = true;
 	Movement->RotationRate = FRotator(0.f, 600.f, 0.f);
 	Movement->MaxWalkSpeed = 300.f;
-	// ABP_Unarmed tests acceleration as well as speed before entering locomotion.
+	// Accelerate into and out of combat footwork while following a path.
 	Movement->GetNavMovementProperties()->bUseAccelerationForPaths = true;
 
 	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Manny(
@@ -68,6 +70,13 @@ void AGhostEnemyCharacter::BeginPlay()
 	Super::BeginPlay();
 	// The giant and the duelist keep their authored death poses.
 	if (IsA<AGhostBossCharacter>() || IsA<AGhostRivalCharacter>()) return;
+	if (Combat->MoveSet && Combat->MoveSet->GroundLight == TEXT("Enemy.Punch"))
+	{
+		// Path following and combat steps own translation. Extract and discard
+		// the root travel in the shared strafe clips, including a miss pursuit.
+		GetCharacterMovement()->bOrientRotationToMovement = false;
+		if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	}
 	if (auto* Burst = GetWorld()->GetSubsystem<UGhostDeathBurst>()) Burst->Prepare(GetActorLocation());
 	Health->OnDied.AddUObject(this, &AGhostEnemyCharacter::Disperse);
 	Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostEnemyCharacter::RestoreBody);
@@ -98,6 +107,7 @@ void AGhostEnemyCharacter::SetPassive(bool bNewPassive)
 		return;
 	}
 	bPassive = bNewPassive;
+	if (auto* Stance = FindComponentByClass<UGhostSparringComponent>()) Stance->Reset();
 	if (bPassive && Combat->MoveSet)
 	{
 		const auto* Move = Combat->MoveSet->Find(Combat->CurrentMove());
@@ -112,6 +122,7 @@ FName AGhostEnemyCharacter::SelectAttack(const APawn& Target, bool bPursuing) co
 	const float Range = bPursuing ? FMath::Min(ChaseStopDistance, PunchRange) : PunchRange;
 	const auto* Set = Combat->MoveSet.Get();
 	if (!Set || GetDistanceTo(&Target) > Range) return NAME_None;
+	if (auto* Stance = FindComponentByClass<UGhostSparringComponent>(); Stance && Stance->IsBracing()) return NAME_None;
 	return Combat->UsesMeleePoise() && Set->Find(GhostMelee::Fast1) ? GhostMelee::Fast1 : Set->GroundLight;
 }
 

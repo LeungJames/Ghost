@@ -7,6 +7,9 @@
 class UGhostCombatComponent;
 class UGhostHealthComponent;
 class UGhostHitDetectionComponent;
+class UAnimMontage;
+class UAnimSequence;
+struct FGhostGuardPose;
 struct FGhostHitContext;
 
 /** Shared enemy pawn. Fixed training drills may still play individual moves. */
@@ -17,6 +20,8 @@ class GHOST_API AGhostEnemyCharacter : public ACharacter
 
 public:
 	AGhostEnemyCharacter();
+	virtual void Tick(float DeltaSeconds) override;
+	bool SampleBoxerStance(FGhostGuardPose& Out) const;
 
 	UFUNCTION(BlueprintCallable, Category="Combat|AI")
 	void SetPassive(bool bNewPassive);
@@ -64,6 +69,10 @@ protected:
 	virtual bool StartMeleeLink(const APawn& Target, TConstArrayView<FName> Choices);
 
 private:
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> FootworkLoop;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequence> FootworkClip;
+	int32 FootworkSector = 0;
+	bool bRunningFootwork = false;
 	void Disperse(const FGhostHitContext* Contact);
 	UFUNCTION() void RestoreBody(float Current, float Maximum);
 	bool bDispersed = false;

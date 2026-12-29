@@ -29,6 +29,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostWoundComponent.h"
 #include "Combat/GhostPoiseComponent.h"
+#include "Combat/GhostSparringComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostTargetingComponent.h"
@@ -97,12 +98,18 @@ void UGhostCombatComponent::BeginPlay()
 		MeleePoise->ConfigureMelee();
 		MeleePoise->RegisterComponent();
 		SetMeleePoiseEnabled(true);
+		if (!Character->IsA<AGhostHordeFighter>())
+		{
+			Sparring = NewObject<UGhostSparringComponent>(Character);
+			Sparring->RegisterComponent();
+		}
 	}
 }
 
 void UGhostCombatComponent::SetMeleePoiseEnabled(bool bEnabled)
 {
 	if (!MeleePoise || bEnabled == UsesMeleePoise()) return;
+	if (Sparring) Sparring->Reset();
 	MeleePoise->ResetPoise();
 	Poise = bEnabled ? MeleePoise.Get() : nullptr;
 	bTookOpeningHit = bMeleeSwing = bShortReaction = false;
@@ -193,7 +200,7 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
 	{
 		auto* Source = It->Combat.Get();
-		if (!Source || !Source->Active || Source->Active->Hits.IsEmpty() || !Source->Montage ||
+		if (!Source || !Source->Active || Source->IsChasingMiss() || Source->Active->Hits.IsEmpty() || !Source->Montage ||
 			!Source->CurrentSet() || !Source->Trace || Source->IsStunned() || Source->IsFrozen()) continue;
 		const auto* Anim = It->GetMesh()->GetAnimInstance();
 		if (!Anim || !Anim->Montage_IsPlaying(Source->Montage)) continue;
@@ -506,6 +513,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 
 void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 {
+	ChaseElapsed = -1.f;
 	RiseCorrectionLeft = 0.f;
 	if (!bChain) CancelWeaponChange();
 	// A new action, approach or grapple can take ownership during free fall,
@@ -599,6 +607,7 @@ void UGhostCombatComponent::InterruptMove()
 
 void UGhostCombatComponent::ResetCombat()
 {
+	if (Sparring) Sparring->Reset();
 	++ResetSerial;
 	ReboundGroundTime = -1.f;
 	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>()) Recorder->ResetInputs();
@@ -893,6 +902,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		// Displace a secondary directly, without adding another stagger or hit.
 		if (!bNewBreak && Hit.bMeleeImpact && Hit.Reaction.PushDistance > 0.f && LastPush <= 0.f && Attacker && !ResistsControl())
 			SlideOnGround((Character->GetActorLocation()-Attacker->GetActorLocation()).GetSafeNormal2D(), Hit.Reaction);
+		if (Sparring) Sparring->TookHit(Hit,Attacker);
 		OnReceivedHit.Broadcast(Attacker,DamageTaken);
 		return true;
 	}
@@ -921,6 +931,35 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		Active->Action == EGhostAction::DiveStart;
 	if (bAxeCut && (AxeCutTarget.IsValid() || !Victim->Movement->IsFalling() ||
 		(Target.IsValid() && Target.Get() != Other))) return false;
+	if (!CastSerial && !bSecondary && Victim->Sparring && Victim->Sparring->CanCatch(*Character,Hit))
+	{
+		// Consume this sweep before feedback. No health damage, hit confirm,
+		// airborne pairing, marks or additional damage on subsequent samples.
+		Trace->MarkResolved(Contact.HitIndex,Other);
+		const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
+		const bool bHeavy = Cue.bHeavy || Cue.bCharged || Cue.bCounter || Cue.bLaunch || Cue.bSlam || Hit.LaunchSpeed > 0.f;
+		FGhostHitWindow Pressure = Hit;
+		const float Base = Hit.PoiseDamage < 0.f ? Hit.Damage * Victim->Poise->StandardDamageScale : Hit.PoiseDamage;
+		Pressure.PoiseDamage = FMath::Max(bHeavy ? 12.f : 5.f, Base);
+		Pressure.Rebound.Height = 0.f;
+		const FVector Away = (Other->GetActorLocation()-Character->GetActorLocation()).GetSafeNormal2D();
+		const bool bBroke = Victim->ApplyPoise(Pressure, Character, Away);
+		if (!bBroke)
+		{
+			Victim->Sparring->CatchBlow(*Character, bHeavy);
+			Victim->BeginRecoil(Away, bHeavy ? 23.f : 10.f, .14f);
+		}
+		else if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Shatter(*this);
+		const float Stop = bHeavy ? .072f : .046f;
+		Freeze(Stop);
+		Victim->Freeze(Stop);
+		if (auto* Camera = Character->FindComponentByClass<UGhostCombatFeedbackComponent>())
+		{
+			Camera->StrikeBlocked(Contact, Hit, bHeavy);
+			if (bBroke) Camera->BreakContact(Contact.ImpactPoint, Other);
+		}
+		return false;
+	}
 	if (auto* Guard = Other->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->Block(Contact,Hit,Fraction,GuardResult))
 	{
 		// A stance can break without taking damage. The defender already gets
@@ -1147,8 +1186,10 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 		{
 			MeleeOutcome = EGhostMeleeOutcome::Miss;
 			UGhostCombatRecorder::EndAttack(*this);
+			if (BeginMissChase()) return;
 		}
 		if (CastChecked<AGhostEnemyCharacter>(Character)->ContinueMeleeCombo() || !Active) return;
+		if (Sparring && M.Hits.Last().bMeleeFinisher) Sparring->AfterVolley();
 		bTookOpeningHit = false;
 	}
 	// Continuous fire may chain at a real branch, but never reserves the manual input buffer.
@@ -1311,6 +1352,11 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		(!Active || (Active->Action != EGhostAction::Shoot && Active->LinkFrom >= 0 && Frame >= Active->LinkFrom)))
 		QueueCommand(EGhostCommand::Shoot, true);
 	if (PunchRecoilLeft > 0.f && TickDeflectedPunch(Delta)) return;
+	if (IsChasingMiss())
+	{
+		AdvanceMissChase(Delta);
+		return;
+	}
 	if (Active) TickMove(Delta);
 	if (Target.IsValid())
 	{
