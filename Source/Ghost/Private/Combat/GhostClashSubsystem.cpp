@@ -187,7 +187,7 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		const uint32 Attack = Source->AttackSerial;
 		FGhostGuardResult Guard;
 		const bool bApplied = Source->ApplyHit(Event.Contact, Hit, 0, true, false, Event.Time, &Guard);
-		if (Source->bMeleeSwing && Source->AttackSerial == Attack)
+		if ((Source->bMeleeSwing || Source->bRivalSwing) && Source->AttackSerial == Attack)
 		{
 			if (Guard.Outcome != EGhostGuardOutcome::None) Source->MeleeOutcome = EGhostMeleeOutcome::Block;
 			else if (bApplied) Source->MeleeOutcome = EGhostMeleeOutcome::Hit;

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Training/GhostTrainingScenario.h"
+#include "Training/GhostQuickTraining.h"
 #include "GhostTrainingComponent.generated.h"
 
 class AGhostGymGameMode;
@@ -37,6 +38,11 @@ class GHOST_API UGhostTrainingComponent final : public UActorComponent
 	GENERATED_BODY()
 public:
 	UGhostTrainingComponent();
+	bool SupportsQuick() const { return bQuickGym; }
+	const FGhostQuickTrainingSettings& QuickSettings() const { return Quick; }
+	bool ApplyQuick(FGhostQuickTrainingSettings Settings);
+	void ResetQuick();
+	void ToggleQuickDummy();
 	FGhostTrainingOptions Options;
 	const FGhostTrainingOptions& Settings() const { return Applied; }
 	bool StartDrill(int32 Index, bool bDemo = false);
@@ -87,6 +93,11 @@ private:
 	TWeakObjectPtr<AGhostEnemyCharacter> Fighter;
 	TWeakObjectPtr<ACharacter> Hero;
 	FGhostTrainingOptions Applied;
+	FGhostQuickTrainingSettings Quick;
+	EGhostBehavior LastActiveBehavior = EGhostBehavior::Duel;
+	bool bQuickGym = false;
+	void ConfigureQuick(bool bResetResistance);
+	FLoadout CaptureLoadout() const;
 	EStage Phase = EStage::Inactive;
 	EGhostLesson Lesson = EGhostLesson::Count;
 	FName CurrentAttack;

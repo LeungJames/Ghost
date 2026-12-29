@@ -136,6 +136,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<class UGhostSparringComponent> Sparring;
 	EGhostMeleeOutcome MeleeOutcome = EGhostMeleeOutcome::None;
 	bool bMeleeSwing = false;
+	bool bRivalSwing = false;
+	bool bLatePursuit = false;
+	uint8 PursuitCutsLeft = 0;
+	FName PursuitCut;
 	float ChaseElapsed = -1.f;
 	float ChaseTravel = 0.f;
 	bool BeginMissChase();

@@ -310,6 +310,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		else ReleaseGuard();
 	}
 	GuardLink = {};
+	const bool bPursuitLink = IsChasingMiss() && ID == PursuitCut;
 	FinishMove(true);
 	DelayedRise = {};
 	ChasedVictim.Reset();
@@ -434,6 +435,14 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	MeleeOutcome = EGhostMeleeOutcome::None;
 	bMeleeSwing = UsesMeleePoise() && !bReaction && !Move->Hits.IsEmpty() &&
 		Move->Hits[0].Shape == EGhostHitShape::Fist && !FGhostThreat::IsSpecial(*Move);
+	const auto* Rival = Cast<AGhostRivalCharacter>(Character.Get());
+	bRivalSwing = Rival && !bReaction && !Move->Hits.IsEmpty() && !FGhostThreat::IsSpecial(*Move);
+	if (bRivalSwing && !bPursuitLink)
+	{
+		// Freeze the phase for this chain. Neither stepping nor crossing half health adds attacks.
+		bLatePursuit = Rival->IsSecondPhase();
+		PursuitCutsLeft = bLatePursuit ? 2 : 1;
+	}
 	bCounterDive = bContinueDive || (bCounter && Kind == EGhostAction::DiveStart);
 	if (bCounterDive && Kind == EGhostAction::DiveLand)
 	{
@@ -515,6 +524,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 {
 	ChaseElapsed = -1.f;
+	PursuitCut = NAME_None;
+	bRivalSwing = false;
 	RiseCorrectionLeft = 0.f;
 	if (!bChain) CancelWeaponChange();
 	// A new action, approach or grapple can take ownership during free fall,
@@ -1197,18 +1208,22 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 	if (bGuardDown && (TryRaiseGuard(Frame) || !Active)) return;
 	const auto& M = *Active;
 	if (IsFrozen() || (Change.Requested() && AdvanceWeaponChange()) || Consume(From)) return;
-	if (bMeleeSwing && Frame >= M.Hits.Last().End + 1.f)
+	if ((bMeleeSwing || bRivalSwing) && Frame >= M.Hits.Last().End + 1.f)
 	{
-		bMeleeSwing = false;
+		const bool bPunch = bMeleeSwing;
+		bMeleeSwing = bRivalSwing = false;
 		if (MeleeOutcome == EGhostMeleeOutcome::None)
 		{
 			MeleeOutcome = EGhostMeleeOutcome::Miss;
 			UGhostCombatRecorder::EndAttack(*this);
 			if (BeginMissChase()) return;
 		}
-		if (CastChecked<AGhostEnemyCharacter>(Character)->ContinueMeleeCombo() || !Active) return;
-		if (Sparring && M.Hits.Last().bMeleeFinisher) Sparring->AfterVolley();
-		bTookOpeningHit = false;
+		if (bPunch)
+		{
+			if (CastChecked<AGhostEnemyCharacter>(Character)->ContinueMeleeCombo() || !Active) return;
+			if (Sparring && M.Hits.Last().bMeleeFinisher) Sparring->AfterVolley();
+			bTookOpeningHit = false;
+		}
 	}
 	// Continuous fire may chain at a real branch, but never reserves the manual input buffer.
 	if (bShootDown && M.Action == EGhostAction::Shoot && Pending.Input == EGhostCommand::None &&

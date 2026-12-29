@@ -35,6 +35,20 @@ struct GHOST_API FGhostRivalChoice
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin=0)) float Weight = 1.f;
 };
 
+/** Reposition between complete attacks. Defaults match the boxer's existing step. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostMissPursuit
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="cm", ClampMin=0)) float MaxStep = 395.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="cm", ClampMin=0)) float StopRange = 106.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="cm/s", ClampMin=0)) float Speed = 840.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s", ClampMin=0)) float MaxSeconds = .60f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="deg", ClampMin=0, ClampMax=180)) float HalfAngle = 105.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin=0, ClampMax=1)) float Chance = 1.f;
+};
+
 /** Distinct from the player's sword and from giant boss armor. */
 UCLASS(BlueprintType)
 class GHOST_API UGhostRivalProfile : public UGhostMoveSetDataAsset
@@ -45,6 +59,11 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Defense) FGhostDeflection DefaultDeflection;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Defense) TMap<FName, FGhostDeflection> Deflections;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Defense, meta=(ClampMin=0)) float LaunchStrain = 20.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Pursuit) TSet<FName> PursuitOpeners;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Pursuit) FGhostMissPursuit FirstPursuit;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Pursuit) FGhostMissPursuit SecondPursuit;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(TitleProperty="ID")) TArray<FGhostRivalChoice> Attacks;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(ClampMin=0, ClampMax=1)) float PhaseThreshold = .5f;
