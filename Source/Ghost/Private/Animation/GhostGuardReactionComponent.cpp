@@ -45,9 +45,9 @@ void UGhostGuardReactionComponent::OnHit(AActor* Attacker, float Damage)
 
 void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 {
-	// The perfect parry already has an exclusive, frozen brace pose.
 	Duration = 0.f;
-	if (Result.Outcome != EGhostGuardOutcome::Block && Result.Outcome != EGhostGuardOutcome::Break) return;
+	bParry = Result.Outcome == EGhostGuardOutcome::Parry;
+	if (!bParry && Result.Outcome != EGhostGuardOutcome::Block && Result.Outcome != EGhostGuardOutcome::Break) return;
 	bBreak = Result.Outcome == EGhostGuardOutcome::Break;
 	Serial = Guard->StanceSerial();
 	Start = GetWorld()->GetAudioTimeSeconds();
@@ -56,11 +56,12 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 	Pose.Away = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER, -GetOwner()->GetActorForwardVector());
 	const float Power = Result.Tuning.PoseStrength * (bBreak ? 1.4f : FMath::GetMappedRangeValueClamped(
 		FVector2f(7.f, 55.f), FVector2f(.48f, 1.24f), Result.Tuning.Motion.Slide));
-	Pose.Lean = 12.f * Power;
+	Pose.Lean = (bParry ? -15.f : 12.f) * Power;
 	Pose.Twist = (Result.bLeft ? -7.f : 7.f) * Power;
 	Pose.Drop = (bBreak || Result.IsHeavy() ? 9.f : 6.f) * Power;
 	Pose.Step = (bBreak || Result.IsHeavy() ? 16.f : 7.f) * Power;
 	Pose.bPlantRearFoot = !bBreak;
+	if (bParry) Pose.Drop *= 1.35f;
 
 	using Grip = EGhostGuardStyle;
 	switch (Result.Style)
@@ -85,7 +86,7 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 		else
 		{
 			Pose.Arm = 16.f * Power;
-			Pose.Lean *= -.85f;
+			Pose.Lean = -FMath::Abs(Pose.Lean) * .85f;
 		}
 		break;
 	default:
@@ -128,7 +129,8 @@ bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
 	const float T = bBreak ? float((GetWorld()->GetAudioTimeSeconds() - Start) / Duration) : Guard->ResistancePhase();
 	auto* Owner = GetOwner<ACharacter>();
 	if (T < 0.f || T >= 1.f || !Owner || !Owner->GetMesh() ||
-		(bBreak ? (!Guard->IsBroken() || Serial != Guard->StanceSerial()) : Combat->IsBusy()))
+		(bBreak ? (!Guard->IsBroken() || Serial != Guard->StanceSerial()) :
+			Combat->IsBusy() && !(Combat->IsFrozen() && bParry)))
 	{
 		Duration = 0.f;
 		return false;
@@ -144,6 +146,15 @@ bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
 	Out.Wrist *= Pulse;
 	Out.StepPhase = bBreak ? FMath::Min(1.f, T * 2.8f) : T;
 	Out.Drop *= FMath::Sin(PI * Out.StepPhase);
+	if (bParry)
+	{
+		// Settle into the frozen contact, then peel the weapon away after the rear foot lands.
+		const float Open = FMath::SmoothStep(.30f,.60f,T) * (1.f-FMath::SmoothStep(.60f,1.f,T));
+		Out.Drop = Pose.Drop * (1.f-FMath::SmoothStep(.30f,.86f,T));
+		Out.Lean = Pose.Lean * (Brace * (1.f-FMath::SmoothStep(.22f,.56f,T)) - .42f * Open);
+		Out.Twist = Pose.Twist * (Pulse - 2.3f * Open);
+		Out.Arm -= 7.f * Open;
+	}
 	if (Guard->IsBraced()) Out.Step *= .45f;
 	if (Pose.Clip)
 	{

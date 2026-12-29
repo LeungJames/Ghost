@@ -56,6 +56,7 @@ private:
 	float Duration = 0.f;
 	uint32 Serial = 0;
 	bool bBreak = false;
+	bool bParry = false;
 	bool SampleImpact(FGhostGuardPose& Out);
 	void OnImpact(const FGhostGuardResult& Result);
 	UFUNCTION() void OnHit(AActor* Attacker, float Damage);

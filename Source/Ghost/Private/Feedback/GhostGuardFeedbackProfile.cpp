@@ -19,6 +19,13 @@ UGhostGuardFeedbackProfile::UGhostGuardFeedbackProfile()
 	MoveOverrides.Add(TEXT("Rival.Rush"),F::Rush);
 	MoveOverrides.Add(TEXT("Rival.Mirror"),F::Rush);
 	Parry = {{},.30f,-9.f,24.f,0.f,.90f,36};
+	ParryMotion.Add(F::Rapid,      FGhostGuardMotion{ 5,.030f,.050f,.090f});
+	ParryMotion.Add(F::Projectile, FGhostGuardMotion{ 5,.030f,.050f,.090f});
+	ParryMotion.Add(F::Fist,       FGhostGuardMotion{ 8,.035f,.055f,.090f});
+	ParryMotion.Add(F::Blade,      FGhostGuardMotion{12,.045f,.070f,.120f});
+	ParryMotion.Add(F::Heavy,      FGhostGuardMotion{22,.055f,.090f,.160f});
+	ParryMotion.Add(F::Rush,       FGhostGuardMotion{30,.065f,.095f,.190f});
+	ParryMotion.Add(F::Massive,    FGhostGuardMotion{36,.080f,.130f,.220f});
 	Break = {{},.29f,3.6f,-15.f,10.f,1.1f,28};
 }
 
@@ -49,7 +56,12 @@ void UGhostGuardFeedbackProfile::Configure(FGhostGuardResult& Result, const FGho
 	else if (const auto* Heat = C.Victim->FindComponentByClass<UGhostBladeHeatComponent>(); Heat && Heat->Cells() > 0)
 		Result.Style = S::Ember;
 
-	if (Result.Outcome == EGhostGuardOutcome::Parry) Result.Tuning = Parry;
+	if (Result.Outcome == EGhostGuardOutcome::Parry)
+	{
+		Result.Tuning = Parry;
+		const auto* Motion = ParryMotion.Find(Result.Force);
+		Result.Tuning.Motion = Motion ? *Motion : GetDefault<UGhostGuardFeedbackProfile>()->ParryMotion.FindChecked(Result.Force);
+	}
 	else if (Result.Outcome == EGhostGuardOutcome::Break) Result.Tuning = Break;
 	else if (const auto* Tuning = Blocks.Find(Result.Force)) Result.Tuning = *Tuning;
 	else Result.Tuning = GetDefault<UGhostGuardFeedbackProfile>()->Blocks.FindChecked(Result.Force);

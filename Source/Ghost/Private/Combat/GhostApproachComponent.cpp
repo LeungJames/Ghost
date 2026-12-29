@@ -2,6 +2,7 @@
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
@@ -196,11 +197,14 @@ namespace GhostApproach
 {
 	// The authored step and its extension share one budget. A warped strike
 	// also has a fallback dash, but only one of the two can contribute.
-	static float OpeningBudget(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move)
+	static float OpeningBudget(const UGhostCombatComponent& Combat, const UGhostMoveSetDataAsset& Set,
+		const FGhostMoveDefinition& Move)
 	{
 		const float Extra = Set.GroundLight == TEXT("Fist.JabL") ? 145.f :
 			Set.GroundLight == TEXT("Axe.Light1") ? 105.f : 110.f;
-		return Extra + (Move.Warp.bEnabled ? Move.Warp.MaxDistance : Move.Distance);
+		const auto* Guard = Combat.CanCounter() ? Combat.GetOwner()->FindComponentByClass<UGhostGuardComponent>() : nullptr;
+		return Extra + (Move.Warp.bEnabled ? Move.Warp.MaxDistance : Move.Distance) +
+			(Guard ? Guard->ParryTravel() : 0.f);
 	}
 }
 
@@ -227,7 +231,7 @@ ACharacter* UGhostApproachComponent::OpeningTarget(const UGhostCombatComponent& 
 	// Leave distant light/launcher openers on the original run-in path.
 	const float Gap = C.Character->GetHorizontalDistanceTo(Candidate) - C.Character->GetSimpleCollisionRadius()
 		- Candidate->GetSimpleCollisionRadius() - Set.ChaseGap;
-	if (!bCounter && Gap > GhostApproach::OpeningBudget(Set, *Def)) return nullptr;
+	if (!bCounter && Gap > GhostApproach::OpeningBudget(C, Set, *Def)) return nullptr;
 	return Candidate;
 }
 
@@ -235,7 +239,7 @@ void UGhostApproachComponent::TrackOpening(UGhostCombatComponent& C)
 {
 	// Use the in-place copy of this strike so no root motion, warp or pushed
 	// distance can run concurrently with the contact-bound capsule correction.
-	Track(GhostApproach::OpeningBudget(*C.ActiveSet, C.Playing));
+	Track(GhostApproach::OpeningBudget(C, *C.ActiveSet, C.Playing));
 	C.Playing.Distance = 0.f;
 	C.Playing.Warp.bEnabled = false;
 	Focus = C.Target;

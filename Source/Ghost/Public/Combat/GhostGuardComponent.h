@@ -44,6 +44,7 @@ public:
 	bool IsSliding() const { return !Recoil.IsNearlyZero(); }
 	float FootworkScale() const;
 	float ResistancePhase() const;
+	float ParryTravel() const { return FMath::Min(38.f, ParryDistance); }
 	void ClearResistance();
 	bool IsBraced() const { return bBraced; }
 	/** Spend posture without authorizing a riposte. Returns true on a new break. */
@@ -74,6 +75,8 @@ private:
 	FGhostGuardMotion Motion;
 	double LastBlock = -1., ContactTime = -1.;
 	float RemainingTravel = 0.f;
+	bool bAwaitThaw = false, bParryStep = false;
+	float ParryDistance = 0.f;
 	float SlideBudget = 0.f;
 	void Slide(const FGhostGuardResult& Result);
 	void UpdateSlide();

@@ -20,6 +20,7 @@ void UGhostGuardComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
+	if (Combat) AddTickPrerequisiteComponent(Combat);
 	// The hero holds the stance with a button. The rival plays an authored guard move instead.
 	bPlayer = GetOwner()->IsA<AGhostCharacter>();
 }
@@ -30,6 +31,7 @@ void UGhostGuardComponent::Reset()
 	EndBreakPose();
 	++StanceId;
 	SlideBudget = 0.f;
+	ParryDistance = 0.f;
 	bBraced = false;
 	LastBlock = -1.;
 	Posture = 100.f;
@@ -155,7 +157,7 @@ void UGhostGuardComponent::Present(FGhostGuardResult& Result, const FGhostHitWin
 	Result.PushDirection = -Toward.GetSafeNormal2D();
 	const auto* Profile = Feedback ? Feedback.Get() : GetDefault<UGhostGuardFeedbackProfile>();
 	Profile->Configure(Result,Hit,Combat->CurrentSet());
-	if (Result.Outcome == EGhostGuardOutcome::Block) Slide(Result);
+	if (Result.Outcome == EGhostGuardOutcome::Block || Result.Outcome == EGhostGuardOutcome::Parry) Slide(Result);
 	OnGuardImpact.Broadcast(Result);
 }
 
@@ -241,9 +243,19 @@ void UGhostGuardComponent::Slide(const FGhostGuardResult& Result)
 	// Reserve the full requested path even if an obstacle stops travel. Opposite
 	// impulses may cancel, but cannot fund further movement in the same volley.
 	Motion = Result.Tuning.Motion;
-	const float Distance = FMath::Clamp(Motion.Slide, 0.f, SlideBudget);
-	SlideBudget -= Distance;
-	Recoil += Result.PushDirection * Distance;
+	bParryStep = Result.Outcome == EGhostGuardOutcome::Parry;
+	bAwaitThaw = Combat->IsFrozen();
+	if (bParryStep)
+	{
+		ParryDistance = 0.f;
+		Recoil = Result.PushDirection * Motion.Slide;
+	}
+	else
+	{
+		const float Distance = FMath::Clamp(Motion.Slide, 0.f, SlideBudget);
+		SlideBudget -= Distance;
+		Recoil += Result.PushDirection * Distance;
+	}
 	ContactTime = Now;
 	RemainingTravel = 1.f;
 	bBraced = false;
@@ -255,6 +267,7 @@ void UGhostGuardComponent::Slide(const FGhostGuardResult& Result)
 void UGhostGuardComponent::ClearResistance()
 {
 	ContactTime = -1.;
+	bAwaitThaw = bParryStep = false;
 	Recoil = FVector::ZeroVector;
 	bBraced = false;
 }
@@ -262,6 +275,7 @@ void UGhostGuardComponent::ClearResistance()
 float UGhostGuardComponent::ResistancePhase() const
 {
 	if (ContactTime < 0.) return 1.f;
+	if (bAwaitThaw) return 0.f;
 	return FMath::Clamp(float(GetWorld()->GetAudioTimeSeconds() - ContactTime) /
 		FMath::Max(.01f, Motion.Recovery), 0.f, 1.f);
 }
@@ -279,7 +293,10 @@ void UGhostGuardComponent::UpdateSlide()
 	const float Age = float(GetWorld()->GetAudioTimeSeconds() - ContactTime);
 	const float Remaining = FMath::Square(FMath::Max(0.f, 1.f - Age / FMath::Max(.01f, Motion.TravelSeconds)));
 	const FVector Step = Recoil * (1.f - Remaining / RemainingTravel);
-	if (!UGhostApproachComponent::SafeStep(*Combat->Character,Step,true))
+	const FVector Before = GetOwner()->GetActorLocation();
+	const bool bFree = UGhostApproachComponent::SafeStep(*Combat->Character,Step,true);
+	if (bParryStep) ParryDistance += FVector::Dist2D(Before,GetOwner()->GetActorLocation());
+	if (!bFree)
 	{
 		bBraced = true;
 		Recoil = FVector::ZeroVector;
@@ -305,6 +322,11 @@ void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 			ClearResistance();
 		else
 		{
+			if (bAwaitThaw)
+			{
+				bAwaitThaw = false;
+				ContactTime = GetWorld()->GetAudioTimeSeconds();
+			}
 			UpdateSlide();
 			if (ResistancePhase() >= 1.f) ClearResistance();
 		}

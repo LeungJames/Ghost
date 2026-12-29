@@ -67,6 +67,7 @@ public:
 	UPROPERTY(EditAnywhere, Category=Impact) TMap<EGhostGuardForce, FGhostGuardTuning> Blocks;
 	UPROPERTY(EditAnywhere, Category=Impact) TMap<FName, EGhostGuardForce> MoveOverrides;
 	UPROPERTY(EditAnywhere, Category=Impact) FGhostGuardTuning Parry;
+	UPROPERTY(EditAnywhere, Category=Impact) TMap<EGhostGuardForce, FGhostGuardMotion> ParryMotion;
 	UPROPERTY(EditAnywhere, Category=Impact) FGhostGuardTuning Break;
 	void Configure(FGhostGuardResult& Result, const FGhostHitWindow& Hit, const UGhostMoveSetDataAsset* Set) const;
 };
