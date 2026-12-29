@@ -95,7 +95,31 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 
 bool UGhostGuardReactionComponent::Sample(FGhostGuardPose& Out)
 {
-	if (Duration <= 0.f || !Guard || !Combat) return false;
+	if (!Guard || !Combat) return false;
+	Out = {};
+	const bool bImpact = SampleImpact(Out);
+	if (!Guard->IsHolding() || Combat->IsBusy()) return bImpact;
+	const auto* Set = Combat->SelectedSet();
+	// Katana has a complete set of braced steps. Every other weapon keeps
+	// its normal feet and layers the grip below any current block reaction.
+	if (!Set || Set->GroundLight == TEXT("Katana.Ground.Light01")) return bImpact;
+	if (!Set->ParryPose && Set->bBriar) Set = Combat->MoveSet.Get();
+	if (!Set || !Set->ParryPose) return bImpact;
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	if (RaisedSerial != Guard->StanceSerial())
+	{
+		RaisedSerial = Guard->StanceSerial();
+		RaisedAt = Now;
+	}
+	Out.Stance = Set->ParryPose.Get();
+	Out.StanceTime = Set->ParryFrame / Out.Stance->GetSamplingFrameRate().AsDecimal();
+	Out.StanceWeight = bImpact ? 1.f : FMath::SmoothStep(0.f, .065f, float(Now - RaisedAt));
+	return true;
+}
+
+bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
+{
+	if (Duration <= 0.f) return false;
 	const float T = float((GetWorld()->GetAudioTimeSeconds() - Start) / Duration);
 	auto* Owner = GetOwner<ACharacter>();
 	if (T < 0.f || T >= 1.f || Serial != Guard->StanceSerial() || !Owner || !Owner->GetMesh() ||

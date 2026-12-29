@@ -86,6 +86,16 @@ class GHOST_API AGhostCharacter : public ACharacter
 	UPROPERTY(EditDefaultsOnly, Category="Movement", meta=(ClampMin="1"))
 	float RunSpeed = 425.f;
 
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Guard", meta=(ClampMin="1"))
+	float GuardForwardSpeed = 190.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Guard", meta=(ClampMin="1"))
+	float GuardSideSpeed = 165.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Guard", meta=(ClampMin="1"))
+	float GuardBackSpeed = 145.f;
+
+	bool bGuardFacingCamera = false;
 	float TurnAngle = 0.f;
 	float TurnStartYaw = 0.f;
 	float TurnElapsed = 0.f;

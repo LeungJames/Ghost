@@ -20,6 +20,8 @@ class GHOST_API UGhostAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
+	UGhostAnimInstance(const FObjectInitializer& ObjectInitializer);
+
 	/** Hard references on the animation blueprint, keyed by sequence asset name. */
 	UPROPERTY(EditDefaultsOnly, Category="Katana")
 	TMap<FName, TObjectPtr<UAnimSequence>> MotionClips;
@@ -44,6 +46,9 @@ public:
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
 private:
+	/** Guard clips use the same directional keys as the unarmed walk graph. */
+	UPROPERTY() TMap<FName, TObjectPtr<UAnimSequence>> GuardClips;
+	bool bBladeGuard = false;
 	void PlayClip(EGhostLocomotionState State, FName Clip, float Duration = 0.f, float Phase = 0.f);
 	void ReturnToIdle();
 	bool IsEnding() const;

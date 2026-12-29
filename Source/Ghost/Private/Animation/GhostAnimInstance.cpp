@@ -5,6 +5,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -28,6 +29,37 @@ namespace
 	}
 }
 
+UGhostAnimInstance::UGhostAnimInstance(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	// Bind on the native CDO so cooking sees every sequence without changing
+	// the AnimBP. Three folders actually contain clips named *_F_0_Seq.
+	if (!HasAnyFlags(RF_ClassDefaultObject) || GetClass() != StaticClass()) return;
+	struct FWalkAsset { const TCHAR* Folder; const TCHAR* Suffix; };
+	const FWalkAsset Walks[] = {
+		{TEXT("01_Walk_Block_F_0"), TEXT("F_0")},
+		{TEXT("03_Walk_BLock_F_R_45"), TEXT("F_R_45")},
+		{TEXT("05_Walk_BLock_F_R_90"), TEXT("F_0")},
+		{TEXT("08_Walk_Block_B_R_45"), TEXT("B_R_45")},
+		{TEXT("06_Walk_Block_B_180"), TEXT("F_0")},
+		{TEXT("07_Walk_Block_B_L_45"), TEXT("B_L_45")},
+		{TEXT("04_Walk_BLock_F_L_90"), TEXT("F_L_90")},
+		{TEXT("02_Walk_BLock_F_L_45"), TEXT("F_L_45")}
+	};
+	for (int32 Sector = 0; Sector < UE_ARRAY_COUNT(Walks); ++Sector)
+	{
+		for (const TCHAR* Phase : {TEXT("Start"), TEXT("Loop"), TEXT("Stop")})
+		{
+			const FString Path = FString::Printf(
+				TEXT("/Game/Katana/Animations/03_Walk/02_Walk_Block/%s/AS_Walk_Block_%s_%s_Seq"),
+				Walks[Sector].Folder, Phase, Walks[Sector].Suffix);
+			GuardClips.Add(GroundClip(true, Phase, Sector), ConstructorHelpers::FObjectFinder<UAnimSequence>(*Path).Object);
+		}
+	}
+	GuardClips.Add(TEXT("AS_Idle_Seq"), ConstructorHelpers::FObjectFinder<UAnimSequence>(
+		TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_Loop_Seq")).Object);
+}
+
 void UGhostAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -38,6 +70,8 @@ void UGhostAnimInstance::NativeInitializeAnimation()
 	TravelSector = 0;
 	bLandingInMotion = false;
 	bAirStrikeRecovery = false;
+	bBladeGuard = false;
+	EquippedLoop = nullptr;
 }
 
 void UGhostAnimInstance::ReturnToIdle()
@@ -53,7 +87,8 @@ void UGhostAnimInstance::ReturnToIdle()
 
 void UGhostAnimInstance::PlayClip(EState State, FName Clip, float Duration, float Phase)
 {
-	UAnimSequence* Sequence = MotionClips.FindRef(Clip).Get();
+	const auto& Clips = bBladeGuard ? GetDefault<UGhostAnimInstance>()->GuardClips : MotionClips;
+	UAnimSequence* Sequence = Clips.FindRef(Clip).Get();
 	if (!ensureMsgf(Sequence, TEXT("Missing Katana animation %s"), *Clip.ToString()))
 	{
 		ReturnToIdle();
@@ -70,13 +105,13 @@ void UGhostAnimInstance::PlayClip(EState State, FName Clip, float Duration, floa
 		return;
 	}
 
-	if (State == EState::Loop || State == EState::Airborne)
+	if (State == EState::Loop || State == EState::Airborne || State == EState::Idle)
 	{
 		const FName Section = Next->GetSectionName(0);
 		Montage_SetNextSection(Section, Section, Next);
 	}
 	ActiveMontage = Next;
-	ActiveClip = Clip;
+	ActiveClip = Sequence->GetFName();
 	LocomotionState = State;
 }
 
@@ -108,9 +143,15 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 	const auto* Combat = Character->FindComponentByClass<UGhostCombatComponent>();
+	const auto* Guard = Character->FindComponentByClass<UGhostGuardComponent>();
 	if (Combat && Combat->IsBusy())
 	{
+		// A guard break can be entirely procedural. Stop our own looping
+		// montage even if no attack or hit montage took over the slot.
+		if ((bBladeGuard || (Guard && Guard->IsBroken())) && ActiveMontage && Montage_IsActive(ActiveMontage))
+			Montage_Stop(BlendTime, ActiveMontage);
 		bAirStrikeRecovery = false;
+		bBladeGuard = false;
 		// Combat owns DefaultSlot. Forget the previous gait so it can be reacquired on recovery.
 		ActiveMontage = nullptr;
 		LocomotionState = EState::Idle;
@@ -119,21 +160,22 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		ActiveClip = Combat->CurrentMove();
 		return;
 	}
-	if (const auto* Guard = Character->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->IsHolding())
+	const auto* Set = Combat ? Combat->SelectedSet() : nullptr;
+	const bool bGuarding = Guard && Guard->IsHolding() && Movement->IsMovingOnGround();
+	const bool bWasGuardingBlade = bBladeGuard;
+	bBladeGuard = bGuarding && Set && Set->GroundLight == TEXT("Katana.Ground.Light01");
+	const bool bStanceChanged = bBladeGuard != bWasGuardingBlade;
+	if (bStanceChanged && LocomotionState != EState::Loop)
 	{
-		// The raised stance owns DefaultSlot. Released input reacquires the gait next tick.
-		ActiveMontage = nullptr;
-		LocomotionState = EState::Idle;
-		LastTurnAngle = 0.f;
 		EquippedLoop = nullptr;
-		return;
+		ReturnToIdle();
 	}
-	if (LocomotionState == EState::Idle) ActiveClip = TEXT("AS_Idle_Seq");
+	if (LocomotionState == EState::Idle && !bBladeGuard) ActiveClip = TEXT("AS_Idle_Seq");
 	const FVector Velocity = Character->GetVelocity();
 	const FVector Acceleration = Movement->GetCurrentAcceleration();
 	GroundSpeed = Velocity.Size2D();
 	const bool bWasWalking = bWalking;
-	if (Acceleration.SizeSquared2D() > 1.f)
+	if (bGuarding || Acceleration.SizeSquared2D() > 1.f)
 	{
 		bWalking = Character->IsWalkingSlowly();
 	}
@@ -145,12 +187,15 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		MovementAngle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
 	}
 
-	const auto* Set = Combat ? Combat->SelectedSet() : nullptr;
+	// The guard gait is authored at walking speed. Scale its cadence with
+	// actual speed, including analog input and the slower backpedal.
+	const float Rate = GroundSpeed / (bGuarding ? 165.f : FMath::Max(1.f, Movement->MaxWalkSpeed));
+	const float GaitRate = FMath::Clamp(Rate, bGuarding ? .32f : .65f, 1.25f);
 	const bool bInAir = LocomotionState == EState::JumpStart || LocomotionState == EState::Airborne;
 	// Equipped stance loops must not swallow the landing. Combat and a
 	// change of movement input can still take over immediately.
 	const bool bLanding = LocomotionState == EState::Land && bLandingInMotion == bMoving && !IsEnding();
-	if (Set && Set->Idle && Movement->IsMovingOnGround() && !(bAirStrikeRecovery && (bInAir || bLanding)))
+	if (!bBladeGuard && Set && Set->Idle && Movement->IsMovingOnGround() && !(bAirStrikeRecovery && (bInAir || bLanding)))
 	{
 		const auto& Loops = bWalking ? Set->Walk : Set->Run;
 		const bool bStrafe = bMoving && Loops.Num() == 8;
@@ -159,15 +204,16 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		PlayEquippedLoop(bStrafe ? Loops[TravelSector].Get() : Set->Idle.Get());
 		LocomotionState = bStrafe ? EState::Loop : EState::Idle;
 		if (bStrafe && ActiveMontage)
-			Montage_SetPlayRate(ActiveMontage, FMath::Clamp(GroundSpeed / FMath::Max(1.f, Movement->MaxWalkSpeed), .65f, 1.25f));
+			Montage_SetPlayRate(ActiveMontage, GaitRate);
 		return;
 	}
-	if (EquippedLoop)
+	if (EquippedLoop && !bBladeGuard)
 	{
 		EquippedLoop = nullptr;
 		ReturnToIdle();
 		return;
 	}
+	EquippedLoop = nullptr;
 
 	if (Movement->IsFalling())
 	{
@@ -192,7 +238,7 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 
-	const float TurnAngle = Character->GetTurnAngle();
+	const float TurnAngle = bGuarding ? 0.f : Character->GetTurnAngle();
 	if (TurnAngle != 0.f)
 	{
 		if (TurnAngle != LastTurnAngle)
@@ -214,7 +260,15 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		if (bTraveling)
 		{
-			PlayClip(EState::Stop, GroundClip(bWasWalking, TEXT("Stop"), TravelSector), 1.f);
+			// The capsule brakes quickly. Blend into the planted half of the
+			// guard stop without fast-forwarding the entire recovery.
+			PlayClip(EState::Stop, GroundClip(bBladeGuard || bWasWalking, TEXT("Stop"), TravelSector), 1.f,
+				bBladeGuard ? .52f : 0.f);
+		}
+		else if (bBladeGuard && (LocomotionState != EState::Stop || IsEnding()))
+		{
+			if (LocomotionState != EState::Idle || !ActiveMontage || !Montage_IsActive(ActiveMontage))
+				PlayClip(EState::Idle, TEXT("AS_Idle_Seq"));
 		}
 		else if (LocomotionState == EState::Turn || LocomotionState == EState::Land ||
 			(LocomotionState == EState::Stop && IsEnding()))
@@ -233,11 +287,12 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const bool bResume = LocomotionState == EState::Land && bLandingInMotion;
 	if (!bTraveling && !bResume)
 	{
-		PlayClip(EState::Start, GroundClip(bWalking, TEXT("Start"), TravelSector), bWalking ? 1.f : 0.72f);
+		PlayClip(EState::Start, GroundClip(bWalking, TEXT("Start"), TravelSector), bWalking ? 1.f : .72f,
+			bBladeGuard ? .22f : 0.f);
 		return;
 	}
 
-	const bool bChanged = PreviousSector != TravelSector || bWasWalking != bWalking;
+	const bool bChanged = bStanceChanged || PreviousSector != TravelSector || bWasWalking != bWalking;
 	if (LocomotionState == EState::Start && !bChanged && !IsEnding())
 	{
 		return;
@@ -251,7 +306,6 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	if (ActiveMontage)
 	{
-		const float Rate = GroundSpeed / FMath::Max(1.f, Movement->MaxWalkSpeed);
-		Montage_SetPlayRate(ActiveMontage, FMath::Clamp(Rate, 0.65f, 1.25f));
+		Montage_SetPlayRate(ActiveMontage, GaitRate);
 	}
 }

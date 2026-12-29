@@ -12,6 +12,9 @@ struct FGhostGuardResult;
 /** Game-thread snapshot consumed by the existing post-process AnimBP. */
 struct FGhostGuardPose
 {
+	const UAnimSequence* Stance = nullptr;
+	float StanceTime = 0.f;
+	float StanceWeight = 0.f;
 	const UAnimSequence* Clip = nullptr;
 	FVector Away = FVector::ZeroVector;
 	float ClipTime = 0.f;
@@ -46,10 +49,13 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category=Guard) TObjectPtr<UAnimSequence> FistBreak;
 	UPROPERTY(EditDefaultsOnly, Category=Guard) TObjectPtr<UAnimSequence> AxeBlock;
 	FGhostGuardPose Pose;
+	double RaisedAt = 0.;
+	uint32 RaisedSerial = 0;
 	double Start = 0.;
 	float Duration = 0.f;
 	uint32 Serial = 0;
 	bool bBreak = false;
+	bool SampleImpact(FGhostGuardPose& Out);
 	void OnImpact(const FGhostGuardResult& Result);
 	UFUNCTION() void OnHit(AActor* Attacker, float Damage);
 };

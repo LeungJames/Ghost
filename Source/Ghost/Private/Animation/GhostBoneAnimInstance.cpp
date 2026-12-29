@@ -89,19 +89,30 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			return Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Bones.GetPoseBoneIndexForBoneName(Name)));
 		};
 		const auto Spine = Joint(TEXT("spine_01"));
-		if (Guard.Clip && Guard.ClipWeight > 0.f && Spine.IsValid())
+		auto Layer = [&](const UAnimSequence* Clip, float Time, float Weight)
 		{
-			// No slot, root motion, notifies or curve writes. The raised stance keeps playing.
+			if (!Clip || Weight <= 0.f || !Spine.IsValid()) return;
+			// No slot, root motion, notifies or curve writes. Match the authored
+			// guard bearing even as the strafe cycle rotates the pelvis underneath.
 			FPoseContext Overlay(Output);
 			FAnimationPoseData Data(Overlay);
-			Guard.Clip->GetAnimationPose(Data, FAnimExtractContext(double(Guard.ClipTime)));
+			Clip->GetAnimationPose(Data, FAnimExtractContext(double(Time)));
+			const auto Parent = Pose.GetParentBoneIndex(Spine);
+			if (Clip == Guard.Stance && Parent.IsValid())
+			{
+				const FQuat Local = ComponentSpace(Pose, Parent).GetRotation().Inverse() *
+					ComponentSpace(Overlay.Pose, Spine).GetRotation();
+				Overlay.Pose[Spine].SetRotation(Local.GetNormalized());
+			}
 			for (const auto Bone : Pose.ForEachBoneIndex())
 			{
 				if (Bone == Spine || Bones.BoneIsChildOf(Bone, Spine))
 					Pose[Bone].SetRotation(FQuat::Slerp(Pose[Bone].GetRotation(),
-						Overlay.Pose[Bone].GetRotation(), Guard.ClipWeight).GetNormalized());
+						Overlay.Pose[Bone].GetRotation(), Weight).GetNormalized());
 			}
-		}
+		};
+		Layer(Guard.Stance, Guard.StanceTime, Guard.StanceWeight);
+		Layer(Guard.Clip, Guard.ClipTime, Guard.ClipWeight);
 		if ((!bLanding && Guard.Step <= 0.f) || Guard.StepPhase >= 1.f) return;
 
 		// Lower the pelvis under load, then solve each foot from its original planted

@@ -182,7 +182,7 @@ void AGhostCharacter::SetBladeDrawn(bool bDraw, const FTransform& Grip)
 
 bool AGhostCharacter::IsWalkingSlowly() const
 {
-	return bAnalogWalk;
+	return bAnalogWalk || (Guard && Guard->IsHolding());
 }
 
 void AGhostCharacter::Tick(float DeltaSeconds)
@@ -207,6 +207,7 @@ void AGhostCharacter::Tick(float DeltaSeconds)
 	}
 	if (Combat->IsBusy() || Targeting->GetLockedTarget())
 	{
+		bGuardFacingCamera = false;
 		TurnAngle = TurnDelay = TurnDuration = 0;
 		return;
 	}
@@ -219,11 +220,16 @@ void AGhostCharacter::UpdateFacing(float DeltaSeconds)
 	const float Yaw = GetActorRotation().Yaw;
 	const float Delta = FMath::FindDeltaAngleDegrees(Yaw, ViewYaw);
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
-	if (Movement->IsFalling() || GetVelocity().SizeSquared2D() > 25.f ||
-		Movement->GetCurrentAcceleration().SizeSquared2D() > 1.f)
+	const bool bMoving = GetVelocity().SizeSquared2D() > 25.f || Movement->GetCurrentAcceleration().SizeSquared2D() > 1.f;
+	const bool bGuarding = Guard && Guard->IsHolding();
+	// Preserve the guard bearing in the gym's broadside opening until the player
+	// actually steers. Never play a sheathed turn while the blade is raised.
+	bGuardFacingCamera = bGuarding && (bGuardFacingCamera || bMoving);
+	if (Movement->IsFalling() || bMoving || bGuarding)
 	{
 		// Strafe relative to the camera. New movement interrupts a planted turn.
 		TurnAngle = TurnDuration = TurnDelay = 0.f;
+		if (bGuarding && !bGuardFacingCamera) return;
 		const float NextYaw = FMath::FixedTurn(Yaw, ViewYaw, Movement->RotationRate.Yaw * DeltaSeconds);
 		SetActorRotation(FRotator(0.f, NextYaw, 0.f));
 		return;
@@ -308,8 +314,6 @@ void AGhostCharacter::StopMoveInput()
 void AGhostCharacter::DoMove(float Right, float Forward)
 {
 	if (UGhostExecutionComponent::Occupied(this)) return;
-	// The stance plants the feet. Only facing follows the camera while blocking.
-	if (Guard && Guard->IsHolding()) return;
 	Combat->RecordDirection(FVector2D(Right, Forward));
 	if (GetController() != nullptr)
 	{
@@ -334,13 +338,23 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 			}
 		}
 		// Select the gait before movement and animation tick on the first input frame.
-		const float Amount = FMath::Min(1.f, float(FVector2D(Right, Forward).Size()));
+		const float Magnitude = FVector2D(Right, Forward).Size();
+		const float Amount = FMath::Min(1.f, Magnitude);
 		if (Amount >= .55f) bAnalogWalk = false;
 		else if (Amount <= .42f) bAnalogWalk = true;
-		const float Speed = Amount <= .5f ? WalkSpeed * Amount * 2.f :
-			FMath::Lerp(WalkSpeed, RunSpeed, (Amount - .5f) * 2.f);
-		// CharacterMovement already scales max speed by the analog input.
-		GetCharacterMovement()->MaxWalkSpeed = Amount > SMALL_NUMBER ? Speed / Amount : RunSpeed;
+		if (Guard && Guard->IsHolding())
+		{
+			const float Weight = FMath::Abs(Forward) / FMath::Max(SMALL_NUMBER, Magnitude);
+			const float Speed = FMath::Lerp(GuardSideSpeed, Forward >= 0.f ? GuardForwardSpeed : GuardBackSpeed, Weight);
+			// CharacterMovement applies stick magnitude and clamps keyboard diagonals.
+			GetCharacterMovement()->MaxWalkSpeed = Speed * (Guard->IsSliding() ? .12f : 1.f);
+		}
+		else
+		{
+			const float Speed = Amount <= .5f ? WalkSpeed * Amount * 2.f :
+				FMath::Lerp(WalkSpeed, RunSpeed, (Amount - .5f) * 2.f);
+			GetCharacterMovement()->MaxWalkSpeed = Amount > SMALL_NUMBER ? Speed / Amount : RunSpeed;
+		}
 		// get forward vector
 		const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
 
@@ -357,6 +371,7 @@ void AGhostCharacter::DoLook(float Yaw, float Pitch)
 {
 	if (GetController() != nullptr)
 	{
+		if (Guard && Guard->IsHolding() && !FMath::IsNearlyZero(Yaw)) bGuardFacingCamera = true;
 		// add yaw and pitch input to controller
 		AddControllerYawInput(Yaw);
 		AddControllerPitchInput(Pitch);

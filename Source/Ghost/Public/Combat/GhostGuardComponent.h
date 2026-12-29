@@ -8,7 +8,6 @@
 class ACharacter;
 class UGhostCombatComponent;
 class UGhostMoveSetDataAsset;
-class UAnimMontage;
 struct FGhostHitWindow;
 struct FGhostHitContext;
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostGuardImpactEvent, const FGhostGuardResult&);
@@ -58,7 +57,6 @@ protected:
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
 private:
 	UPROPERTY(Transient) TObjectPtr<UGhostCombatComponent> Combat;
-	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Stance;
 	UPROPERTY(Transient) TObjectPtr<UGhostMoveSetDataAsset> StanceSet;
 	float Posture = 100.f;
 	double PressuredAt = -10., VulnerableUntil = -1.;

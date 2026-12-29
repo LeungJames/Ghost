@@ -5,10 +5,6 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
-#include "Animation/AnimInstance.h"
-#include "Animation/AnimMontage.h"
-#include "Animation/AnimSequence.h"
-#include "Components/SkeletalMeshComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -81,21 +77,9 @@ void UGhostGuardComponent::Raise()
 	bHolding = true;
 	++StanceId;
 	StanceSet = Combat->CurrentSet();
-	auto* Mesh = GetOwner<ACharacter>() ? GetOwner<ACharacter>()->GetMesh() : nullptr;
-	auto* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
-	if (const auto* Set = StanceSet.Get(); Anim && Set && Set->ParryPose)
-	{
-		// Hold the authored block frame. The parry window already reuses this pose on a clash.
-		const float Time = Set->ParryFrame / Set->ParryPose->GetSamplingFrameRate().AsDecimal();
-		Stance = Anim->PlaySlotAnimationAsDynamicMontage(Set->ParryPose,TEXT("DefaultSlot"),.06f,.12f,0.f,1,0.f,Time);
-		if (Stance) Anim->Montage_SetPlayRate(Stance,0.f);
-	}
-	if (Stance)
-	{
-		// A blade already in hand from a linked combo stays out on release.
-		bDrewBlade = !Combat->bDrawn;
-		Combat->SetDrawn(true);
-	}
+	// Locomotion and the upper-body layer own the pose while the button is down.
+	bDrewBlade = !Combat->bDrawn;
+	Combat->SetDrawn(true);
 }
 
 void UGhostGuardComponent::Lower(bool bKeepButton)
@@ -109,12 +93,6 @@ void UGhostGuardComponent::Lower(bool bKeepButton)
 	++StanceId;
 	Recoil = FVector::ZeroVector;
 	bBraced = false;
-	if (Stance)
-	{
-		if (auto* Character = GetOwner<ACharacter>(); Character && Character->GetMesh())
-			if (auto* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.1f,Stance);
-		Stance = nullptr;
-	}
 	StanceSet = nullptr;
 	if (Combat)
 	{
