@@ -68,7 +68,7 @@ int32 UGhostLabPanel::Count() const
 	switch (Page)
 	{
 	case 0: return FMath::Max(1,Recorder->Recent().Num());
-	case 1: return 8;
+	case 1: return int32(EGhostLesson::Count);
 	case 2: return 16;
 	default: return FMath::Clamp(Recorder->Inputs().Num(),1,10);
 	}
@@ -95,7 +95,7 @@ void UGhostLabPanel::Adjust(int32 Direction)
 	case 11: O.bFrames = !O.bFrames; break;
 	case 12: O.bTraces = !O.bTraces; break;
 	case 13: O.bResources = !O.bResources; break;
-	case 14: Step(O.Drill,8); break;
+	case 14: Step(O.Drill,int32(EGhostLesson::Count)); break;
 	case 15:
 		// The training HUD lives here so no combat key has to carry it. Both the
 		// gym HUD and the eclipse overlay own the same display mode.

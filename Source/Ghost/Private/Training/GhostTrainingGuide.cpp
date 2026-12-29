@@ -7,9 +7,70 @@
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostPartyProfile.h"
 #include "Combat/GhostThreat.h"
+#include "Training/GhostCombatRecorder.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
+
+bool UGhostTrainingComponent::IsSequence() const
+{
+	return Lesson >= EGhostLesson::HoldTail && Lesson < EGhostLesson::Count;
+}
+
+bool UGhostTrainingComponent::MatchesAttack(FName Move) const
+{
+	return Move == CurrentAttack || (Lesson == EGhostLesson::WaveRush && Move == TEXT("Rival.TempestRush"));
+}
+
+void UGhostTrainingComponent::OnSequenceCut(const FGhostExchange& Event)
+{
+	const auto* Move = Fighter.IsValid() ? Fighter->Combat->MoveSet->Find(Event.Move) : nullptr;
+	if (!Move || !Move->Hits.IsValidIndex(Event.Window)) return;
+	++Sequence.Seen;
+	const auto& Hit = Move->Hits[Event.Window];
+	const bool bMustParry = Hit.IsDecisive() || Lesson == EGhostLesson::AllParries;
+	const bool bParry = Event.Result == EGhostRead::Meet;
+	const bool bReflected = Event.bWave && (bParry || Event.Result == EGhostRead::Assist);
+	if (bReflected) ++Sequence.Reflected;
+	const bool bCorrect = Event.bWave ? bReflected : bParry || (!bMustParry && Event.Result == EGhostRead::Block);
+	if (Sequence.Failure.IsEmpty())
+	{
+		Sequence.Result = {bCorrect, Event.bTimed, Event.ErrorMs};
+		if (!bCorrect)
+		{
+			const TCHAR* Goal = Event.bWave ? TEXT("需反射") : bMustParry ? TEXT("需弹反") : TEXT("需防住");
+			Sequence.Failure = FString::Printf(TEXT("第 %d 段%s · %s"), Sequence.Seen, Goal, *Event.Reason);
+		}
+	}
+	CheckSequence();
+}
+
+void UGhostTrainingComponent::OnWaveReturn(const FGhostExchange& Event)
+{
+	if (Phase != EStage::Attacking || !IsSequence() || Event.Move != CurrentAttack) return;
+	++Sequence.Returned;
+	if (Event.ReturnedStrain > 0.f) ++Sequence.Landed;
+	else if (Lesson == EGhostLesson::WaveVolley && Sequence.Failure.IsEmpty())
+	{
+		Sequence.Failure = FString::Printf(TEXT("第 %d 道已反射，但没有命中残月"),Event.Window+1);
+		Sequence.Result = {};
+	}
+	CheckSequence();
+}
+
+void UGhostTrainingComponent::CheckSequence()
+{
+	if (Sequence.Seen < Sequence.Expected || Sequence.Returned < Sequence.Reflected) return;
+	Sequence.Result.bSuccess = Sequence.Failure.IsEmpty();
+	FString Line = Sequence.Failure;
+	if (Sequence.Result.bSuccess)
+	{
+		Line = Lesson == EGhostLesson::WaveVolley ?
+			FString::Printf(TEXT("剑气回击命中  %d / %d"),Sequence.Landed,Sequence.Expected) :
+			FString::Printf(TEXT("整套拆解成功  %d / %d   ·   尾刀弹反"),Sequence.Seen,Sequence.Expected);
+	}
+	Review(Line,&Sequence.Result);
+}
 
 FString UGhostTrainingComponent::Status() const
 {
@@ -27,6 +88,12 @@ FString UGhostTrainingComponent::Statistics() const
 	if (!IsDrilling()) return {};
 	if (bShowing) return TEXT("演示不计成绩，下一轮恢复正常速度");
 	const int32 Count = Results.Num();
+	if (IsSequence() && Phase == EStage::Attacking)
+	{
+		if (Lesson == EGhostLesson::WaveVolley)
+			return FString::Printf(TEXT("已反射 %d / %d    回击命中 %d"),Sequence.Reflected,Sequence.Expected,Sequence.Landed);
+		return FString::Printf(TEXT("已过招 %d / %d    连续成功 %d"),Sequence.Seen,Sequence.Expected,Consecutive);
+	}
 	if (Count == 0) return TEXT("本轮尚无成绩");
 	int32 Success = 0, Timed = 0;
 	float Error = 0.f;
@@ -61,24 +128,34 @@ FString UGhostTrainingComponent::Hint() const
 		return FString::Printf(TEXT("%s   ·   现在"), Prompt);
 	};
 	float Bolt = BIG_NUMBER;
+	bool bWave = false;
 	for (TActorIterator<AGhostCombatProjectile> It(GetWorld()); It; ++It)
-		if (It->GetOwner() == &Enemy) Bolt = FMath::Min(Bolt, It->TimeToContact(*Hero));
+	{
+		if (It->GetOwner() != &Enemy || !It->IsEnemyBoltInFlight()) continue;
+		const float ETA = It->TimeToContact(*Hero);
+		if (ETA < Bolt)
+		{
+			Bolt = ETA;
+			bWave = It->IsSwordWave();
+		}
+	}
 	if (Bolt < 4.f)
 	{
+		if (bWave) return Cue(TEXT("弹反剑气   右 Shift / LB"), Bolt / Speed, FGhostThreat::InstantSeconds);
 		const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
 		if (Party && Party->Profile) return Cue(TEXT("换人反射   E / D-PAD UP"), Bolt / Speed, Party->Profile->AssistWindow);
 	}
 	const auto* Combat = Enemy.Combat.Get();
 	const auto* Set = Combat->CurrentSet();
 	const auto* Move = Set ? Set->Find(Combat->CurrentMove()) : nullptr;
-	if (!Move || Move->ID != CurrentAttack || Combat->IsFrozen()) return {};
+	if (!Move || !MatchesAttack(Move->ID) || Combat->IsFrozen()) return {};
 	const float Frame = Combat->GetFrame();
 	for (int32 I=0; I<Move->Hits.Num(); ++I)
 	{
 		const FGhostHitWindow& Hit = Move->Hits[I];
 		if (Frame >= Hit.End + 1.f || Enemy.HitDetection->HasResolved(I, Hero.Get())) continue;
-		if (Hit.Shape == EGhostHitShape::Spell && Hit.Spell == EGhostSpell::Bolt) break;
-		const float Lead = (Hit.Start - Frame)/FMath::Max(1.f,Move->Rate * Move->FPS());
+		if (Hit.Shape == EGhostHitShape::Wave || (Hit.Shape == EGhostHitShape::Spell && Hit.Spell == EGhostSpell::Bolt)) break;
+		const float Lead = Move->SecondsTo(Hit.Start) - Move->SecondsTo(Frame);
 		if (Lead <= 0.f) return bGuided ? TEXT("攻击有效帧") : FString();
 		if (Lead < .25f && Hit.Shape != EGhostHitShape::Spell &&
 			!Enemy.HitDetection->WouldHit(*Set,*Move,I,Frame,*Hero))
@@ -90,7 +167,10 @@ FString UGhostTrainingComponent::Hint() const
 			if (PlayerSet) return Cue(TEXT("完美闪避   Shift / B"), Lead / Speed, PlayerSet->PerfectDodge.WindowSeconds / Speed);
 			break;
 		}
-		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("右 Shift / LB 格挡或换人") : TEXT("接触前按右 Shift / LB 弹反"),
+		if (Hit.IsFlurryCut() && IsSequence() && Lesson != EGhostLesson::AllParries)
+			return bGuided ? TEXT("按住防御   ·   留意最后一刀") : FString();
+		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("右 Shift / LB 格挡或换人") :
+			Hit.IsDecisive() ? TEXT("尾刀   ·   松开再按右 Shift / LB") : TEXT("接触前按右 Shift / LB 弹反"),
 			Lead / Speed, FGhostThreat::InstantSeconds);
 	}
 	return bGuided ? Setup.Cue : FString();

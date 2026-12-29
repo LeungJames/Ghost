@@ -10,7 +10,8 @@ class AGhostEnemyCharacter;
 UENUM()
 enum class EGhostLesson : uint8
 {
-	Clash, Riposte, Timing, Feint, Blue, Red, Sweep, Reflect, Count
+	Clash, Riposte, Timing, Feint, Blue, Red, Sweep, Reflect,
+	HoldTail, AllParries, Mirage, WaveVolley, WaveRush, Count
 };
 
 USTRUCT()

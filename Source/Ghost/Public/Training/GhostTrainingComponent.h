@@ -74,6 +74,14 @@ private:
 		bool bTimed = false;
 		float Error = 0.f;
 	};
+	/** One attempt per sequence, even when several reflected waves are still in flight. */
+	struct FSequenceRead
+	{
+		int32 Expected = 0, Seen = 0, Reflected = 0, Returned = 0, Landed = 0;
+		FAttempt Result;
+		FString Failure;
+	};
+	FSequenceRead Sequence;
 	struct FRestore
 	{
 		UGhostHealthComponent* Life = nullptr;
@@ -121,6 +129,11 @@ private:
 	void Place();
 	void ApplyLoadout(const FLoadout& Loadout);
 	void OnExchange(const FGhostExchange& Exchange);
+	bool IsSequence() const;
+	bool MatchesAttack(FName Move) const;
+	void OnSequenceCut(const FGhostExchange& Exchange);
+	void OnWaveReturn(const FGhostExchange& Exchange);
+	void CheckSequence();
 	void OnBlocked(bool bLeft);
 	void Review(const FString& Reason, const FAttempt* Attempt);
 	bool Launch(FName Move);

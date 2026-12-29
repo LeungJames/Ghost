@@ -16,7 +16,8 @@
 
 namespace GhostQuickUI
 {
-	enum class ERow : uint8 { Partner, Stage, Behavior, Pattern, Poise, Attack, Defense, Pursuit, Health };
+	enum class ERow : uint8 { Partner, Stage, Behavior, Pattern, Poise, Attack, Defense, Pursuit, Health,
+		Flurries, Waves, Escape, Tail, Finale, TailCue };
 	struct FRow
 	{
 		ERow Field;
@@ -24,7 +25,7 @@ namespace GhostQuickUI
 		const TCHAR* Value;
 		const TCHAR* Hint;
 	};
-	using FRows = TArray<FRow, TInlineAllocator<8>>;
+	using FRows = TArray<FRow, TInlineAllocator<12>>;
 	using EMode = EGhostBehavior;
 	using ELevel = EGhostIntensity;
 
@@ -41,6 +42,9 @@ namespace GhostQuickUI
 		static const TCHAR* Stages[] = { TEXT("自动"), TEXT("第一阶段"), TEXT("第二阶段") };
 		static const TCHAR* Modes[] = { TEXT("正常对战"), TEXT("木桩"), TEXT("只防不攻"), TEXT("只攻不防"), TEXT("固定招式") };
 		static const TCHAR* Levels[] = { TEXT("关闭"), TEXT("低"), TEXT("标准"), TEXT("高") };
+		static const TCHAR* Escapes[] = { TEXT("关闭"), TEXT("标准"), TEXT("积极") };
+		static const TCHAR* Tails[] = { TEXT("随机"), TEXT("快刀"), TEXT("延迟刀") };
+		static const TCHAR* Finales[] = { TEXT("随机"), TEXT("蓝光·镜返"), TEXT("红光·落月") };
 		FRows List;
 		List.Add({ERow::Partner, TEXT("对手"), S.IsRival() ? TEXT("残月") : TEXT("陪练"),
 			TEXT("更换对手将重置双方位置和生命，保留当前装备。")});
@@ -63,6 +67,24 @@ namespace GhostQuickUI
 		if (bAttacks)
 			List.Add({ERow::Pursuit, TEXT("追击强度"), Levels[int32(S.Pursuit)], TEXT("调至高档时，对手在落空后会尽可能追击。")});
 		List.Add({ERow::Health, TEXT("双方无限生命"), S.bInfinite ? TEXT("开启") : TEXT("关闭"), TEXT("生命最低保留 1 点，仍会受击和破架，无法处决。")});
+		if (S.IsRival() && bAttacks)
+		{
+			const bool bFixed = S.Behavior == EMode::Fixed;
+			const auto Type = GhostQuick::Patterns(S.Partner)[S.Pattern].Type;
+			if (!bFixed)
+			{
+				List.Add({ERow::Flurries, TEXT("高速连斩"), Levels[int32(S.Flurries)], TEXT("调整快刀连段的出招权重。中段弹反只挡下当刀。")});
+				List.Add({ERow::Waves, TEXT("剑气攻势"), Levels[int32(S.Waves)], TEXT("调整剑气出招权重。弹反或完美换人均可反射。")});
+				if (S.Behavior == EMode::Duel)
+					List.Add({ERow::Escape, TEXT("撤步反制"), Escapes[int32(S.Escape)], TEXT("残月受压后会在能自由行动时撤步反制。")});
+			}
+			else if (Type == EGhostPatternType::Flurry)
+				List.Add({ERow::Tail, TEXT("尾刀节奏"), Tails[int32(S.Tail)], TEXT("固定快刀或延迟刀，熟悉后可尝试随机节奏。")});
+			else if (Type == EGhostPatternType::Eclipse)
+				List.Add({ERow::Finale, TEXT("月蚀尾刀"), Finales[int32(S.Finale)], TEXT("蓝光可弹反或换人，红光需要完美闪避。")});
+			if (bFixed ? Type != EGhostPatternType::Standard : S.Flurries != ELevel::Off || S.Waves != ELevel::Off)
+				List.Add({ERow::TailCue, TEXT("尾刀提示"), S.bTailCue ? TEXT("开启") : TEXT("关闭"), TEXT("在尾刀出手前短暂显示应对提示。")});
+		}
 		return List;
 	}
 
@@ -158,6 +180,12 @@ void UGhostLabPanel::Navigate(int32 X, int32 Y)
 	case ERow::Defense: Intensity(Draft.Defense, Draft.Behavior == EMode::Duel); break;
 	case ERow::Pursuit: Intensity(Draft.Pursuit, true); break;
 	case ERow::Health: Draft.bInfinite = !Draft.bInfinite; break;
+	case ERow::Flurries: Intensity(Draft.Flurries,true); break;
+	case ERow::Waves: Intensity(Draft.Waves,true); break;
+	case ERow::Escape: Draft.Escape = EGhostEscape(Cycle(int32(Draft.Escape), X, 3)); break;
+	case ERow::Tail: Draft.Tail = EGhostTail(Cycle(int32(Draft.Tail), X, 3)); break;
+	case ERow::Finale: Draft.Finale = EGhostFinale(Cycle(int32(Draft.Finale), X, 3)); break;
+	case ERow::TailCue: Draft.bTailCue = !Draft.bTailCue; break;
 	}
 }
 
@@ -196,7 +224,7 @@ void UGhostLabPanel::PaintQuick(UCanvas& Canvas) const
 	const C Ice(.20f,.81f,1.f), White(.89f,.95f,1.f), Dim(.45f,.60f,.71f), Rose(1.f,.19f,.19f);
 	const auto List = Rows(Draft);
 	const float Scale = FMath::Min(Canvas.SizeX / 1280.f, Canvas.SizeY / 720.f);
-	const float W = 430.f, RowHeight = 46.f, H = 191.f + RowHeight * List.Num();
+	const float W = 430.f, RowHeight = FMath::Min(46.f,451.f/List.Num()), H = 191.f + RowHeight * List.Num();
 	const FVector2D Origin(Canvas.SizeX - (W + 62.f)*Scale, (Canvas.SizeY - H*Scale)*.5f);
 	auto Pos = [&](float X, float Y){ return Origin + FVector2D(X,Y)*Scale; };
 	auto Box = [&](float X, float Y, float Width, float Height, C Color)
@@ -239,8 +267,9 @@ void UGhostLabPanel::PaintQuick(UCanvas& Canvas) const
 		const bool bCurrent = I == Cursor;
 		if (bCurrent)
 		{
-			Box(12,Y-21,W-24,42,C(.028f,.115f,.17f));
-			Box(12,Y-21,3,42,Ice);
+			const float Half = RowHeight*.5f-2.f;
+			Box(12,Y-Half,W-24,2.f*Half,C(.028f,.115f,.17f));
+			Box(12,Y-Half,3,2.f*Half,Ice);
 			for (float Side : {-1.f,1.f})
 			{
 				const float X = 307 + 84 * Side;
@@ -248,12 +277,12 @@ void UGhostLabPanel::PaintQuick(UCanvas& Canvas) const
 				Line(X,Y,X-5*Side,Y-6,Ice);
 			}
 		}
-		const bool bToggle = Row.Field == ERow::Health || Row.Field == ERow::Poise;
+		const bool bToggle = Row.Field == ERow::Health || Row.Field == ERow::Poise || Row.Field == ERow::TailCue;
 		Text(Row.Name,29,Y,16,bCurrent ? White : Dim);
 		Text(Row.Value,307,Y,17,bCurrent ? Ice : White,true);
 		if (bToggle)
 		{
-			const bool bOn = Row.Field == ERow::Health ? Draft.bInfinite : Draft.bRealPoise;
+			const bool bOn = Row.Field == ERow::Health ? Draft.bInfinite : Row.Field == ERow::Poise ? Draft.bRealPoise : Draft.bTailCue;
 			Box(250,Y-6,24,12,bOn ? Ice : C(.12f,.19f,.23f));
 			Box(bOn ? 264 : 252,Y-4,8,8,bOn ? C(.014f,.048f,.069f) : White);
 		}

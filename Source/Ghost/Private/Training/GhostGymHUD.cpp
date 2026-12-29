@@ -363,9 +363,14 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 	const double Real = GetWorld()->GetAudioTimeSeconds();
 	const bool bBroken = Guard && Guard->IsBroken();
 	const float ParryAge = float(Real - Clash->LastParryTime());
-	const bool bParry = !bBroken && ParryAge < .59f && Combat && !Combat->IsStunned();
+	const auto Cut = Clash->LastParryRole();
+	const bool bRapid = Cut == EGhostCutRole::Rapid || Cut == EGhostCutRole::Accent;
+	const bool bReflection = Cut == EGhostCutRole::Wave || Cut == EGhostCutRole::HeavyWave;
+	const bool bTail = Cut == EGhostCutRole::Finisher || Cut == EGhostCutRole::HeavyFinisher;
+	const float Duration = bRapid ? .18f : bReflection ? .32f : bTail ? .69f : .59f;
+	const bool bParry = !bBroken && ParryAge < Duration && Combat && !Combat->IsStunned();
 	const float Alpha = bBroken ? 1.f-FMath::SmoothStep(.56f,.96f,float(Real-Clash->LastBreakTime())) :
-		bParry ? 1.f-FMath::SmoothStep(.47f,.59f,ParryAge) : 0.f;
+		bParry ? 1.f-FMath::SmoothStep(Duration*.75f,Duration,ParryAge) : 0.f;
 	if (Alpha <= 0.f) return;
 
 	const float Center = Canvas->SizeX * .5f;
@@ -383,15 +388,18 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 		DrawText(Text, Color, Left, Top, Font, Scale);
 		return W * .5f;
 	};
-	const FLinearColor Accent = bBroken ? FLinearColor(1.f,.19f,.16f,Alpha) : FLinearColor(1.f,.76f,.32f,Alpha);
-	const float Half = Label(bBroken ? TEXT("GUARD BREAK") : TEXT("PERFECT PARRY"), 102.f, 23.f, Accent);
+	const FLinearColor Accent = bBroken ? FLinearColor(1.f,.19f,.16f,Alpha) :
+		bRapid ? FLinearColor(.78f,.89f,1.f,Alpha) : FLinearColor(1.f,.76f,.32f,Alpha);
+	const TCHAR* Title = bBroken ? TEXT("GUARD BREAK") : bRapid ? TEXT("DEFLECT") :
+		bReflection ? TEXT("WAVE REFLECT") : bTail ? TEXT("FINAL PARRY") : TEXT("PERFECT PARRY");
+	const float Half = Label(Title, 102.f, !bBroken && bRapid ? 16.f : 23.f, Accent);
 	for (const float Side : {-1.f, 1.f})
 	{
 		const float X = Center + Side * (Half + Unit * 11.f);
 		DrawLine(X, 102.f*Unit, X + Side*32.f*Unit, 102.f*Unit, Accent, 1.2f*Unit);
 		DrawLine(X, 102.f*Unit, X + Side*6.f*Unit, 96.f*Unit, Accent, 1.8f*Unit);
 	}
-	if (!bBroken && Combat && Combat->CanCounter())
+	if (!bBroken && !bRapid && !bReflection && Combat && Combat->CanCounter())
 		Label(TEXT("Y / RMB    COUNTER"), 128.f, 16.f, FLinearColor(.8f,.95f,1.f,Alpha));
 }
 

@@ -5,6 +5,7 @@
 #include "Training/GhostGymHUD.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGrappleComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
@@ -14,6 +15,7 @@
 #include "Engine/World.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace GhostLabUI
 {
@@ -29,8 +31,19 @@ FString Name(FName ID)
 		{"Rival.Feint",TEXT("虚月")},{"Rival.ReturnL",TEXT("返月 · 左")},{"Rival.ReturnR",TEXT("返月 · 右")},
 		{"Rival.Mirror",TEXT("镜返")},{"Rival.Fall",TEXT("落月")},{"Rival.Triple",TEXT("月蚀三连")},
 		{"Rival.Chase",TEXT("断月")},{"Boss.SwingAndSlam",TEXT("横扫接砸地")},{"Enemy.Punch",TEXT("直拳")},
-		{"Enemy.Mage.Bolt",TEXT("火焰魔弹")}};
+		{"Enemy.Mage.Bolt",TEXT("火焰魔弹")},
+		{"Rival.EclipseBlue",TEXT("月蚀 · 镜返")},{"Rival.EclipseRed",TEXT("月蚀 · 落月")},
+		{"Rival.TempestRush",TEXT("踏月 · 追风斩")}};
 	if (auto* Text = Names.Find(ID)) return *Text;
+	FString Base = ID.ToString();
+	const bool bSlow = Base.RemoveFromEnd(TEXT("Slow"));
+	const FName Opener = bSlow ? FName(*Base) : ID;
+	for (const auto& Pattern : GhostQuick::Patterns(EGhostPartner::Rival))
+		if (Opener == Pattern.Move)
+		{
+			if (Pattern.Type != EGhostPatternType::Flurry) return Pattern.Label;
+			return FString(Pattern.Label) + (bSlow ? TEXT(" · 慢尾") : TEXT(" · 快尾"));
+		}
 	return ID.ToString();
 }
 }
@@ -68,6 +81,25 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 			if (GetWorld()->GetTimeSeconds()<6.f)
 				Text(Lab->SupportsQuick() ? TEXT("P / START    快捷训练       I / 长按 VIEW    实验室")
 					: TEXT("I   /   HOLD VIEW     COMBAT LAB"),640,86,13,White,true);
+			const auto& Quick = Lab->QuickSettings();
+			const auto* Enemy = Gym->GetEnemy();
+			const auto* Action = Enemy ? Enemy->Combat.Get() : nullptr;
+			const auto* Move = Action ? Action->Active : nullptr;
+			if (Quick.IsRival() && Quick.bTailCue && Move && !Move->Hits.IsEmpty() && !Action->IsFrozen())
+			{
+				const auto& Tail = Move->Hits.Last();
+				const float Lead = Move->SecondsTo(Tail.Start) - Move->SecondsTo(Action->Frame);
+				const bool bRed = Tail.Threat == EGhostThreatType::Red;
+				if (Tail.IsDecisive() && Lead > 0.f && Lead <= .28f)
+				{
+					const C Tint = bRed ? Red : Tail.Threat == EGhostThreatType::Blue ? Blue : Gold;
+					Box(518,532,244,34,Dark);
+					Box(518,532,244*(1.f-Lead/.28f),2,Tint);
+					const bool bReady = Lead < FGhostThreat::InstantSeconds * UGameplayStatics::GetGlobalTimeDilation(this);
+					Text(bRed ? TEXT("尾刀   ·   完美闪避") :
+						bReady ? TEXT("尾刀   ·   弹反") : TEXT("尾刀   ·   松开防御"),640,550,16,Tint,true);
+				}
+			}
 			return;
 		}
 		const auto& S = Lab->Settings();
@@ -80,7 +112,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 		{
 			Box(382,532,516,39,Dark);
 			Box(382,532,516,2,Gold);
-			Text(Hint,640,553,17,Gold,true);
+			Text(Hint,640,553,Hint.Len()>30 ? 14 : 17,Gold,true);
 		}
 		auto* Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
 		auto Frame = [&](const UGhostCombatComponent* Unit,float Y)
@@ -91,7 +123,9 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 			Box(42,Y,295,49,Dark);
 			Text(FString::Printf(TEXT("%s    %.1f f"),*Name(M.ID),Unit->Frame),52,Y+15,13,White);
 			Box(52,Y+31,275,6,Dim);
-			for (auto& Hit:M.Hits) Box(52+(Hit.Start-M.StartFrame)*Rate,Y+31,(Hit.End+1-Hit.Start)*Rate,6,Red);
+			for (auto& Hit:M.Hits)
+				Box(52+(Hit.Start-M.StartFrame)*Rate,Y+31,FMath::Max(2.f,(Hit.End+1-Hit.Start)*Rate),6,
+					Hit.IsDecisive() ? Gold : Hit.IsSwordWave() ? Blue : Red);
 			Box(52+(Unit->Frame-M.StartFrame)*Rate,Y+26,2,16,White);
 		};
 		if (S.bFrames || Lab->IsDemo())
@@ -161,18 +195,31 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 	}
 	else
 	{
-		const int32 Rows = Page==0 ? Events.Num() : Page==1 ? 8 : FMath::Min(Inputs.Num(),10);
+		const int32 Rows = Page==0 ? Events.Num() : Page==1 ? Count() : FMath::Min(Inputs.Num(),10);
+		const float RowHeight = FMath::Min(35.f,360.f/FMath::Max(1,Rows));
 		if (!Rows) Text(TEXT("暂无记录，回到对决后再来查看"),175,237,16,Dim);
 		for (int32 I=0;I<Rows;++I)
 		{
-			const float Y = 222.f + I*35;
+			const float Y = 222.f + I*RowHeight;
 			const auto* E = Page==0 ? &Events[Events.Num()-1-I] : nullptr;
-			if (Cursor==I) {Box(159,Y-16,392,32,Panel);Box(159,Y-16,3,32,Blue);}
+			if (Cursor==I)
+			{
+				Box(159,Y-RowHeight*.5f+1.f,392,RowHeight-2.f,Panel);
+				Box(159,Y-RowHeight*.5f+1.f,3,RowHeight-2.f,Blue);
+			}
 			Text(FString::Printf(TEXT("%02d"),I+1),173,Y,13,Dim);
 			const auto* P = Page==3 ? &Inputs[Inputs.Num()-1-I] : nullptr;
-			Text(E ? Name(E->Move) : P ? P->Key.ToString() : Lab->DrillName(I),215,Y,15,Cursor==I?White:Dim);
-			if (E) Text(E->bSuccess ? TEXT("成功") : E->Result==EGhostRead::Hit ? TEXT("受击") : TEXT("避开"),
-				475,Y,13,E->bSuccess ? Blue : E->Result==EGhostRead::Hit ? Red : Dim);
+			Text(E ? FString::Printf(TEXT("%s  ·  %d"),*Name(E->Move),E->Window+1) :
+				P ? P->Key.ToString() : Lab->DrillName(I),215,Y,15,Cursor==I?White:Dim);
+			if (E)
+			{
+				const TCHAR* Read = E->Result==EGhostRead::Hit ? TEXT("受击") : E->Result==EGhostRead::Break ? TEXT("破防") :
+					E->Result==EGhostRead::Block ? TEXT("格挡") : E->Result==EGhostRead::Miss ? TEXT("挥空") :
+					E->bReturnResolved ? (E->ReturnedStrain>0.f ? TEXT("回击") : TEXT("未中")) :
+					E->bSuccess ? TEXT("成功") : TEXT("避开");
+				const bool bMissedReturn = E->bReturnResolved && E->ReturnedStrain <= 0.f;
+				Text(Read,475,Y,13,bMissedReturn ? Gold : E->bSuccess ? Blue : E->Result==EGhostRead::Hit ? Red : Dim);
+			}
 			if (P) Text(FString::Printf(TEXT("%.3f s"),P->At),437,Y,13,Dim);
 		}
 		Box(581,207,541,347,Panel);
@@ -182,7 +229,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 			const auto& E = Events[Rows-1-Cursor];
 			Text(Name(E.Move),609,247,24,White);
 			Text(FString::Printf(TEXT("第 %d 段      起手 %.0f cm      朝向 %.0f°"),E.Window+1,E.Distance,E.Angle),609,283,14,Dim);
-			Text(E.Reason,609,331,19,E.bSuccess?Blue:Gold);
+			Text(E.Reason,609,331,E.Reason.Len()>24 ? 15 : 19,E.bSuccess?Blue:Gold);
 			const float MaxTime = FMath::Max(330.f,FMath::Max(E.LeadMs,E.LimitMs)+65.f);
 			const float Pixels = 377.f/MaxTime;
 			const float At = E.LeadMs<0 ? 975.f : 1010.f;

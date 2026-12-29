@@ -34,4 +34,14 @@ UGhostTrainingScenario::UGhostTrainingScenario()
 		TEXT("先按右 Shift / LB 挡横扫，再闪避砸地"));
 	Define(Lesson::Reflect, TEXT("魔弹反射"), AGhostRangedEnemyCharacter::StaticClass(), TEXT("Enemy.Mage.Bolt"), 825.f,
 		TEXT("迎向魔弹，接触前 150 ms 换人"));
+	Define(Lesson::HoldTail, TEXT("碎月 · 守住再弹"), Rival, TEXT("Rival.Shards"), 130.f,
+		TEXT("按住防御接前三刀，尾刀前松开再按右 Shift / LB"));
+	Define(Lesson::AllParries, TEXT("回潮 · 逐刀弹反"), Rival, TEXT("Rival.Tide"), 125.f,
+		TEXT("五刀都要弹反，每一刀都要松开再按防御"));
+	Define(Lesson::Mirage, TEXT("镜花 · 虚招辨速"), Rival, TEXT("Rival.Mirage"), 135.f,
+		TEXT("守住前五刀，识破假收刀，辨别快慢后弹反尾刀"));
+	Define(Lesson::WaveVolley, TEXT("月潮 · 四连反射"), Rival, TEXT("Rival.Surge"), 720.f,
+		TEXT("弹反或完美换人反射四道剑气，确保回击命中残月"));
+	Define(Lesson::WaveRush, TEXT("踏月 · 剑气接突进"), Rival, TEXT("Rival.Tempest"), 580.f,
+		TEXT("反射两道剑气，防住追斩，等延迟尾刀再弹反"));
 }

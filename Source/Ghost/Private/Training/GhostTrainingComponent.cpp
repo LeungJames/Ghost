@@ -37,13 +37,20 @@ void UGhostTrainingComponent::BeginPlay()
 	bQuickGym = Map == TEXT("Lvl_CombatGym") || Map == TEXT("Lvl_EclipseGym");
 	Gym->OnGymReset.AddUObject(this, &UGhostTrainingComponent::Place);
 	if (auto* Recorder = Hero->FindComponentByClass<UGhostCombatRecorder>())
+	{
 		Recorder->OnExchange.AddUObject(this, &UGhostTrainingComponent::OnExchange);
+		Recorder->OnWaveReturn.AddUObject(this, &UGhostTrainingComponent::OnWaveReturn);
+	}
 }
 
 void UGhostTrainingComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (Gym.IsValid()) Gym->OnGymReset.RemoveAll(this);
-	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>()) Recorder->OnExchange.RemoveAll(this);
+	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
+	{
+		Recorder->OnExchange.RemoveAll(this);
+		Recorder->OnWaveReturn.RemoveAll(this);
+	}
 	if (IsActive() && GetWorld())
 		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->SetTrainingSpeed(1.f);
 	Super::EndPlay(Reason);
@@ -57,7 +64,7 @@ FString UGhostTrainingComponent::DrillName(int32 Index)
 
 bool UGhostTrainingComponent::StartDrill(int32 Index, bool bDemo)
 {
-	const auto& Data = Lessons ? Lessons->Drills : GetDefault<UGhostTrainingScenario>()->Drills;
+	const auto& Data = Lessons && Lessons->Drills.IsValidIndex(Index) ? Lessons->Drills : GetDefault<UGhostTrainingScenario>()->Drills;
 	if (!Data.IsValidIndex(Index) || Index >= int32(EGhostLesson::Count)) return false;
 	Options.Drill = Index;
 	return Start(Data[Index], EGhostLesson(Index), nullptr, bDemo);
@@ -88,7 +95,8 @@ bool UGhostTrainingComponent::StartFree()
 	if (Options.Mode == 2) Free.Opponent = AGhostRivalCharacter::StaticClass();
 	if (Options.Mode == 3)
 	{
-		const auto& Data = Lessons ? Lessons->Drills : GetDefault<UGhostTrainingScenario>()->Drills;
+		const auto& Data = Lessons && Lessons->Drills.IsValidIndex(Options.Drill) ?
+			Lessons->Drills : GetDefault<UGhostTrainingScenario>()->Drills;
 		if (!Data.IsValidIndex(Options.Drill) || Options.Drill >= int32(EGhostLesson::Count)) return false;
 		ID = EGhostLesson(Options.Drill);
 		Free = Data[Options.Drill];
@@ -278,6 +286,7 @@ void UGhostTrainingComponent::Place()
 	for (auto& Pool : Life)
 		if (Pool.Life) Pool.Last = Pool.Life->Health;
 	Outcome.Reset();
+	Sequence = {};
 	bSweepDefended = bBlocked = false;
 	ResultAt = -1.;
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -290,6 +299,16 @@ void UGhostTrainingComponent::Place()
 	{
 		const bool bQuick = Variant == 0 || (Variant >= 2 && FMath::RandBool());
 		CurrentAttack = bQuick ? TEXT("Rival.Quick") : TEXT("Rival.Delay");
+	}
+	if (IsSequence())
+	{
+		if (GhostQuick::SupportsTailVariant(Setup.Move) &&
+			(Variant == 1 || (Variant >= 2 && FMath::RandBool())))
+			CurrentAttack = FName(*(Setup.Move.ToString() + TEXT("Slow")));
+		const auto* Set = Enemy->Combat->MoveSet.Get();
+		if (const auto* StartMove = Set->Find(CurrentAttack)) Sequence.Expected = StartMove->Hits.Num();
+		if (Lesson == EGhostLesson::WaveRush)
+			if (const auto* Rush = Set->Find(TEXT("Rival.TempestRush"))) Sequence.Expected += Rush->Hits.Num();
 	}
 	Until += .8 + (Variant == 3 ? FMath::FRandRange(.05f,.85f) : 0.f);
 }
@@ -337,11 +356,18 @@ void UGhostTrainingComponent::Review(const FString& Reason, const FAttempt* Atte
 
 void UGhostTrainingComponent::OnExchange(const FGhostExchange& Event)
 {
-	if (Phase != EStage::Attacking || Event.Move != CurrentAttack || Event.Result == EGhostRead::Miss) return;
+	if (Phase != EStage::Attacking || !MatchesAttack(Event.Move)) return;
+	if (IsSequence())
+	{
+		OnSequenceCut(Event);
+		return;
+	}
+	if (Event.Result == EGhostRead::Miss) return;
 	if (Window != INDEX_NONE && Event.Window != Window)
 	{
 		// A later window of a multi-cut move can only be practised after its lead-in.
-		if (!Event.bSuccess && Event.Window < Window)
+		if (!Event.bSuccess && Event.Window < Window && Event.Result != EGhostRead::Block &&
+			Event.Result != EGhostRead::Evade)
 			Review(TEXT("先通过前一段，再练指定命中段"),nullptr);
 		return;
 	}
@@ -375,12 +401,20 @@ void UGhostTrainingComponent::ObserveAttack()
 {
 	// A projectile may still be travelling after its cast montage has finished.
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Fighter->Combat->CurrentMove() == CurrentAttack) { LastActiveAt = Now; return; }
+	if (MatchesAttack(Fighter->Combat->CurrentMove())) { LastActiveAt = Now; return; }
 	for (TActorIterator<AGhostCombatProjectile> It(GetWorld()); It; ++It)
-		if (It->GetOwner() == Fighter.Get() && It->IsEnemyBoltInFlight()) { LastActiveAt = Now; return; }
+	{
+		const bool bReturning = It->IsSwordWave() && It->GetOwner() == Hero.Get() && Sequence.Returned < Sequence.Reflected;
+		if (bReturning || (It->GetOwner() == Fighter.Get() && It->IsEnemyBoltInFlight())) { LastActiveAt = Now; return; }
+	}
 	// Let the contact subsystem consume the final sample before recording a miss.
 	if (Now < LastActiveAt + .1) return;
-	if (bSweepDefended)
+	if (IsSequence() && Sequence.Seen > 0)
+	{
+		Sequence.Result.bSuccess = false;
+		Review(Sequence.Failure.IsEmpty() ? TEXT("连续攻势被中断，未完成整组练习") : Sequence.Failure, &Sequence.Result);
+	}
+	else if (bSweepDefended)
 	{
 		const FAttempt Attempt{ false, false, 0.f };
 		Review(TEXT("已拆横扫，砸地未接触"), &Attempt);
