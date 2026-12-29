@@ -175,16 +175,26 @@ void AGhostRivalCharacter::Tick(float DeltaSeconds)
 		Brain.Observe(*this,*Profile,GetWorld()->GetTimeSeconds());
 	if (IsDrawing() || Health->IsDead() || Combat->IsFrozen() || Combat->IsStunned() ||
 		Guard->IsBroken() || UGhostExecutionComponent::Occupied(this) || !GetCharacterMovement()->IsMovingOnGround()) return;
-	if (Combat->IsBusy()) Footwork();
-	else UpdateGait();
+	if (Combat->IsBusy())
+	{
+		Footwork();
+		return;
+	}
+	// A high-frequency practice guard can start as soon as the previous
+	// block ends. Don't blend a single frame of idle into the same slot.
 	const auto* S = GhostQuick::Active(GetWorld());
-	if (!S || S->Behavior != EGhostBehavior::Defense || IsPassive()) return;
-	Riposte = NAME_None;
-	const double Now = GetWorld()->GetTimeSeconds();
-	const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
-	if (!Combat->IsBusy() && Now >= PracticeGuardReady && Player && !UGhostExecutionComponent::Protected(Player)
-		&& Combat->TryStartMove(TEXT("Rival.Guard")))
-		PracticeGuardReady = Now + 2. / S->GuardWeight();
+	if (S && S->Behavior == EGhostBehavior::Defense && !IsPassive() && S->GuardWeight() > 0.f)
+	{
+		const double Now = GetWorld()->GetTimeSeconds();
+		const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
+		if (Now >= PracticeGuardReady && Player && !UGhostExecutionComponent::Protected(Player)
+			&& Combat->TryStartMove(TEXT("Rival.Guard")))
+		{
+			PracticeGuardReady = Now + 2. / S->GuardWeight();
+			return;
+		}
+	}
+	UpdateGait();
 }
 
 bool AGhostRivalCharacter::SampleCombatStance(FGhostGuardPose& Out) const
