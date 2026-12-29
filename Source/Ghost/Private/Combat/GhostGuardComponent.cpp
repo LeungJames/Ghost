@@ -1,11 +1,16 @@
 #include "Combat/GhostGuardComponent.h"
+#include "AI/GhostRivalProfile.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/GhostGuardReactionComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Training/GhostQuickTraining.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
@@ -36,6 +41,7 @@ void UGhostGuardComponent::Reset()
 	LastBlock = -1.;
 	Posture = 100.f;
 	bBroken = false;
+	bLaunchOpening = false;
 	PressuredAt = -10.;
 	VulnerableUntil = -1.;
 	Lower();
@@ -43,6 +49,7 @@ void UGhostGuardComponent::Reset()
 
 void UGhostGuardComponent::Expose(float Seconds)
 {
+	OpenLaunchWindow();
 	VulnerableUntil = GetWorld()->GetTimeSeconds()+Seconds;
 }
 
@@ -127,7 +134,7 @@ void UGhostGuardComponent::ResumeAfterParry()
 	if (Combat->Character && Combat->Character->IsPlayerControlled() && !Combat->IsBusy()) Raise();
 }
 
-bool UGhostGuardComponent::Strain(float Amount, FVector Away)
+bool UGhostGuardComponent::Strain(float Amount, FVector Away, bool bLaunchOnBreak)
 {
 	if (bBroken || !Combat || Amount <= 0.f) return false;
 	PressuredAt = GetWorld()->GetTimeSeconds();
@@ -137,6 +144,12 @@ bool UGhostGuardComponent::Strain(float Amount, FVector Away)
 	ClearResistance();
 	VulnerableUntil = GetWorld()->GetTimeSeconds()+BreakSeconds;
 	Lower();
+	if (bLaunchOnBreak)
+	{
+		// The incoming launch owns the reaction, stun and movement this frame.
+		OnBroken.Broadcast();
+		return true;
+	}
 	Combat->InterruptMove();
 	Combat->Movement->StopMovementImmediately();
 	Combat->StunRemaining = BreakSeconds;
@@ -150,6 +163,68 @@ bool UGhostGuardComponent::Strain(float Amount, FVector Away)
 	const float Distance = bPlayer ? 110.f : 100.f;
 	bBraced = Combat->BeginRecoil(Away, Distance, bPlayer ? .27f : .26f) < Distance * .75f;
 	OnBroken.Broadcast();
+	return true;
+}
+
+bool UGhostGuardComponent::InLaunchWindow() const
+{
+	// Only uninterrupted hit reactions prolong a parry. A fresh action, including
+	// a new guard, must never inherit vulnerability from an earlier exchange.
+	return bLaunchOpening && Combat && !Combat->Health->IsDead() &&
+		!UGhostExecutionComponent::Occupied(GetOwner()) &&
+		(Combat->StunRemaining > 0.f || Combat->Movement->IsFalling() ||
+		 (Combat->Active && Combat->Active->Action == EGhostAction::Reaction));
+}
+
+static constexpr float GhostLiftBraceSeconds = .32f;
+
+bool UGhostGuardComponent::ResistLauncher(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
+{
+	if (!Attacker || bPlayer || !Combat || bBroken || !Combat->Movement->IsMovingOnGround() ||
+		Hit.LaunchSpeed <= 0.f || Hit.Rebound.Height > 0.f) return false;
+	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
+	if (!Profile) return false;
+	if (const auto* Quick = GhostQuick::Active(GetWorld()); Quick &&
+		Quick->Behavior == EGhostBehavior::Dummy && !Quick->bRealPoise) return false;
+
+	// A ground spell has no incoming edge. Orbiting blades may cut from behind
+	// even with the caster in front, using the same approach vector as Block.
+	using H = EGhostHitShape;
+	const bool bOrbit = Hit.Shape == H::OrbitBlade && Hit.Orbit == EGhostOrbitPath::Lift && Contact;
+	if (!bOrbit && Hit.Shape != H::Blade && Hit.Shape != H::Fist) return false;
+	const FVector Toward = bOrbit ? -Contact->SlashDirection : Attacker->GetActorLocation()-GetOwner()->GetActorLocation();
+	if (!Faces(Toward) || InLaunchWindow()) return false;
+	const FVector Away = -Toward.GetSafeNormal2D();
+	if (Strain(Profile->LaunchStrain, Away, true)) return false;
+
+	// Health was already resolved. This is a hit reaction, never a successful
+	// guard, so it cannot prime a riposte or supply a launcher confirmation.
+	Combat->PlayDeflection(Profile->DefaultDeflection.Clip.Get(), 0.f, GhostLiftBraceSeconds, Away, 18.f, .16f);
+	LiftBraceAway = Away;
+	return true;
+}
+
+bool UGhostGuardComponent::SampleLiftBrace(FGhostGuardPose& Out) const
+{
+	if (LiftBraceAway.IsNearlyZero() || !Combat || !Combat->bShortReaction ||
+		Combat->StunRemaining <= 0.f || !Combat->Movement->IsMovingOnGround()) return false;
+	const auto* Brace = Combat->MoveSet->Find(GuardMove);
+	if (!Brace || !Brace->Animation) return false;
+	const float T = FMath::Clamp(1.f - Combat->StunRemaining / GhostLiftBraceSeconds, 0.f, 1.f);
+	const float Fade = 1.f - FMath::SmoothStep(.52f, 1.f, T);
+	const float Load = (.55f + .45f * FMath::SmoothStep(0.f, .24f, T)) * Fade;
+	Out = {};
+	Out.Stance = Brace->Animation.Get();
+	Out.StanceTime = FMath::Min(.44f, Brace->Animation->GetPlayLength());
+	Out.StanceWeight = Fade;
+	Out.Away = Combat->Character->GetMesh()->GetComponentQuat().UnrotateVector(LiftBraceAway);
+	Out.Lean = -15.f * Load;
+	Out.Twist = 9.f * Load;
+	Out.Wrist = -8.f * Load;
+	Out.Drop = 17.f * Load;
+	Out.Step = 17.f;
+	Out.StepPhase = T;
+	Out.bPlantRearFoot = true;
 	return true;
 }
 
@@ -212,6 +287,7 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 	else if (Cue.Weapon == W::Fist) Cost = Cue.bCharged ? 75.f : bHeavy ? 38.f : 12.f;
 	else if (Cue.Weapon == W::Axe) Cost = Cue.bCharged ? 100.f : bHeavy ? 48.f : 24.f;
 	if (Hit.GuardCostOverride >= 0.f) Cost = Hit.GuardCostOverride;
+	bLaunchOpening = false;
 	const bool bLeft = (Contact.ImpactPoint-GetOwner()->GetActorLocation()).Dot(GetOwner()->GetActorRightVector()) < 0.;
 	const float Before = Posture;
 	if (!Strain(Cost, -Toward)) OnBlocked.Broadcast(bLeft);
@@ -274,6 +350,7 @@ bool UGhostGuardComponent::RetainBladeForRecovery()
 
 void UGhostGuardComponent::ClearResistance()
 {
+	LiftBraceAway = FVector::ZeroVector;
 	if (bDrewBlade && !bHolding)
 	{
 		if (Combat && !Combat->Active) Combat->SetDrawn(false);
@@ -323,6 +400,7 @@ void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 {
 	Super::TickComponent(Delta,Type,Tick);
 	if (!Combat) return;
+	if (bLaunchOpening && !InLaunchWindow()) bLaunchOpening = false;
 	// A swap, a stun or an interrupted action cannot keep the raised pose.
 	if (bPlayer && Combat->IsGuardHeld() && (!GetOwner<ACharacter>()->IsPlayerControlled() ||
 		Combat->Movement->IsFalling())) Lower();

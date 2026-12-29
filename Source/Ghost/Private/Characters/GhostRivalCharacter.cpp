@@ -114,6 +114,7 @@ bool AGhostRivalCharacter::Deflected(FName MoveID, int32 Window, ACharacter& Def
 	Combat->PlayDeflection(Reaction->Clip.Get(), Reaction->StartSeconds, Reaction->StunSeconds,
 		Away, Reaction->Distance, Reaction->TravelSeconds);
 	if (bBlue) Guard->Expose(Reaction->StunSeconds);
+	else Guard->OpenLaunchWindow();
 	return false;
 }
 

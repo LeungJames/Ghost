@@ -10,10 +10,11 @@ class UGhostCombatComponent;
 class UGhostMoveSetDataAsset;
 struct FGhostHitWindow;
 struct FGhostHitContext;
+struct FGhostGuardPose;
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostGuardImpactEvent, const FGhostGuardResult&);
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostBlockEvent, bool);
 
-/** An active, directional stance. Has no effect on juggling or body mass. */
+/** Directional guard and posture. Only grounded duelists can brace against a launcher. */
 UCLASS(ClassGroup=Combat, meta=(BlueprintSpawnableComponent))
 class GHOST_API UGhostGuardComponent : public UActorComponent
 {
@@ -49,7 +50,11 @@ public:
 	bool RetainBladeForRecovery();
 	bool IsBraced() const { return bBraced; }
 	/** Spend posture without authorizing a riposte. Returns true on a new break. */
-	bool Strain(float Amount, FVector Away);
+	bool Strain(float Amount, FVector Away, bool bLaunchOnBreak = false);
+	/** A parry can open a juggle without granting a low-health execution. */
+	void OpenLaunchWindow() { bLaunchOpening = true; }
+	bool ResistLauncher(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
+	bool SampleLiftBrace(FGhostGuardPose& Out) const;
 	void Expose(float Seconds);
 	void Reset();
 	/** Player input: raise the stance. The parry edge itself lives on the combat component. */
@@ -68,6 +73,9 @@ private:
 	float Posture = 100.f;
 	double PressuredAt = -10., VulnerableUntil = -1.;
 	bool bBroken = false, bHolding = false, bPlayer = false;
+	bool bLaunchOpening = false;
+	FVector LiftBraceAway = FVector::ZeroVector;
+	bool InLaunchWindow() const;
 	/** The raise unsheathed the blade, so the matching release owns the sheathe. */
 	bool bDrewBlade = false;
 	uint32 StanceId = 0;

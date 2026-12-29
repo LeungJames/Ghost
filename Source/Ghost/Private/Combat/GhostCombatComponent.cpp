@@ -925,10 +925,14 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		OnReceivedHit.Broadcast(Attacker, DamageTaken);
 		return true;
 	}
-	InterruptMove();
-	StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
-	ResolveReaction(Attacker, Hit, Contact, Previous);
-	bFastPunchReaction = Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher;
+	auto* Guard = Hit.LaunchSpeed > 0.f && !bDetached ? GetOwner()->FindComponentByClass<UGhostGuardComponent>() : nullptr;
+	if (!Guard || !Guard->ResistLauncher(Attacker, Hit, Contact))
+	{
+		InterruptMove();
+		StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
+		ResolveReaction(Attacker, Hit, Contact, Previous);
+		bFastPunchReaction = Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher;
+	}
 	OnReceivedHit.Broadcast(Attacker, DamageTaken);
 	Freeze(Hit.HitStop);
 	return true;

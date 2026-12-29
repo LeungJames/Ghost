@@ -8,6 +8,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimationPoseData.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostSparringComponent.h"
@@ -79,6 +80,9 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			{
 				const auto* Stance = Enemy->FindComponentByClass<UGhostSparringComponent>();
 				bGuarded = Stance && Stance->Sample(Guard);
+				if (!Stance)
+					if (const auto* Defense = Enemy->FindComponentByClass<UGhostGuardComponent>())
+						bGuarded = Defense->SampleLiftBrace(Guard);
 				if (!bGuarded) bCarrying = Enemy->SampleCombatStance(Guard);
 			}
 		Flight.Sample(Cast<ACharacter>(InInstance->GetOwningActor()), GetDeltaSeconds());
