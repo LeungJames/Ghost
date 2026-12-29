@@ -42,15 +42,15 @@ namespace GhostHordeAssets
 	};
 
 	// Source frames at 30 Hz. Chaining on HitEnd + 1 gives contacts at .36, .64 and 1.08 / 1.46 s.
-	// The unarmed animation graph plants the feet. Use the turning left punch in
-	// the second half of MM_Attack_03 so contact follows the visible striking limb.
+	// Both finishers unwind the right shoulder after the left jab. The short
+	// entry skips the hold. Right fist reaches 106 cm on source frame 34.
 	static const FMeleeStrike MeleeStrikes[] = {
 		{TEXT("Enemy.Fast1"), TEXT("MM_Attack_01"), TEXT("hand_r"),
 			0, 11, 13, 27, 1.02f, 26, .13f, .20f, 24, 7, .12f, 6, false},
 		{TEXT("Enemy.Fast2"), TEXT("MM_Attack_02"), TEXT("hand_l"),
 			4, 13, 15, 27, 1.65f, 21, 0.f, .16f, 24, 7, .12f, 6, false},
-		{TEXT("Enemy.FinishFast"), TEXT("MM_Attack_03"), TEXT("hand_l"),
-			8, 19, 25, 34, .97f, 36, .10f, .24f, 27, 14, .30f, 30, true},
+		{TEXT("Enemy.FinishFast"), TEXT("MM_ChargedAttack"), TEXT("hand_r"),
+			22, 33, 35, 48, .97f, 36, .10f, .24f, 27, 14, .30f, 30, true},
 		{TEXT("Enemy.FinishSlow"), TEXT("MM_ChargedAttack"), TEXT("hand_r"),
 			0, 33, 35, 53, 1.45f, 56, .48f, .24f, 28, 18, .35f, 40, true}
 	};
@@ -75,17 +75,74 @@ namespace GhostHordeAssets
 		return Profile;
 	}
 
+	static bool InstallBoxerStance(UGhostMoveSetDataAsset& Set, bool& bDirty)
+	{
+		const FString Pack = TEXT("/Game/AnimationPacks/MartialArtsFightGame/Animations/Volume2/");
+		if (!Set.Idle || Set.Idle->GetFName() == TEXT("MM_Idle_Locked"))
+		{
+			Set.Idle = LoadObject<UAnimSequence>(nullptr, *(Pack + TEXT("idle03.idle03")));
+			if (!Set.Idle) return false;
+			bDirty = true;
+		}
+		if (!Set.ParryPose)
+		{
+			// Both fists are up at cheek height during recovery. Use only
+			// the spine layer for the ready stance, never a timed guard.
+			Set.ParryPose = GhostCombatAssets::Locked(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack"));
+			if (!Set.ParryPose) return false;
+			Set.ParryFrame = 45;
+			bDirty = true;
+		}
+		static const TCHAR* Directions[] = { TEXT("Front"), TEXT("FrontRight"), TEXT("Right"), TEXT("BackRight"),
+			TEXT("Back"), TEXT("BackLeft"), TEXT("Left"), TEXT("FrontLeft") };
+		for (const bool bRun : {false, true})
+		{
+			auto& Clips = bRun ? Set.Run : Set.Walk;
+			if (Clips.IsEmpty()) Clips.SetNum(UE_ARRAY_COUNT(Directions));
+			if (Clips.Num() != UE_ARRAY_COUNT(Directions)) return false;
+			for (int32 I = 0; I < Clips.Num(); ++I)
+			{
+				if (Clips[I] && !Clips[I]->GetName().StartsWith(TEXT("MF_Unarmed_"))) continue;
+				const FString Name = FString(bRun ? TEXT("Strafe_Run_") : TEXT("Strafe_Walk_")) + Directions[I];
+				Clips[I] = LoadObject<UAnimSequence>(nullptr, *(Pack + Name + TEXT(".") + Name));
+				if (!Clips[I] || Clips[I]->GetSkeleton() != Set.Idle->GetSkeleton()) return false;
+				bDirty = true;
+			}
+		}
+		return true;
+	}
+
 	static bool InstallMeleePressure(UGhostMoveSetDataAsset& Set)
 	{
 		const int32 OriginalCount = Set.Moves.Num();
 		const auto* Punch = Set.Find(TEXT("Enemy.Punch"));
 		if (!Punch || Punch->Hits.IsEmpty()) return false;
+		bool bDirty = false;
+		if (!InstallBoxerStance(Set, bDirty)) return false;
 		// Appending moves can reallocate the array containing Punch.
 		const auto Template = Punch->Hits[0];
 		const auto SwingSound = Punch->Effects.Sound;
 		for (const auto& Row : MeleeStrikes)
 		{
-			if (Set.Find(Row.ID)) continue;
+			if (auto* Existing = Set.Moves.FindByPredicate([&Row](const auto& M){ return M.ID == Row.ID; }))
+			{
+				// The old third strike began mid-kick, well before its left
+				// hand trace. Only replace that stock clip and its source keys.
+				if (Row.ID != TEXT("Enemy.FinishFast") || !Existing->Animation ||
+					Existing->Animation->GetFName() != TEXT("MM_Attack_03_Locked") || Existing->Hits.Num() != 1) continue;
+				Existing->Animation = GhostCombatAssets::Locked(
+					FString(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/")) + Row.Clip);
+				Existing->StartFrame = Row.Start;
+				Existing->EndFrame = Row.End;
+				Existing->Effects.SoundFrame = Row.HitStart - 3;
+				auto& Hit = Existing->Hits[0];
+				Hit.Bone = Row.Bone;
+				Hit.Start = Row.HitStart;
+				Hit.End = Row.HitEnd;
+				Hit.SwingSide = 1.f;
+				bDirty = true;
+				continue;
+			}
 			auto& Move = Set.Moves.AddDefaulted_GetRef();
 			Move.ID = Row.ID;
 			Move.Animation = GhostCombatAssets::Locked(
@@ -135,7 +192,7 @@ namespace GhostHordeAssets
 				Move.Rate = Move.EndFrame / (Move.FPS() * .6f);
 			}
 		}
-		if (!Validate(&Set) || (OriginalCount != Set.Moves.Num() && !GhostCombatAssets::Save(&Set)))
+		if (!Validate(&Set) || ((bDirty || OriginalCount != Set.Moves.Num()) && !GhostCombatAssets::Save(&Set)))
 		{
 			Set.Moves.SetNum(OriginalCount);
 			return false;
@@ -228,17 +285,8 @@ namespace GhostHordeAssets
 		}
 		else
 		{
-			const FString Base = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/");
-			Set->Idle = GhostCombatAssets::Locked(Base + TEXT("MM_Idle"));
-			if (!Set->Idle) return false;
-			Set->Walk.Reset();
-			Set->Run.Reset();
-			for (const TCHAR* Dir : {TEXT("Fwd"), TEXT("Fwd_Right"), TEXT("Right"), TEXT("Bwd_Right"),
-				TEXT("Bwd"), TEXT("Bwd_Left"), TEXT("Left"), TEXT("Fwd_Left")})
-			{
-				Set->Walk.Add(GhostCombatAssets::Locked(Base + TEXT("Walk/MF_Unarmed_Walk_") + Dir));
-				Set->Run.Add(GhostCombatAssets::Locked(Base + TEXT("Jog/MF_Unarmed_Jog_") + Dir));
-			}
+			bool bDirty = false;
+			if (!InstallBoxerStance(*Set, bDirty)) return false;
 			auto& Lunge = Set->Moves.Add_GetRef(*Punch);
 			Lunge.ID = TEXT("Enemy.Lunge");
 			Lunge.Distance = 190.f;
