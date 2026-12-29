@@ -210,7 +210,7 @@ void UGhostClashFeedbackComponent::DrawGuards(GhostSlash::FBatch& Ink,GhostSlash
 		const FVector Y = ToView.Cross(X);
 		const FVector P = B.Center+ToView*4;
 		const float Flash = 1.f-FMath::SmoothStep(.018f,bParry ? .119f : .079f,Age);
-		const float R = bParry ? 123.f : bBreak ? 58.f : B.bHeavy ? 46.f : 29.f;
+		const float R = bParry ? (B.bIntermediate ? 38.f : 123.f) : bBreak ? 58.f : B.bHeavy ? 46.f : 29.f;
 		const FLinearColor Color = bParry ? Gold : bBreak ? Fracture : Silver;
 		if (Flash > 0.f)
 		{
@@ -218,16 +218,16 @@ void UGhostClashFeedbackComponent::DrawGuards(GhostSlash::FBatch& Ink,GhostSlash
 			Light.Star(P,X*R,Y*(R*.074),bBreak ? Color : FLinearColor::White,Flash);
 			Light.Star(P,Y*R*.68,X*(R*.044),Color,Flash);
 		}
-		if (bParry)
+		if (bParry && !B.bIntermediate)
 		{
 			const FVector Plane = B.Normal.Dot(ToView)<0 ? -B.Normal : B.Normal;
 			const FVector N = (Plane+ToView*.48).GetSafeNormal();
 			const FVector Across = N.Cross(Up).GetSafeNormal(UE_SMALL_NUMBER,Right);
 			Pulse(Light,Prism,P,Across,N.Cross(Across),Age,Profile->RingRadius);
 		}
-		if (!bBreak && B.Outcome != Outcome::None) Signature(Ink,Light,B.Style,P,X,Y,Age,bParry);
+		if (!bBreak && !B.bIntermediate && B.Outcome != Outcome::None) Signature(Ink,Light,B.Style,P,X,Y,Age,bParry);
 		Spray(Ink,Light,P,X,ToView,B.Style,B.Outcome,B.bHeavy,Age,B.Seed,
 			FMath::RoundToInt(B.Sparks*GhostFeedback::ParticleScale()));
-		Light.SparkGain(First,bBreak ? 12.f : bParry ? 8.5f : B.bHeavy ? 4.f : 2.85f);
+		Light.SparkGain(First,bBreak ? 12.f : B.bIntermediate ? 3.1f : bParry ? 8.5f : B.bHeavy ? 4.f : 2.85f);
 	}
 }

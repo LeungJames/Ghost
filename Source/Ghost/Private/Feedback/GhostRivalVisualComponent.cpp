@@ -169,6 +169,7 @@ void UGhostRivalVisualComponent::StartMove(FName ID)
 	EndOpening();
 	LastWindow = INDEX_NONE;
 	bChimed = false;
+	AnnouncedCut = INDEX_NONE;
 	++StrokeID;
 }
 
@@ -257,6 +258,21 @@ void UGhostRivalVisualComponent::TickComponent(float Delta, ELevelTick Type, FAc
 			if (!bQuick) Accent(GhostRivalArt::Ring,At,.22f,.84f);
 		}
 		Grip(bReady);
+		if (Move && !Combat.IsFrozen())
+		{
+			for (int32 I=AnnouncedCut+1; I<Move->Hits.Num(); ++I)
+			{
+				const auto& Hit = Move->Hits[I];
+				const bool bTail = Hit.IsDecisive() && Hit.Threat == EGhostThreatType::Normal;
+				if (Combat.GetFrame() < Hit.Start-(bTail ? 13 : 4)) break;
+				AnnouncedCut = I;
+				if (Hit.Cut == EGhostCutRole::Normal) continue;
+				const FVector P = Rival->GetMesh()->GetSocketLocation(TEXT("hand_r"));
+				if (bTail) Accent(GhostRivalArt::Ring,P,.47f,Hit.Cut == EGhostCutRole::HeavyFinisher ? .81f : 1.19f);
+				else if (Hit.IsSwordWave()) Accent(GhostRivalArt::Unsheathe,P,.52f,Hit.Cut == EGhostCutRole::Wave ? 1.14f : .75f);
+				else if (I && Hit.IsFlurryCut()) Accent(GhostRivalArt::Unsheathe,P,.18f,I%2 ? 1.32f : 1.14f);
+			}
+		}
 	}
 	if (Surface)
 	{

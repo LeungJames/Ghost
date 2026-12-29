@@ -69,6 +69,7 @@ private:
 	uint32 StrokeID = 0;
 	int32 LastWindow = INDEX_NONE;
 	bool bChimed = false;
+	int32 AnnouncedCut = INDEX_NONE;
 	void Grip(bool bDraw);
 	void EndOpening();
 	void Accent(int32 Index, FVector At, float Level, float Pitch);

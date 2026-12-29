@@ -52,6 +52,7 @@ private:
 		int32 Seed, Sparks;
 		float Slide = 0.f;
 		bool bHeavy, bGrounded, bShatter, bBraced = false;
+		bool bIntermediate = false;
 	};
 	TArray<FGuardBurst> Bursts;
 	TWeakObjectPtr<UGhostGuardComponent> Guard;

@@ -79,7 +79,7 @@ void UGhostRivalVisualComponent::SampleBlade(float Delta)
 		for (int32 I=0; I<Move->Hits.Num(); ++I)
 		{
 			const auto& H = Move->Hits[I];
-			if (H.Shape==EGhostHitShape::Blade && Key>=H.Start-3 && Key<=H.End+2) Index = I;
+			if ((H.Shape==EGhostHitShape::Blade || H.IsSwordWave()) && Key>=H.Start-3 && Key<=H.End+2) Index = I;
 		}
 	}
 	if (Index!=LastWindow)
@@ -143,6 +143,24 @@ void UGhostRivalVisualComponent::DrawArc()
 			const float A = bGuard || IsDrawing() || LastWindow>=0 ? .69f : .105f;
 			Line(Light,Root,Tip,View.Vector(),1.45f,Silver,A);
 			if (bGuard || IsDrawing()) Light.Star(Tip,Up*10,Right*6,Pearl,.82f);
+			// The closing glint travels down the actual edge. Do not tint a
+			// red or blue defense cue, or reveal a feint as a final attack.
+			const auto* Move = Set.Find(Rival->Combat->CurrentMove());
+			if (Move && !Move->Hits.IsEmpty())
+			{
+				const auto& Tail = Move->Hits.Last();
+				const float Lead = Tail.Start - Rival->Combat->GetFrame();
+				if (Tail.IsDecisive() && Tail.Threat == EGhostThreatType::Normal && Lead>=0.f && Lead<14.f)
+				{
+					const float Phase = 1.f-Lead/14.f;
+					const FLinearColor Gold(1.f,.67f,.22f);
+					const FVector At = FMath::Lerp(Root,Tip,Phase);
+					const float Flash = FMath::Sin(PI*Phase);
+					Line(Light,Root,At,View.Vector(),3.f,Gold,Flash);
+					Light.Star(At,Right*39.,Up*2.,Gold,Flash);
+					Light.Star(At,Up*18.,Right*3.,Pearl,Flash);
+				}
+			}
 		}
 	}
 	for (int32 I=0; I<Trail.Num(); ++I)

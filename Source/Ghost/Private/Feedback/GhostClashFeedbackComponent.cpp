@@ -280,6 +280,7 @@ void UGhostClashFeedbackComponent::EmitSparks(const FGhostHitContext& Contact, E
 	B.Outcome = Defense ? Defense->Outcome : EGhostGuardOutcome::None;
 	B.Style = Style;
 	B.bHeavy = bHeavy;
+	B.bIntermediate = Defense && Defense->bIntermediate;
 	B.Center = Contact.ImpactPoint;
 	B.Sparks = FMath::Clamp(Count,0,64);
 	B.Seed = int32(GFrameCounter & 0xffff) * 31 + Bursts.Num();
