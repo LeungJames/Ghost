@@ -43,6 +43,8 @@ public:
 	uint32 StanceSerial() const { return StanceId; }
 	bool IsSliding() const { return !Recoil.IsNearlyZero(); }
 	bool IsBraced() const { return bBraced; }
+	/** Spend posture without authorizing a riposte. Returns true on a new break. */
+	bool Strain(float Amount, FVector Away);
 	void Expose(float Seconds);
 	void Reset();
 	/** Player input: raise the stance. The parry edge itself lives on the combat component. */
@@ -73,7 +75,6 @@ private:
 	void EndBreakPose();
 	void Present(FGhostGuardResult& Result, const FGhostHitWindow& Hit, FVector Toward);
 	bool Faces(FVector Toward) const;
-	void Absorb(float Amount, bool bLeft);
 	void Raise();
 	void Lower(bool bKeepButton = false);
 };

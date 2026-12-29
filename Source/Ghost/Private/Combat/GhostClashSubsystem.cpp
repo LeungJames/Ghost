@@ -210,6 +210,7 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 void UGhostCombatComponent::ClearCounter()
 {
 	CounterRemaining = 0.f;
+	CounterTarget.Reset();
 	bCounterLeft = false;
 }
 
@@ -231,6 +232,8 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	const double Side = (Point - Character->GetActorLocation()).Dot(Right);
 	bCounterLeft = FMath::Abs(Side) > 5. ? Side < 0. : Contact.SlashDirection.Dot(Right) > 0.;
 	CounterRemaining = Settings.CounterSeconds;
+	CounterTarget = Enemy.Character;
+	CounterReset = Enemy.ResetSerial;
 	const bool bHadArmor = Enemy.Poise && !Enemy.Poise->IsBroken();
 	if (bBlue) Enemy.DefeatThreat();
 	else if (Enemy.UsesMeleePoise())

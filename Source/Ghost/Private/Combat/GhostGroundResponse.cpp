@@ -125,6 +125,36 @@ void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWin
 	SlideOnGround(Away,Hit.Reaction);
 }
 
+float UGhostCombatComponent::BeginRecoil(FVector Away, float Distance, float Seconds)
+{
+	StopStep();
+	LastPush = 0.f;
+	if (!Movement->IsMovingOnGround() || Distance <= 0.f || Seconds <= 0.f) return 0.f;
+	Movement->StopMovementImmediately();
+	Away = Away.GetSafeNormal2D(UE_SMALL_NUMBER,-Character->GetActorForwardVector());
+
+	// The capsule sweep stops a slide at a wall. Probe the floor along the
+	// route too so the override cannot send a staggered fighter off a ledge.
+	const FVector Start = Character->GetActorLocation();
+	const FVector Down = FVector::UpVector * (Character->GetSimpleCollisionHalfHeight() + 36.f);
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostRecoilFloor), false, Character);
+	FGhostReactionSettings Slide;
+	Slide.PushSeconds = Seconds;
+	Slide.PushDistance = 0.f;
+	const int32 Steps = FMath::CeilToInt(Distance / 12.f);
+	for (int32 Index = 1; Index <= Steps; ++Index)
+	{
+		const float Travel = Distance * Index / Steps;
+		const FVector At = Start + Away * Travel;
+		FHitResult Ground;
+		if (!GetWorld()->LineTraceSingleByChannel(Ground, At, At-Down, ECC_Visibility, Query) ||
+			!Movement->IsWalkable(Ground)) break;
+		Slide.PushDistance = Travel;
+	}
+	SlideOnGround(Away, Slide);
+	return LastPush;
+}
+
 void UGhostCombatComponent::SlideOnGround(FVector Away, const FGhostReactionSettings& Slide)
 {
 	if (!Movement->IsMovingOnGround() || Slide.PushDistance <= 0.f || Slide.PushSeconds <= 0.f) return;

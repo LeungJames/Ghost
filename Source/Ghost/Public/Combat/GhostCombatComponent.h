@@ -79,6 +79,7 @@ public:
 	void SetMeleePoiseEnabled(bool bEnabled);
 	bool UsesMeleePoise() const { return MeleePoise && Poise == MeleePoise; }
 	bool IsMeleeBroken() const;
+	bool IsDefenseBroken() const;
 	float EnemyPoiseRatio() const;
 	float PressureLeft() const;
 	bool HasAttackArmor() const;
@@ -226,6 +227,8 @@ private:
 	bool bOrbitDiveTarget = false;
 	bool bCounterLeft = false, bCounterDive = false;
 	float CounterRemaining = 0.f;
+	TWeakObjectPtr<ACharacter> CounterTarget;
+	uint32 CounterReset = 0;
 	// A physical button edge lives independently of queued combo commands.
 	double GuardPressedAt = -1.;
 	uint64 GuardInputFrame = MAX_uint64;
@@ -290,12 +293,13 @@ private:
 		ACharacter* ForcedTarget = nullptr, bool bSwapEntry = false, UAnimSequence* ReactionClip = nullptr);
 	void BeginStep(const FGhostMoveDefinition& Move);
 	void StopStep();
+	float BeginRecoil(FVector Away, float Distance, float Seconds);
 	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact, FName Previous);
 	void SlideOnGround(FVector Away, const FGhostReactionSettings& Slide);
 	void PreparePursuit(ACharacter* Previous, float Pushed);
 	void UpdatePursuit();
 	bool ApplyHit(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, uint32 CastSerial = 0, bool bFirst = true, bool bSecondary = false, float Fraction = 1.f, struct FGhostGuardResult* GuardResult = nullptr);
-	bool ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source = nullptr);
+	bool ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source = nullptr, FVector Away = FVector::ZeroVector);
 	void PerfectClash(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, FVector Point);
 	void TickMove(float Delta);
 	void FinishMoveTick(float From);

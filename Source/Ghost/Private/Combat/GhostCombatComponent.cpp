@@ -111,6 +111,13 @@ void UGhostCombatComponent::SetMeleePoiseEnabled(bool bEnabled)
 
 float UGhostCombatComponent::EnemyPoiseRatio() const { return Poise ? Poise->GetRatio() : 1.f; }
 bool UGhostCombatComponent::IsMeleeBroken() const { return UsesMeleePoise() && Poise->IsBroken(); }
+bool UGhostCombatComponent::IsDefenseBroken() const
+{
+	if (UsesMeleePoise()) return IsMeleeBroken();
+	const auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>();
+	return Guard && Guard->IsBroken();
+}
+
 float UGhostCombatComponent::PressureLeft() const { return IsMeleeBroken() ? Poise->TimeLeft() : 0.f; }
 
 bool UGhostCombatComponent::HasAttackArmor() const
@@ -270,6 +277,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	const bool bAxePhase = Active && Active->AxeSlam != EGhostAxeSlam::None && Move->AxeSlam == Active->AxeSlam &&
 		(Kind == EGhostAction::DiveLoop || Kind == EGhostAction::DiveLand);
 	const bool bTransferBreak = bSwapEntry && !bCarriedBreak && CanBreakLink();
+	const bool bOpening = bLinkedInput && !bSwapEntry && ForcedTarget && Approach &&
+		Approach->OpeningTarget(*this,*Set,ID,ForcedTarget) == ForcedTarget;
 	const bool bKeepBreak = bTransferBreak || (bAxePhase && CanBreakLink());
 	const FName IncomingRoute = bSwapEntry && !bAxeStart ? ResolveSwapRoute(*Set, bAir) : NAME_None;
 	UAnimMontage* Preview = bSwapEntry ? Change.Preview.Get() : nullptr;
@@ -341,12 +350,13 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 			const float Gap = Character->GetSimpleCollisionRadius() + Target->GetSimpleCollisionRadius() + Move->ApproachGap;
 			Playing.Distance = FMath::Clamp(float(Character->GetHorizontalDistanceTo(Target.Get())) - Gap, 0.f, Playing.Distance);
 		}
-		if (Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
+		if (!bOpening && Pushed > 0.f) PreparePursuit(PreviousTarget.Get(), Pushed);
 		if (bShot) AttackDirection = Character->GetControlRotation().Vector().GetSafeNormal2D();
 		if (Target.IsValid()) AttackDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
 		if (AttackDirection.IsNearlyZero()) AttackDirection = Character->GetActorForwardVector();
 	}
-	if (Approach && Approach->Enabled() && Target.IsValid() && Set->ChaseGap > 0 && Move->WaveRange<=0.f && !bReaction && (Pushed <= 0 || bPursuing) &&
+	if (bOpening) Approach->TrackOpening(*this);
+	else if (Approach && Approach->Enabled() && Target.IsValid() && Set->ChaseGap > 0 && Move->WaveRange<=0.f && !bReaction && (Pushed <= 0 || bPursuing) &&
 		(Kind == EGhostAction::Rise || (bAim && !Move->Hits.IsEmpty() && !Move->Warp.bEnabled &&
 		Move->RetreatDistance <= 0 && Move->TravelDelay <= 0 && Move->Distance >= 0 && Move->Distance <= 130 &&
 		(Kind == EGhostAction::Strike || Kind == EGhostAction::Launcher || Kind == EGhostAction::AirStrike))))
@@ -492,7 +502,12 @@ void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 	}
 	if (!bChain && BladeHeat) BladeHeat->Close();
 	if (!bChain) GuardPressedAt = -1.;
-	if (!Active) return;
+	if (!Active)
+	{
+		// A player's broken stance can own root motion without a combat montage.
+		StopStep();
+		return;
+	}
 	if (Telegraph.IsValid()) Telegraph->Destroy();
 	Telegraph.Reset();
 	const FName ID = Active->ID;
@@ -750,7 +765,7 @@ void UGhostCombatComponent::Thaw()
 	Movement->SetComponentTickEnabled(bMovementWasEnabled);
 }
 
-bool UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source)
+bool UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit, ACharacter* Source, FVector Away)
 {
 	if (!Poise || !Poise->Apply(Hit)) return false;
 	InterruptMove();
@@ -759,6 +774,8 @@ bool UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit, ACharacter* S
 	if (UsesMeleePoise())
 	{
 		bTookOpeningHit = true;
+		if (Source) Away = Character->GetActorLocation() - Source->GetActorLocation();
+		BeginRecoil(Away, 80.f, .23f);
 		if (Source && Source->IsPlayerControlled())
 			if (auto* Hero = Source->FindComponentByClass<UGhostCombatComponent>()) Hero->GrantBreakLink(Character);
 		if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
@@ -814,7 +831,8 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		const bool bWasBroken = Poise->IsBroken();
 		if (bWasBroken && bMelee && !bDetached) Poise->RefreshPressure();
 		const bool bNewBreak = !bWasBroken && !Poise->IsRecovering() &&
-			ApplyPoise(Cost, bMelee && !bDetached ? Cast<ACharacter>(Attacker) : nullptr);
+			ApplyPoise(Cost, bMelee && !bDetached ? Cast<ACharacter>(Attacker) : nullptr,
+				Attacker ? Character->GetActorLocation()-Attacker->GetActorLocation() : FVector::ZeroVector);
 		// Initial break consumes this reaction. Keep the target nearby even on a combo finisher.
 		if (bOpening && !bWasBroken && !bNewBreak && !Poise->IsRecovering())
 		{
@@ -844,7 +862,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		}
 		// A spent opening or the initial poise break can skip ResolveReaction.
 		// Displace a secondary directly, without adding another stagger or hit.
-		if (Hit.bMeleeImpact && Hit.Reaction.PushDistance > 0.f && LastPush <= 0.f && Attacker && !ResistsControl())
+		if (!bNewBreak && Hit.bMeleeImpact && Hit.Reaction.PushDistance > 0.f && LastPush <= 0.f && Attacker && !ResistsControl())
 			SlideOnGround((Character->GetActorLocation()-Attacker->GetActorLocation()).GetSafeNormal2D(), Hit.Reaction);
 		OnReceivedHit.Broadcast(Attacker,DamageTaken);
 		return true;
@@ -881,6 +899,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		if (Guard->IsBroken())
 		{
 			const bool bAttackingPlayer = Character->IsPlayerControlled();
+			if (bAttackingPlayer && !CastSerial && !bSecondary) GrantBreakLink(Victim->Character);
 			if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
 				Time->Shatter(bAttackingPlayer ? *this : *Victim);
 			if (bAttackingPlayer)

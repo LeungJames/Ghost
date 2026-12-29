@@ -29,6 +29,7 @@ void UGhostGuardComponent::Reset()
 	EndBreakPose();
 	++StanceId;
 	SlideBudget = 0.f;
+	bBraced = false;
 	LastBlock = -1.;
 	Posture = 100.f;
 	bBroken = false;
@@ -124,15 +125,12 @@ void UGhostGuardComponent::ResumeAfterParry()
 	if (Combat->Character && Combat->Character->IsPlayerControlled() && !Combat->IsBusy()) Raise();
 }
 
-void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
+bool UGhostGuardComponent::Strain(float Amount, FVector Away)
 {
+	if (bBroken || !Combat) return false;
 	PressuredAt = GetWorld()->GetTimeSeconds();
 	Posture = FMath::Max(0.f,Posture-Amount);
-	if (Posture > 0.f)
-	{
-		OnBlocked.Broadcast(bLeft);
-		return;
-	}
+	if (Posture > 0.f) return false;
 	bBroken = true;
 	VulnerableUntil = GetWorld()->GetTimeSeconds()+BreakSeconds;
 	Lower();
@@ -146,7 +144,10 @@ void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
 		if (bBreakDrawn) Combat->SetDrawn(true);
 	}
 	if (!bPlayer && !BreakMove.IsNone()) Combat->TryStartMove(BreakMove);
+	const float Distance = bPlayer ? 110.f : 100.f;
+	bBraced = Combat->BeginRecoil(Away, Distance, bPlayer ? .27f : .26f) < Distance * .75f;
 	OnBroken.Broadcast();
+	return true;
 }
 
 void UGhostGuardComponent::Present(FGhostGuardResult& Result, const FGhostHitWindow& Hit, FVector Toward)
@@ -210,7 +211,7 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 	if (Hit.GuardCostOverride >= 0.f) Cost = Hit.GuardCostOverride;
 	const bool bLeft = (Contact.ImpactPoint-GetOwner()->GetActorLocation()).Dot(GetOwner()->GetActorRightVector()) < 0.;
 	const float Before = Posture;
-	Absorb(Cost,bLeft);
+	if (!Strain(Cost, -Toward)) OnBlocked.Broadcast(bLeft);
 	if (bPlayer)
 	{
 		FGhostGuardResult Result;

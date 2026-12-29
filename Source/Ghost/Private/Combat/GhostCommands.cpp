@@ -106,7 +106,7 @@ void UGhostCombatComponent::GrantBreakLink(ACharacter* Broken)
 	if (!Character || !Character->IsPlayerControlled() || IsStunned() || (!Active && !CanCounter()) ||
 		!IsValid(Broken) || Broken == Character || (Approach && Approach->Running())) return;
 	const auto* Victim = Broken->FindComponentByClass<UGhostCombatComponent>();
-	if (!Victim || !Victim->IsMeleeBroken() || !Victim->Health || Victim->Health->IsDead()) return;
+	if (!Victim || !Victim->IsDefenseBroken() || !Victim->Health || Victim->Health->IsDead()) return;
 	// An area strike has a single follow-up. Prefer the intended target over a
 	// bystander and never accumulate several cancels from the same swing.
 	const auto* Lock = Targeting ? Targeting->GetLockedTarget() : nullptr;
@@ -125,7 +125,7 @@ bool UGhostCombatComponent::CanBreakLink() const
 	if (Lock && Lock != Broken) return false;
 	const auto* Victim = Broken->FindComponentByClass<UGhostCombatComponent>();
 	return Victim && Victim->ResetSerial == BreakLinkReset && Victim->Health && !Victim->Health->IsDead() &&
-		Victim->IsMeleeBroken() && !UGhostExecutionComponent::Protected(Broken);
+		Victim->IsDefenseBroken() && !UGhostExecutionComponent::Protected(Broken);
 }
 
 void UGhostCombatComponent::ClearBreakLink()
@@ -627,10 +627,13 @@ bool UGhostCombatComponent::Consume(float From)
 	const FVector Origin = Pending.PressLocation;
 	const bool bCounter = Pending.Technique == T::Counter;
 	const bool bRunIn = Pending.GuardExit.IsNone() && (Pending.Input == C::Launch || Pending.Input == C::Light) && Pending.Technique == T::Normal;
+	ACharacter* Opening = Approach && !bAir && (bCounter || (Pending.Technique == T::Normal &&
+		(Pending.Input == C::Light || (Broken && Pending.Input == C::Launch))))
+		? Approach->OpeningTarget(*this,*Set,Next,Broken) : nullptr;
 	TraceInput(TEXT("consume"),Pending.Input,Pending.bAutomatic,Next);
 	Pending = {};
-	if (bRunIn && Approach && Approach->Begin(*this,*Set,Next,Broken)) return true;
-	if (!StartMove(Set, Next, bCounter, true, Broken)) return false;
+	if (!Opening && bRunIn && Approach && Approach->Begin(*this,*Set,Next,Broken)) return true;
+	if (!StartMove(Set, Next, bCounter, true, Opening ? Opening : Broken)) return false;
 	if (bLock)
 		if (auto* Blades = Character->FindComponentByClass<UGhostOrbitBladeComponent>())
 			Blades->LockReturn(Origin);

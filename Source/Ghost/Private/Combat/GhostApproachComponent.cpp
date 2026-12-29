@@ -79,7 +79,7 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	const uint32 ResetAtGrant = C.BreakLinkReset;
 	C.FinishMove(false);
 	bPursueBreak = Broken != nullptr;
-	BreakReset = ResetAtGrant;
+	FocusReset = ResetAtGrant;
 	C.Equipment->Present(&Set);
 	C.Target = Focus = Target;
 	C.Movement->Velocity.X = C.Movement->Velocity.Y = 0;
@@ -148,7 +148,7 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	if (bPursueBreak)
 	{
 		const auto* Victim = Enemy ? Enemy->FindComponentByClass<UGhostCombatComponent>() : nullptr;
-		if (!Victim || Victim->ResetSerial != BreakReset || !Victim->IsMeleeBroken())
+		if (!Victim || Victim->ResetSerial != FocusReset || !Victim->IsDefenseBroken())
 		{
 			Cancel();
 			return;
@@ -193,9 +193,66 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 
 }
 
+namespace GhostApproach
+{
+	// The authored step and its extension share one budget. A warped strike
+	// also has a fallback dash, but only one of the two can contribute.
+	static float OpeningBudget(const UGhostMoveSetDataAsset& Set, const FGhostMoveDefinition& Move)
+	{
+		const float Extra = Set.GroundLight == TEXT("Fist.JabL") ? 145.f :
+			Set.GroundLight == TEXT("Axe.Light1") ? 105.f : 110.f;
+		return Extra + (Move.Warp.bEnabled ? Move.Warp.MaxDistance : Move.Distance);
+	}
+}
+
+ACharacter* UGhostApproachComponent::OpeningTarget(const UGhostCombatComponent& C, const UGhostMoveSetDataAsset& Set,
+	FName Move, ACharacter* Candidate) const
+{
+	if (!Enabled() || !C.Targeting || Set.ChaseGap < 0.f || !C.Movement->IsMovingOnGround()) return nullptr;
+	if (!Candidate && C.CanCounter()) Candidate = C.CounterTarget.Get();
+	if (!IsValid(Candidate) || UGhostExecutionComponent::Protected(Candidate)) return nullptr;
+	const auto* Victim = Candidate->FindComponentByClass<UGhostCombatComponent>();
+	if (!Victim || !Victim->Health || Victim->Health->IsDead() || !Victim->Movement->IsMovingOnGround()) return nullptr;
+	const bool bParried = C.CanCounter() && C.CounterTarget.Get() == Candidate && C.CounterReset == Victim->ResetSerial;
+	const bool bBroken = C.BreakLinkTarget.Get() == Candidate && C.CanBreakLink();
+	if (!bParried && !bBroken) return nullptr;
+	if (auto* Lock = C.Targeting->GetLockedTarget(); Lock && Lock != Candidate) return nullptr;
+
+	const auto* Def = Set.Find(Move);
+	if (!Def || Def->bAir || Def->Hits.IsEmpty() || Def->RetreatDistance > 0.f || Def->TravelDelay > 0.f ||
+		Def->Distance < 0.f || Def->WaveRange > 0.f) return nullptr;
+	const auto* Skill = bParried ? Set.FindSkill(EGhostTechnique::Counter, EGhostCommand::Heavy, false) : nullptr;
+	const bool bCounter = Skill && (Skill->Move == Move || Skill->Alternate == Move);
+	if (!bCounter && !Def->GroundBeat && Move != Set.GroundLight && !(bBroken && Move == Set.Launcher)) return nullptr;
+
+	// Leave distant light/launcher openers on the original run-in path.
+	const float Gap = C.Character->GetHorizontalDistanceTo(Candidate) - C.Character->GetSimpleCollisionRadius()
+		- Candidate->GetSimpleCollisionRadius() - Set.ChaseGap;
+	if (!bCounter && Gap > GhostApproach::OpeningBudget(Set, *Def)) return nullptr;
+	return Candidate;
+}
+
+void UGhostApproachComponent::TrackOpening(UGhostCombatComponent& C)
+{
+	// Use the in-place copy of this strike so no root motion, warp or pushed
+	// distance can run concurrently with the contact-bound capsule correction.
+	Track(GhostApproach::OpeningBudget(*C.ActiveSet, C.Playing));
+	C.Playing.Distance = 0.f;
+	C.Playing.Warp.bEnabled = false;
+	Focus = C.Target;
+	bFollowOpening = true;
+	bLocked = C.Targeting->GetLockedTarget() != nullptr;
+	FocusReset = Focus == C.BreakLinkTarget ? C.BreakLinkReset : C.CounterReset;
+}
+
 void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)
 {
-	if (Correction <= 0.f || !C.Active || !C.Target.IsValid() || !GhostAutoApproach.GetValueOnGameThread()) return;
+	if (Correction <= 0.f || !C.Active) return;
+	if (!C.Target.IsValid() || !Enabled())
+	{
+		Track(0.f);
+		return;
+	}
 	const auto& M = *C.Active;
 	const bool bRising = M.Action == EGhostAction::Rise;
 	const float Time = bRising ? .14f-(C.Frame-M.StartFrame)/(M.FPS()*M.Rate) :
@@ -206,18 +263,36 @@ void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)
 	const FVector Offset = Enemy->GetActorLocation() - Hero->GetActorLocation();
 	const FVector Dir = Offset.GetSafeNormal2D();
 	auto* Lock = C.Targeting->GetLockedTarget();
-	if (Time<-.001f || !HP || HP->IsDead() || (Lock && Lock!=Enemy) ||
+	// A short counter may cross the first contact key in one simulation tick.
+	const bool bContactTick = bFollowOpening && C.SampleStart < M.Hits[0].Start && C.Frame >= M.Hits[0].Start;
+	if ((Time<-.001f && !bContactTick) || !HP || HP->IsDead() || (Lock && Lock!=Enemy) ||
 		Hero->GetCombatDirection().Dot(Dir)<-.25 || Dir.Dot(Hero->GetActorForwardVector())<.15)
 	{
-		Correction = 0;
+		Track(0.f);
 		return;
+	}
+	if (bFollowOpening)
+	{
+		const auto* Victim = Enemy->FindComponentByClass<UGhostCombatComponent>();
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostOpening), false, Hero);
+		Query.AddIgnoredActor(Enemy);
+		if (Enemy != Focus.Get() || !Victim || Victim->ResetSerial != FocusReset || (bLocked && !Lock) ||
+			!C.Movement->IsMovingOnGround() || !Victim->Movement->IsMovingOnGround() ||
+			UGhostExecutionComponent::Protected(Enemy) || GetWorld()->LineTraceTestByChannel(
+				Hero->GetActorLocation(), Enemy->GetActorLocation(), ECC_Visibility, Query))
+		{
+			Track(0.f);
+			return;
+		}
 	}
 	const float Gap = Offset.Size2D()-Hero->GetSimpleCollisionRadius()-Enemy->GetSimpleCollisionRadius()-C.ActiveSet->ChaseGap;
 	const float Alpha = FMath::Clamp(Delta/FMath::Max(.001f,Time),0.f,1.f);
 	const float Advance = FMath::Clamp(Gap*Alpha,0.f,Correction);
 	C.AttackDirection = Dir;
 	const float Shoulder = M.ID == TEXT("Fist.JabL") ? -1.f : M.ID == TEXT("Fist.Hook") ? 1.f : .0f;
-	const FVector Step = (Dir + FVector::CrossProduct(FVector::UpVector,Dir)*Shoulder*.085)*Advance;
-	if (Advance > .01f && !SafeStep(*Hero,Step,!M.bAir)) Correction = 0;
+	const FVector Heading = Dir + FVector::CrossProduct(FVector::UpVector,Dir)*Shoulder*.085;
+	const FVector Step = (bFollowOpening ? Heading.GetSafeNormal2D() : Heading)*Advance;
+	if (Advance > .01f && !SafeStep(*Hero,Step,!M.bAir)) Track(0.f);
+	else if (bContactTick) Track(0.f);
 	else Correction -= Advance;
 }
