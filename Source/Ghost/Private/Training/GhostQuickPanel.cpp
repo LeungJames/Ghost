@@ -273,4 +273,3 @@ void UGhostLabPanel::PaintQuick(UCanvas& Canvas) const
 	Key(231,TEXT("X"),TEXT("默认"),Ice);
 	Key(327,bGamepad ? TEXT("Y") : TEXT("R"),TEXT("重置"),C(1.f,.72f,.32f));
 }
-

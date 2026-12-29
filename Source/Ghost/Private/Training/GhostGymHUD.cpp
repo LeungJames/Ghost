@@ -16,6 +16,7 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "Training/GhostGymGameMode.h"
 #include "Training/GhostLabPanel.h"
+#include "Training/GhostQuickTraining.h"
 #include "Training/GhostTrainingComponent.h"
 #include "Characters/GhostRivalCharacter.h"
 #include "Combat/GhostGuardComponent.h"
@@ -34,6 +35,25 @@
 namespace GhostHUD
 {
 	struct FHint { const TCHAR* Keys; const TCHAR* Action; };
+
+	static const TCHAR* DuelStatus(const FGhostQuickTrainingSettings* Settings, const TCHAR* Fallback)
+	{
+		if (Settings)
+			switch (Settings->Behavior)
+			{
+			case EGhostBehavior::Dummy: return TEXT("TRAINING DUMMY");
+			case EGhostBehavior::Defense: return TEXT("DEFENSE ONLY");
+			case EGhostBehavior::Offense: return TEXT("OFFENSE ONLY");
+			case EGhostBehavior::Fixed: return TEXT("FIXED ATTACK");
+			default: break;
+			}
+		return Fallback;
+	}
+
+	static FString HealthValue(const UGhostHealthComponent& Stats, bool bInfinite)
+	{
+		return FString::Printf(TEXT("%.0f / %.0f%s"),Stats.Health,Stats.MaxHealth,bInfinite ? TEXT("   ∞") : TEXT(""));
+	}
 
 	struct FMeleeMeter
 	{
@@ -80,6 +100,7 @@ namespace GhostHUD
 		const bool bAir = Movement && (Movement->IsFalling() || Movement->IsFlying());
 		const auto* Team = Player.FindComponentByClass<UGhostPartyComponent>();
 		const bool bCasting = Team && Team->IsMage();
+		const bool bQuick = GhostQuick::Active(Player.GetWorld()) != nullptr;
 		return {
 			{ TEXT("LMB / X"), LightHint(Player, bAir) },
 			{ TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy") },
@@ -92,7 +113,7 @@ namespace GhostHUD
 			{ TEXT("WHEEL / D-PAD"), TEXT("Swap") },
 			{ TEXT("MMB / RS"), TEXT("Lock") },
 			{ TEXT("T / VIEW"), TEXT("Toggle AI") },
-			{ TEXT("R / MENU"), TEXT("Reset") }
+			bQuick ? FHint{ TEXT("P / START"), TEXT("Training") } : FHint{ TEXT("R / MENU"), TEXT("Reset") }
 		};
 	}
 }
@@ -100,6 +121,17 @@ namespace GhostHUD
 void AGhostGymHUD::CycleMode(int32 Direction)
 {
 	Mode = EMode((int32(Mode) + (Direction < 0 ? 2 : 1)) % 3);
+}
+
+void AGhostGymHUD::ToggleTrainingOverlay()
+{
+	if (Mode == EMode::Hidden)
+		CycleMode(LastVisibleMode == EMode::Full ? 1 : -1);
+	else
+	{
+		LastVisibleMode = Mode;
+		CycleMode(Mode == EMode::Full ? -1 : 1);
+	}
 }
 
 void AGhostGymHUD::DrawLock(const APawn& Player, float Unit)
@@ -374,7 +406,7 @@ void AGhostGymHUD::DrawHUD()
 		return;
 	}
 
-	if (const auto* Lab = Player->FindComponentByClass<UGhostLabPanel>())
+	if (const auto* Lab = Player->FindComponentByClass<UGhostLabPanel>(); Lab && (Lab->Open() || Mode != EMode::Hidden))
 	{
 		Lab->Paint(*Canvas);
 		if (Lab->Open()) return;
@@ -402,6 +434,7 @@ void AGhostGymHUD::DrawHUD()
 		GetTextSize(Text, W, H, Font, FontScale);
 		DrawText(Text, Color, X * Unit - W * Align, Y * Unit - H * .5f, Font, FontScale);
 	};
+	const auto* Quick = GhostQuick::Active(GetWorld());
 	auto HealthBar = [&](const AActor* Fighter, const TCHAR* RoleText, FLinearColor Accent, bool bRight)
 	{
 		const auto* Stats = Fighter->FindComponentByClass<UGhostHealthComponent>();
@@ -414,7 +447,7 @@ void AGhostGymHUD::DrawHUD()
 		Rect(X, 24.f, 420.f, 52.f, Panel);
 		Rect(X + (bRight ? 416.f : 0.f), 24.f, 4.f, 52.f, Accent);
 		Label(RoleText, X + (bRight ? 404.f : 16.f), 41.f, Accent, bRight ? 1.f : 0.f);
-		const FString HealthText = FString::Printf(TEXT("%.0f / %.0f"), Stats->Health, Stats->MaxHealth);
+		const FString HealthText = GhostHUD::HealthValue(*Stats,Quick && Quick->bInfinite);
 		Label(HealthText, X + (bRight ? 16.f : 404.f), 41.f, FLinearColor::White, bRight ? 0.f : 1.f);
 		Rect(X + 16.f, 57.f, 388.f, 8.f, FLinearColor(.075f, .09f, .11f));
 		Rect(X + 16.f + (bRight ? 388.f * (1.f - Ratio) : 0.f), 57.f, 388.f * Ratio, 8.f, Accent);
@@ -445,9 +478,19 @@ void AGhostGymHUD::DrawHUD()
 		Rect(Width-48.f-388.f*Meter.Fill,69.f,388.f*Meter.Fill,3.f,Meter.Color);
 		Label(Meter.Label,Width-48.f,91.f,Meter.Color,1.f);
 	}
+	if (const auto* Rival = Cast<AGhostRivalCharacter>(Enemy); Rival && !bEnemyDown)
+	{
+		const auto* Guard = Rival->Guard.Get();
+		const float Fill = Guard->GetRatio()*388.f;
+		const FLinearColor Color = Guard->IsBroken() ? Coral : Guard->IsGuarding() ? FLinearColor::White : FLinearColor(.64f,.84f,1.f);
+		Rect(Width-436.f,69.f,388.f,3.f,FLinearColor(.1f,.11f,.14f));
+		Rect(Width-48.f-Fill,69.f,Fill,3.f,Color);
+		Label(Rival->IsSecondPhase() ? TEXT("PHASE II") : TEXT("PHASE I"),Width-48.f,91.f,Coral,1.f);
+		Label(Guard->IsBroken() ? TEXT("GUARD BREAK") : Guard->IsGuarding() ? TEXT("GUARDING") : TEXT("POSTURE"),Width-436.f,91.f,Color);
+	}
 	const TCHAR* Status = bPlayerDown || bEnemyDown ? TEXT("K.O.   /   RESETTING")
 		: Practice && Practice->IsActive() ? TEXT("COMBAT LAB")
-		: (Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING"));
+		: GhostHUD::DuelStatus(Quick, Enemy->IsPassive() ? TEXT("TRAINING DUMMY") : TEXT("SPARRING"));
 	Rect(Width * .5f - 102.f, 24.f, 204.f, 34.f, Panel);
 	Label(Status, Width * .5f, 41.f, FLinearColor::White, .5f);
 	if (!bFull) return;
@@ -673,6 +716,7 @@ void AGhostEclipseHUD::DrawHUD()
 	const float Y = bFull ? 48.f : 28.f;
 	const float Length = bFull ? 424.f : 326.f;
 	const float Thickness = bFull ? 7.f : 4.f;
+	const auto* Quick = GhostQuick::Active(GetWorld());
 	auto Bar = [&](const FMeter& Meter, const UGhostHealthComponent* Stats, bool bRight)
 	{
 		const float Outer = bRight ? Width - 44.f : 44.f;
@@ -685,7 +729,11 @@ void AGhostEclipseHUD::DrawHUD()
 		Rect(Left(Meter.Trail), Y, Length * Meter.Trail, Thickness, FLinearColor(1.f,.72f,.39f));
 		Rect(Left(Meter.Value), Y, Length * Meter.Value, Thickness, Color);
 		Rect(Left(Meter.Value), Y, Length * Meter.Value, 1.5f, Edge);
-		if (!bFull) return;
+		if (!bFull)
+		{
+			if (Quick && Quick->bInfinite) Label(TEXT("∞"), Outer + Sign*(Length + 15.f), Y + 2.f, 18.f, Edge, .5f);
+			return;
+		}
 
 		for (int32 I = 1; I < 4; ++I)
 		{
@@ -694,7 +742,7 @@ void AGhostEclipseHUD::DrawHUD()
 		Stroke(Outer, Y - 7.f, Outer + Sign * 7.f, Y - 22.f, Edge, 3.f);
 		Stroke(Outer + Sign * 6.f, Y - 7.f, Outer + Sign * 13.f, Y - 22.f, Color, 1.5f);
 		Label(bRight ? (Boss ? TEXT("WARDEN") : Rival ? TEXT("WANING MOON") : Enemy->IsA<AGhostRangedEnemyCharacter>() ? TEXT("PYROMANCER") : TEXT("BOXER")) : GhostHUD::WeaponLabel(*Player), Outer + Sign * 21.f, Y - 15.f, 18.f, White, bRight ? 1.f : 0.f);
-		Label(FString::Printf(TEXT("%.0f / %.0f"), Stats->Health, Stats->MaxHealth),
+		Label(GhostHUD::HealthValue(*Stats,Quick && Quick->bInfinite),
 			Outer + Length * Sign, Y - 14.f, 15.f, Edge, bRight ? 0.f : 1.f);
 	};
 	Bar(PlayerMeter, Health, false);
@@ -768,7 +816,7 @@ void AGhostEclipseHUD::DrawHUD()
 	const auto* Practice = Player->FindComponentByClass<UGhostTrainingComponent>();
 	const TCHAR* Status = Gym->BetweenWaves() ? TEXT("NEXT WAVE") : bDown ? TEXT("K.O.   /   RESETTING")
 		: Practice && Practice->IsActive() ? TEXT("COMBAT LAB")
-		: Gym->IsPassive() ? TEXT("TRAINING DUMMY") : Gym->IsHorde() ? TEXT("HORDE") : (Boss || Rival) ? TEXT("DUEL") : TEXT("SPARRING");
+		: GhostHUD::DuelStatus(Quick, Gym->IsPassive() ? TEXT("TRAINING DUMMY") : Gym->IsHorde() ? TEXT("HORDE") : (Boss || Rival) ? TEXT("DUEL") : TEXT("SPARRING"));
 	const float SY = bFull ? 40.f : 30.f;
 	Label(Status, Center, SY, bFull ? 16.f : 14.f, bDown ? Rose : White, .5f);
 	if (!bFull || (Practice && Practice->IsDrilling())) return;

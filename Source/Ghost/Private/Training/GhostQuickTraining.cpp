@@ -1,17 +1,18 @@
 #include "Training/GhostQuickTraining.h"
 
 #include "Training/GhostTrainingComponent.h"
+#include "AI/GhostMeleeCombo.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 
 TConstArrayView<FGhostPattern> GhostQuick::Patterns(EGhostPartner Partner)
 {
 	static const FGhostPattern Boxer[] = {
-		{ TEXT("Enemy.Fast1"), TEXT("单次直拳") },
-		{ TEXT("Enemy.Fast1"), TEXT("左右二连拳") },
-		{ TEXT("Enemy.Fast1"), TEXT("快速三连拳") },
-		{ TEXT("Enemy.Fast1"), TEXT("延迟重拳三连") },
-		{ TEXT("Enemy.Fast1"), TEXT("连续追击拳") }
+		{ GhostMelee::Fast1, TEXT("单次直拳") },
+		{ GhostMelee::Fast1, TEXT("左右二连拳"), false, {GhostMelee::Fast2} },
+		{ GhostMelee::Fast1, TEXT("快速三连拳"), false, {GhostMelee::Fast2, GhostMelee::FinishFast} },
+		{ GhostMelee::Fast1, TEXT("延迟重拳三连"), false, {GhostMelee::Fast2, GhostMelee::FinishSlow} },
+		{ GhostMelee::Fast1, TEXT("连续追击拳"), false, {GhostMelee::Fast2, GhostMelee::Fast1, GhostMelee::FinishFast} }
 	};
 	static const FGhostPattern Moon[] = {
 		{ TEXT("Rival.Probe"), TEXT("探锋") },
@@ -61,6 +62,14 @@ FName FGhostQuickTrainingSettings::FixedMove() const
 {
 	const auto List = GhostQuick::Patterns(Partner);
 	return Behavior == EGhostBehavior::Fixed && List.IsValidIndex(Pattern) ? List[Pattern].Move : NAME_None;
+}
+
+FName FGhostQuickTrainingSettings::FixedPunch(int32 Completed) const
+{
+	const auto List = GhostQuick::Patterns(Partner);
+	if (Behavior != EGhostBehavior::Fixed || IsRival() || !List.IsValidIndex(Pattern)) return NAME_None;
+	const auto& Links = List[Pattern].FollowUps;
+	return Links.IsValidIndex(Completed-1) ? Links[Completed-1] : NAME_None;
 }
 
 const FGhostQuickTrainingSettings* GhostQuick::Active(const UWorld* World)

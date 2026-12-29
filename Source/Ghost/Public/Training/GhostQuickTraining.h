@@ -12,6 +12,7 @@ struct FGhostPattern
 	FName Move;
 	const TCHAR* Label;
 	bool bLate = false;
+	TArray<FName> FollowUps = {};
 };
 
 /** Per-world practice choices. The panel edits a copy until the user applies it. */
@@ -33,6 +34,7 @@ struct GHOST_API FGhostQuickTrainingSettings
 	float RecoveryScale() const;
 	float GuardWeight() const;
 	FName FixedMove() const;
+	FName FixedPunch(int32 Completed) const;
 };
 
 namespace GhostQuick

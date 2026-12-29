@@ -169,11 +169,9 @@ bool AGhostEnemyCharacter::ContinueMeleeCombo()
 	{
 		// Fixed strings keep their exact order even after blocks and at low poise.
 		Choices.Reset();
-		const bool bPursuit = S->Pattern == 4;
-		if (S->Pattern >= 1 && Step <= (bPursuit ? 2 : 1) && Distance <= GhostMelee::JabReach)
-			Choices.Add(Step == 1 ? GhostMelee::Fast2 : GhostMelee::Fast1);
-		else if (S->Pattern >= 2 && Step == (bPursuit ? 3 : 2) && Distance <= GhostMelee::FinishReach)
-			Choices.Add(S->Pattern == 3 ? GhostMelee::FinishSlow : GhostMelee::FinishFast);
+		const FName Next = S->FixedPunch(Step);
+		const double Reach = GhostMelee::CanLink(Next) ? GhostMelee::JabReach : GhostMelee::FinishReach;
+		if (!Next.IsNone() && Distance <= Reach) Choices.Add(Next);
 	}
 	const auto* Set = Combat->CurrentSet();
 	Choices.RemoveAll([Set](FName ID)

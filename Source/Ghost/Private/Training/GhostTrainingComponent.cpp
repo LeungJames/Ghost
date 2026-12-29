@@ -141,8 +141,7 @@ bool UGhostTrainingComponent::ApplyQuick(FGhostQuickTrainingSettings Settings)
 	if (bReplace && !Gym->UseTrainingEnemy(Settings.IsRival() ? AGhostRivalCharacter::StaticClass() : nullptr))
 		return false;
 	const bool bMode = Quick.Behavior != Settings.Behavior;
-	if (!bRestart && (bMode || Quick.FixedMove() != Settings.FixedMove() ||
-		(Settings.Behavior == EGhostBehavior::Fixed && Quick.Pattern != Settings.Pattern)))
+	if (!bRestart && (bMode || (Settings.Behavior == EGhostBehavior::Fixed && Quick.Pattern != Settings.Pattern)))
 		Gym->GetEnemy()->Combat->RetireFollowUps();
 	const bool bDummy = Settings.Behavior == EGhostBehavior::Dummy;
 	const bool bResistance = (bMode && (bDummy || Quick.Behavior == EGhostBehavior::Dummy)) ||

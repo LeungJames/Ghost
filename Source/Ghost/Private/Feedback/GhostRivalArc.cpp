@@ -71,7 +71,9 @@ void UGhostRivalVisualComponent::SampleBlade(float Delta)
 	const auto& Set = *Combat.MoveSet;
 	const auto* Move = Set.Find(Combat.CurrentMove());
 	int32 Index = INDEX_NONE;
-	if (Move && bDrawn && !bHidden && GhostFeedback::Trails())
+	// The pursuit reuses the attack ID and holds its last sampled frame.
+	// Fade the old arc, but don't trace the running pose as a new strike.
+	if (Move && !Combat.IsChasingMiss() && bDrawn && !bHidden && GhostFeedback::Trails())
 	{
 		const float Key = Combat.GetFrame();
 		for (int32 I=0; I<Move->Hits.Num(); ++I)

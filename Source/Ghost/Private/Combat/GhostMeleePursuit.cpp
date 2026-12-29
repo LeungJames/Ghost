@@ -39,14 +39,14 @@ namespace GhostPursuit
 			ECC_Visibility, Check);
 	}
 
-	static bool WantsStep(const UWorld* World, FName ID, bool bRival, float Chance)
+	static bool WantsStep(const AGhostEnemyCharacter& Enemy, bool bRival, float Chance)
 	{
-		if (const auto* Quick = GhostQuick::Active(World))
+		if (const auto* Quick = GhostQuick::Active(Enemy.GetWorld()))
 		{
 			if (Quick->Behavior == EGhostBehavior::Defense || Quick->Behavior == EGhostBehavior::Dummy ||
 				Quick->Pursuit == EGhostIntensity::Off) return false;
 			if (!bRival && Quick->Behavior == EGhostBehavior::Fixed &&
-				(Quick->Pattern == 0 || (Quick->Pattern == 1 && ID != GhostMelee::Fast1))) return false;
+				Quick->FixedPunch(Enemy.MeleeComboStep()).IsNone()) return false;
 			if (Quick->Pursuit == EGhostIntensity::High) return true;
 			if (Quick->Pursuit == EGhostIntensity::Low) Chance *= .5f;
 		}
@@ -68,7 +68,7 @@ bool UGhostCombatComponent::BeginMissChase()
 	auto* Hero = UGameplayStatics::GetPlayerCharacter(Enemy,0);
 	const auto& Step = Rival ? (bLatePursuit ? Rival->SecondPursuit : Rival->FirstPursuit) : Boxer;
 	if (!CanClose(*Enemy, Hero, Step) || (!Rival && Character->GetHorizontalDistanceTo(Hero) < 130.f) ||
-		!WantsStep(GetWorld(),Active->ID,Rival != nullptr,Step.Chance)) return false;
+		!WantsStep(*Enemy,Rival != nullptr,Step.Chance)) return false;
 	auto* Anim = Character->GetMesh()->GetAnimInstance();
 	if (!Anim) return false;
 	// Replace recovery, never the strike. The original ID keeps the director's

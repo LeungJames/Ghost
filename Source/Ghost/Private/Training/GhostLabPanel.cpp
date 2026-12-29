@@ -153,6 +153,13 @@ bool UGhostLabPanel::Handle(FKey Key, EInputEvent Event, float Amount)
 		}
 		return true;
 	}
+	if (!bOpen && Key == EKeys::H && Lab->SupportsQuick())
+	{
+		if (Press)
+			if (auto* PC = GetWorld()->GetFirstPlayerController())
+				if (auto* HUD = Cast<AGhostGymHUD>(PC->GetHUD())) HUD->ToggleTrainingOverlay();
+		return true;
+	}
 	if (Key==EKeys::Gamepad_Special_Left)
 	{
 		if (Press)

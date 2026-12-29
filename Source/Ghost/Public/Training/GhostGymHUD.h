@@ -17,8 +17,9 @@ public:
 
 	enum class EMode : uint8 { Full, Compact, Hidden };
 	EMode GetDisplayMode() const { return Mode; }
-	/** Owned by the lab panel: the training HUD must not occupy a combat key. */
 	virtual void CycleMode(int32 Direction = 1);
+	/** Hide the overlay temporarily without changing the selected full/compact layout. */
+	void ToggleTrainingOverlay();
 
 protected:
 	void DrawLock(const APawn& Player, float Unit);
@@ -27,6 +28,7 @@ protected:
 
 	/** The only display mode of the overlay. Both training HUDs read the same row. */
 	EMode Mode = EMode::Full;
+	EMode LastVisibleMode = EMode::Full;
 };
 
 UCLASS()

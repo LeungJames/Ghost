@@ -38,6 +38,7 @@ public:
 	virtual float AttackRecovery() const;
 	/** Called after the last active frame has resolved, before recovery. */
 	bool ContinueMeleeCombo();
+	int32 MeleeComboStep() const { return MeleeStep; }
 
 	UPROPERTY(EditDefaultsOnly, Category="Combat|AI", meta=(ClampMin="1", Units="cm"))
 	float PunchRange = 150.f;
