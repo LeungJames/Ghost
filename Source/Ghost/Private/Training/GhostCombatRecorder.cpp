@@ -159,7 +159,11 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	const bool bMelee = FGhostThreat::CanClash(Hit);
 	const int32 Last = Edges.FindLastByPredicate([&](const auto& P){
 		if (Outcome==EGhostRead::Meet || bGuard)
+		{
+			// Returning to a held stance is not another timing attempt.
+			if (bGuard && !Exchanges.IsEmpty() && Exchanges.Last().At >= P.At) return false;
 			return P.Key=="LB" && P.bEligible && P.At>=ResetAt && Now-P.At<.75;
+		}
 		const bool bKey = P.Key=="E" || P.Key=="SHIFT" || P.Key=="LB";
 		if (!bKey || P.At<ResetAt || Now-P.At>.75 || P.At<Attack.Start-.15) return false;
 		if (Outcome==EGhostRead::Assist) return P.Key=="E";
@@ -172,7 +176,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 		E.Response = Press->Key;
 		E.bHasEdge = true;
 		E.LeadMs = float((E.At-Press->At)*1000.);
-		if (Press->Frame==GFrameCounter && (Press->Key=="X" || Press->Key=="Y" || Press->Key=="LB")) E.LeadMs = 0.f;
+		if (Press->Frame==GFrameCounter && Press->Key=="LB") E.LeadMs = 0.f;
 	}
 	E.bProjectile = bBolt;
 	E.bAcceptLatePress = Outcome==EGhostRead::Hit && !Press && (bMelee || bBolt);

@@ -79,6 +79,8 @@ private:
 	FOffset Framing, Applied;
 	FVector Focus = FVector::ZeroVector;
 	FLinearColor Accent = FLinearColor::White;
+	double RevealAt = -1.;
+	float RevealYaw = 0.f;
 	double LastView = -1., NextBossQuery = 0.;
 	double ShotAt = -1., WoundAt = -1., InkAt = -1., BlurAt = -1.;
 	double GuardAt = -1., DodgeAt = -1., SwitchedAt = -1., StormAt = -1., BurstAt = -1., TensionAt = -1., VortexAt = -2.;

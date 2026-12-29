@@ -2,6 +2,7 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Characters/GhostCharacter.h"
+#include "Characters/GhostRivalCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostGuardComponent.h"
@@ -54,7 +55,7 @@ void UGhostCombatCameraModifier::ResetPresentation()
 	Opponent.Reset();
 	ShoulderDistance = 285.f;
 	ShoulderFOV = 86.f;
-	LastView = ShotAt = WoundAt = InkAt = BlurAt = -1.;
+	RevealAt = LastView = ShotAt = WoundAt = InkAt = BlurAt = -1.;
 	GuardAt = DodgeAt = SwitchedAt = StormAt = BurstAt = TensionAt = -1.;
 	VortexAt = -2.;
 	ShotFrame = GunHitFrame = ContactFrame = MAX_uint64;
@@ -186,6 +187,19 @@ void UGhostCombatCameraModifier::GuardImpact(const FGhostGuardResult& Result)
 	if (bParry)
 	{
 		GuardPoint = Result.Contact.ImpactPoint;
+		// Two fighters on the view axis otherwise completely overlap as the
+		// rival recoils. Choose the unobscured side once, never chase the blade.
+		if (Opponent.IsValid() && Opponent->IsA<AGhostRivalCharacter>())
+		{
+			const FVector Axis = Opponent->GetActorLocation()-Hero->GetActorLocation();
+			const FVector Local = CameraOwner->GetCameraRotation().UnrotateVector(Axis.GetSafeNormal2D());
+			const float Overlap = 1.f-FMath::SmoothStep(.04f, .36f, float(FMath::Abs(Local.Y)));
+			if (Local.X > .75 && Overlap > 0.f)
+			{
+				RevealAt = Impact.Start;
+				RevealYaw = (Local.Y < -.08 ? 16.f : -16.f) * Overlap;
+			}
+		}
 		InkAt = BlurAt = WoundAt = -1.;
 		Impact.Peak.Travel.Y = Side*7.;
 		Impact.Peak.Tilt = FRotator(bHeavy ? -1.2 : -.45, Side*.82, Side*2.);

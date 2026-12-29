@@ -258,6 +258,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	if (!Move || !Move->Animation || !Anim || Move->FPS() <= 0 || Move->Rate <= 0) return false;
 	const EGhostAction Kind = Move->Action;
 	const bool bReaction = Kind == EGhostAction::Reaction;
+	const bool bGuardCut = bGuardDown && !Active && bLinkedInput && ID == Set->GroundLight &&
+		ID == TEXT("Katana.Ground.Light01");
 	const bool bAir = Movement->IsFalling();
 	if (!bReaction && (IsStunned() || IsFrozen() || Move->bAir != bAir)) return false;
 	if (Kind == EGhostAction::Dodge && bAir && bAirDodged) return false;
@@ -307,6 +309,9 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	PresentedWindows.Reset();
 	CastWindows.Reset();
 	Playing = *Move;
+	// A raised blade starts closer to contact. Keep all authored sweep keys,
+	// but leave room for the local hit stop between two fast punches.
+	if (bGuardCut) Playing.Rate *= 1.35f;
 	if (bReaction && ReactionClip)
 	{
 		Playing.Animation = ReactionClip;

@@ -127,7 +127,7 @@ void UGhostGuardComponent::ResumeAfterParry()
 
 bool UGhostGuardComponent::Strain(float Amount, FVector Away)
 {
-	if (bBroken || !Combat) return false;
+	if (bBroken || !Combat || Amount <= 0.f) return false;
 	PressuredAt = GetWorld()->GetTimeSeconds();
 	Posture = FMath::Max(0.f,Posture-Amount);
 	if (Posture > 0.f) return false;
@@ -276,6 +276,8 @@ void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 		Combat->Movement->IsFalling() || StanceSet.Get() != Combat->CurrentSet())) Lower();
 	if (bHolding && (UGhostExecutionComponent::Occupied(GetOwner()) || Combat->Health->IsDead())) Lower();
 	if (bHolding && !Combat->IsFrozen()) UpdateSlide();
+	if (!bPlayer && Combat->IsFrozen() && VulnerableUntil > GetWorld()->GetTimeSeconds())
+		VulnerableUntil += Delta;
 	if (bBreakDrawn && (Combat->Active || Combat->Health->IsDead() || !Combat->IsStunned())) EndBreakPose();
 	if (Posture>=100.f || Combat->IsStunned() || Combat->IsFrozen() || Combat->Movement->IsFalling() ||
 		UGhostExecutionComponent::Occupied(GetOwner())) return;

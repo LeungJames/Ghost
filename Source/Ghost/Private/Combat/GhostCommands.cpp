@@ -258,7 +258,10 @@ FName UGhostCombatComponent::GuardBranch(EGhostCommand Button, EGhostTechnique T
 	const auto* M = GuardLink.Set->Find(GuardLink.Move);
 	if (!M) return NAME_None;
 	const float Key = GuardLink.Frame + float(GetWorld()->GetTimeSeconds()-GuardLink.Start)*M->FPS()*M->Rate;
-	const auto* B = GhostCommands::Match(*M,Button,Technique,Key,Key,GuardLink.bHit);
+	// An early follow-up still takes the normal link. A pause is earned only
+	// at the actual press, even though the held stance replaced the recovery.
+	const float To = Technique == EGhostTechnique::Normal ? Key + M->BufferSeconds*M->FPS()*M->Rate : Key;
+	const auto* B = GhostCommands::Match(*M,Button,Technique,Key,To,GuardLink.bHit);
 	return B ? B->Next : NAME_None;
 }
 
@@ -305,6 +308,8 @@ void UGhostCombatComponent::SubmitGuard()
 	bCollectingAttack = false;
 	Pending = {};
 	bShootDown = bChase = bHeavyDown = bLaunchDown = false;
+	// Don't let the wheel commit a preview while a heavy is finishing.
+	if (Active && Change.Requested()) CancelWeaponChange();
 	TryRaiseGuard(Frame);
 }
 

@@ -418,6 +418,27 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 			FCollisionShape::MakeSphere(12.f),Query)) View.Location = Desired;
 		else if (!Obstruction.bStartPenetrating) View.Location = Obstruction.Location;
 	}
+	// Orbit the rendered view only. Keep the original shoulder and aim if
+	// either the lateral sweep or the new line back to the hero is blocked.
+	const float Reveal = float(Now-RevealAt);
+	if (bNear && RevealAt >= 0. && Reveal < .72f && Available > 140.f)
+	{
+		const float Weight = FMath::SmoothStep(.04f,.25f,Reveal) * (1.f-FMath::SmoothStep(.32f,.72f,Reveal));
+		const float Yaw = RevealYaw * Weight * FMath::Clamp(GhostFeedback::CameraScale(),0.f,1.f);
+		const FVector Pivot = Base + View.Rotation.Vector()*52.f;
+		const FVector Eye = Pivot + (View.Location-Pivot).RotateAngleAxis(Yaw,FVector::UpVector);
+		FHitResult Wall;
+		const FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostReveal), false, Hero.Get());
+		const auto Probe = FCollisionShape::MakeSphere(12.f);
+		const bool bBlocked = GetWorld()->SweepSingleByChannel(Wall,View.Location,Eye,FQuat::Identity,ECC_Camera,Probe,Query);
+		const float Fraction = bBlocked ? FMath::Max(0.f,Wall.Time-.03f) : 1.f;
+		const FVector SafeEye = FMath::Lerp(View.Location,Eye,Fraction);
+		if (!GetWorld()->SweepTestByChannel(Base,SafeEye,FQuat::Identity,ECC_Camera,Probe,Query))
+		{
+			View.Location = SafeEye;
+			View.Rotation.Yaw += Yaw*Fraction;
+		}
+	}
 	View.FOV = ShoulderFOV;
 	const float Visible = Boss.IsValid() && Hero->GetDistanceTo(Boss.Get()) < 1100.f ? Margin(View,Aspect,*Boss) : 0.f;
 	if (Impact.Kind != EBeat::None && Age() >= Impact.Seconds) Impact = {};

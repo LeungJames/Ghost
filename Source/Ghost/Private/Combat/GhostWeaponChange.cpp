@@ -56,7 +56,7 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 	if (!Equipment || !Movement || !Direction || Equipment->SlotCount() < 2 || IsStunned() ||
 		UGhostExecutionComponent::Occupied(Character)) return;
 	if (bGuardDown && GuardInputFrame == GFrameCounter && !CanCounter()) return;
-	if (bGuardDown) ReleaseGuard();
+	if (bGuardDown) LeaveStanceForAction();
 	auto* Original = Change.Requested() ? Change.From.Get() : SelectedSet();
 	const bool bPreview = Change.Preview.IsValid();
 	const float Elapsed = Change.Age;

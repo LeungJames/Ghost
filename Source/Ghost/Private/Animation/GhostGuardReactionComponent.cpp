@@ -100,9 +100,9 @@ bool UGhostGuardReactionComponent::Sample(FGhostGuardPose& Out)
 	const bool bImpact = SampleImpact(Out);
 	if (!Guard->IsHolding() || Combat->IsBusy()) return bImpact;
 	const auto* Set = Combat->SelectedSet();
-	// Katana has a complete set of braced steps. Every other weapon keeps
-	// its normal feet and layers the grip below any current block reaction.
-	if (!Set || Set->GroundLight == TEXT("Katana.Ground.Light01")) return bImpact;
+	// Some directional block clips carry the blade low during a turn. Keep
+	// their footwork and shoulder rhythm under the raised weapon pose.
+	if (!Set) return bImpact;
 	if (!Set->ParryPose && Set->bBriar) Set = Combat->MoveSet.Get();
 	if (!Set || !Set->ParryPose) return bImpact;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
@@ -113,7 +113,8 @@ bool UGhostGuardReactionComponent::Sample(FGhostGuardPose& Out)
 	}
 	Out.Stance = Set->ParryPose.Get();
 	Out.StanceTime = Set->ParryFrame / Out.Stance->GetSamplingFrameRate().AsDecimal();
-	Out.StanceWeight = bImpact ? 1.f : FMath::SmoothStep(0.f, .065f, float(Now - RaisedAt));
+	const float Weight = Set->GroundLight == TEXT("Katana.Ground.Light01") ? .86f : 1.f;
+	Out.StanceWeight = bImpact ? 1.f : Weight * FMath::SmoothStep(0.f, .065f, float(Now - RaisedAt));
 	return true;
 }
 

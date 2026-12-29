@@ -190,7 +190,6 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	{
 		if (C.Equipment) C.Equipment->Present(C.SelectedSet());
 	}
-
 }
 
 namespace GhostApproach
