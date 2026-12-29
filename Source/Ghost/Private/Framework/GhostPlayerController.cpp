@@ -14,7 +14,7 @@
 bool AGhostPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
 	if (GetPawn())
-		if (auto* Panel = GetPawn()->FindComponentByClass<UGhostLabPanel>(); Panel && Panel->Handle(Params.Key,Params.Event))
+		if (auto* Panel = GetPawn()->FindComponentByClass<UGhostLabPanel>(); Panel && Panel->Handle(Params.Key, Params.Event, Params.AmountDepressed))
 			return true;
 	return Super::InputKey(Params);
 }

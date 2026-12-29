@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "InputCoreTypes.h"
+#include "Training/GhostQuickTraining.h"
 #include "GhostLabPanel.generated.h"
 
 class UCanvas;
@@ -21,8 +22,8 @@ class GHOST_API UGhostLabPanel final : public UActorComponent
 	GENERATED_BODY()
 public:
 	UGhostLabPanel();
-	bool Handle(FKey Key,EInputEvent Event);
-	bool Open() const { return bOpen; }
+	bool Handle(FKey Key, EInputEvent Event, float Amount = 0.f);
+	bool Open() const { return bOpen || bQuick; }
 	void Paint(UCanvas& Canvas) const;
 protected:
 	virtual void BeginPlay() override;
@@ -36,6 +37,20 @@ private:
 	double ViewDown = -1.;
 	int32 Page = 0, Cursor = 0;
 	FString Error;
+	FGhostQuickTrainingSettings Draft;
+	TSet<FKey> MenuKeys;
+	FVector2D Stick = FVector2D::ZeroVector;
+	FIntPoint StickStep = FIntPoint::ZeroValue;
+	double RepeatAt = 0.;
+	bool bQuick = false;
+	bool bStickHeld = false;
+	bool bGamepad = false;
+	void OpenQuick();
+	void CloseQuick();
+	void PollStick();
+	void Navigate(int32 X, int32 Y);
+	void QuickKey(FKey Key);
+	void PaintQuick(UCanvas& Canvas) const;
 	void Toggle();
 	void Act(bool Demo);
 	void Adjust(int32 Direction);

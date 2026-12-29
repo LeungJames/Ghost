@@ -38,6 +38,11 @@ FString Name(FName ID)
 void UGhostLabPanel::Paint(UCanvas& Canvas) const
 {
 	if (!Gym.IsValid() || Gym->IsHorde() || !Lab || !Recorder) return;
+	if (bQuick)
+	{
+		PaintQuick(Canvas);
+		return;
+	}
 	using namespace GhostLabUI;
 	const float Scale = FMath::Min(Canvas.SizeX/1280.f,Canvas.SizeY/720.f);
 	const FVector2D Origin((Canvas.SizeX/Scale-1280)*.5,(Canvas.SizeY/Scale-720)*.5);
@@ -60,7 +65,9 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 	{
 		if (!Lab->IsActive())
 		{
-			if (GetWorld()->GetTimeSeconds()<6.f) Text(TEXT("I   /   HOLD VIEW     COMBAT LAB"),640,86,13,White,true);
+			if (GetWorld()->GetTimeSeconds()<6.f)
+				Text(Lab->SupportsQuick() ? TEXT("P / START    快捷训练       I / 长按 VIEW    实验室")
+					: TEXT("I   /   HOLD VIEW     COMBAT LAB"),640,86,13,White,true);
 			return;
 		}
 		const auto& S = Lab->Settings();

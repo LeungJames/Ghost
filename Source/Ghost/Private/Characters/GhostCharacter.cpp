@@ -518,7 +518,9 @@ void AGhostCharacter::GuardPressed() { Combat->SubmitGuard(); }
 void AGhostCharacter::GuardReleased() { Combat->ReleaseGuard(); }
 void AGhostCharacter::ToggleEnemy()
 {
-	if (FindComponentByClass<UGhostTrainingComponent>()->IsDrilling()) return;
+	auto* Lab = FindComponentByClass<UGhostTrainingComponent>();
+	if (Lab->IsDrilling()) return;
+	if (Lab->SupportsQuick() && !Lab->IsActive()) return Lab->ToggleQuickDummy();
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->ToggleEnemy();
 }
 void AGhostCharacter::ResetGym()

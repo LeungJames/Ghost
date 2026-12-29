@@ -9,6 +9,9 @@
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostPartyComponent.h"
+#include "Combat/GhostSparringComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Training/GhostEncoreComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Feedback/GhostCombatTime.h"
@@ -31,6 +34,8 @@ void UGhostTrainingComponent::BeginPlay()
 	Hero = Cast<ACharacter>(GetOwner());
 	Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 	if (!Hero.IsValid() || !Gym.IsValid() || Gym->IsHorde()) return;
+	const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
+	bQuickGym = Map == TEXT("Lvl_CombatGym") || Map == TEXT("Lvl_EclipseGym");
 	Gym->OnGymReset.AddUObject(this, &UGhostTrainingComponent::Place);
 	if (auto* Recorder = Hero->FindComponentByClass<UGhostCombatRecorder>())
 		Recorder->OnExchange.AddUObject(this, &UGhostTrainingComponent::OnExchange);
@@ -94,15 +99,82 @@ bool UGhostTrainingComponent::StartFree()
 	return Start(Free, ID, nullptr, false, true);
 }
 
+UGhostTrainingComponent::FLoadout UGhostTrainingComponent::CaptureLoadout() const
+{
+	const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
+	const auto* Rack = Hero->FindComponentByClass<UGhostEquipmentComponent>();
+	return { Party && Party->IsMage(), Rack ? Rack->SlotIndex() : 0,
+		Rack ? Rack->ReserveSlotIndex() : 0 };
+}
+
+void UGhostTrainingComponent::ConfigureQuick(bool bResetResistance)
+{
+	auto* Enemy = Gym->GetEnemy();
+	if (!Enemy) return;
+	const bool bDummy = Quick.Behavior == EGhostBehavior::Dummy;
+	const bool bDefense = Quick.Behavior == EGhostBehavior::Defense;
+	auto* Combat = Enemy->Combat.Get();
+	if (bDummy || bDefense)
+	{
+		if (auto* AI = Enemy->GetController()) AI->StopMovement();
+		const auto* Move = Combat->MoveSet ? Combat->MoveSet->Find(Combat->CurrentMove()) : nullptr;
+		if (!Combat->IsStunned() && (Combat->IsChasingMiss() || (Move && !Move->Hits.IsEmpty())))
+			Combat->InterruptMove();
+	}
+	if (Quick.GuardWeight() == 0.f && Combat->CurrentMove() == TEXT("Rival.Guard"))
+		Combat->InterruptMove();
+	Enemy->SetPassive(bDummy);
+	if (bResetResistance)
+	{
+		Combat->SetMeleePoiseEnabled(!bDummy || Quick.bRealPoise);
+		if (auto* Guard = Enemy->FindComponentByClass<UGhostGuardComponent>()) Guard->Reset();
+	}
+}
+
+bool UGhostTrainingComponent::ApplyQuick(FGhostQuickTrainingSettings Settings)
+{
+	if (!bQuickGym || !Gym.IsValid() || !Hero.IsValid() || IsActive() || Gym->bExecuting ||
+		!Gym->GetEnemy() || !Gym->AliveCount()) return false;
+	Settings.Normalize();
+	const bool bReplace = Quick.Partner != Settings.Partner;
+	const bool bRestart = bReplace || Quick.Stage != Settings.Stage;
+	if (bReplace && !Gym->UseTrainingEnemy(Settings.IsRival() ? AGhostRivalCharacter::StaticClass() : nullptr))
+		return false;
+	const bool bMode = Quick.Behavior != Settings.Behavior;
+	const bool bDummy = Settings.Behavior == EGhostBehavior::Dummy;
+	const bool bResistance = (bMode && (bDummy || Quick.Behavior == EGhostBehavior::Dummy)) ||
+		(bDummy && Quick.bRealPoise != Settings.bRealPoise);
+	Quick = Settings;
+	if (!bDummy) LastActiveBehavior = Quick.Behavior;
+	if (!Quick.IsDefault())
+		if (auto* Encore = Hero->FindComponentByClass<UGhostEncoreComponent>(); Encore && (Encore->IsRunning() || Encore->IsArmed()))
+			Encore->Toggle();
+	if (bRestart) ResetQuick();
+	else if (bMode || bResistance) ConfigureQuick(bResistance);
+	return true;
+}
+
+void UGhostTrainingComponent::ResetQuick()
+{
+	if (!bQuickGym || !Gym.IsValid() || !Hero.IsValid() || IsActive() || Gym->bExecuting) return;
+	const auto Loadout = CaptureLoadout();
+	Gym->ResetGym();
+	ApplyLoadout(Loadout);
+}
+
+void UGhostTrainingComponent::ToggleQuickDummy()
+{
+	auto Next = Quick;
+	Next.Behavior = Quick.Behavior == EGhostBehavior::Dummy ? LastActiveBehavior : EGhostBehavior::Dummy;
+	ApplyQuick(Next);
+}
+
 bool UGhostTrainingComponent::Start(const FGhostDefenseDrill& Drill, EGhostLesson ID,
 	const FGhostExchange* Exchange, bool bDemo, bool bFree)
 {
 	if (!Hero.IsValid() || !Gym.IsValid() || Gym->IsHorde() || Gym->bExecuting) return false;
-	const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
-	const auto* Rack = Hero->FindComponentByClass<UGhostEquipmentComponent>();
 	// Replacing the partner may retire its exchange record. Capture the snapshot first.
-	const FLoadout Current{ Party && Party->IsMage(), Rack ? Rack->SlotIndex() : 0,
-		Rack ? Rack->ReserveSlotIndex() : 0 };
+	const FLoadout Current = CaptureLoadout();
 	const FLoadout Next = Exchange ?
 		FLoadout{ Exchange->bMage, Exchange->WeaponIndex, Exchange->ReserveIndex } : Current;
 	const int32 Hit = Exchange ? Exchange->Window : INDEX_NONE;
@@ -154,7 +226,7 @@ void UGhostTrainingComponent::Stop()
 		if (auto* Guard = Fighter->FindComponentByClass<UGhostGuardComponent>()) Guard->OnBlocked.RemoveAll(this);
 	Fighter.Reset();
 	if (!Gym.IsValid()) return;
-	Gym->UseTrainingEnemy(nullptr);
+	Gym->UseTrainingEnemy(bQuickGym && Quick.IsRival() ? AGhostRivalCharacter::StaticClass() : nullptr);
 	if (auto* Original = Gym->GetEnemy()) Original->Combat->SetMeleePoiseEnabled(true);
 	Gym->ResetGym();
 	ApplyLoadout(OriginalLoadout);
@@ -179,6 +251,7 @@ void UGhostTrainingComponent::ApplyLoadout(const FLoadout& Loadout)
 
 void UGhostTrainingComponent::Place()
 {
+	if (!IsActive() && bQuickGym && !Quick.IsDefault()) ConfigureQuick(true);
 	if (!IsActive() || !Fighter.IsValid() || !Hero.IsValid()) return;
 	auto* Enemy = Fighter.Get();
 	auto* Player = Hero.Get();

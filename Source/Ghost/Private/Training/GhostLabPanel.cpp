@@ -14,6 +14,7 @@ UGhostLabPanel::UGhostLabPanel()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
+	PrimaryComponentTick.bTickEvenWhenPaused = true;
 }
 
 void UGhostLabPanel::BeginPlay()
@@ -49,6 +50,11 @@ void UGhostLabPanel::Toggle()
 void UGhostLabPanel::TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick)
 {
 	Super::TickComponent(Delta,Type,Tick);
+	if (bQuick)
+	{
+		PollStick();
+		return;
+	}
 	if (ViewDown>=0. && GetWorld()->GetRealTimeSeconds()-ViewDown >= .4)
 	{
 		ViewDown = -1.;
@@ -116,10 +122,37 @@ void UGhostLabPanel::Act(bool Demo)
 	else Error = TEXT("无法开始练习，请重置后重试");
 }
 
-bool UGhostLabPanel::Handle(FKey Key,EInputEvent Event)
+bool UGhostLabPanel::Handle(FKey Key, EInputEvent Event, float Amount)
 {
 	if (!Gym.IsValid() || Gym->IsHorde() || !Lab || !Recorder) return false;
 	const bool Press = Event==IE_Pressed;
+	// A button used to dismiss the menu can still send repeats and a release
+	// after the world resumes. Don't leak any of that press to Enhanced Input.
+	if (Event == IE_Released && MenuKeys.Remove(Key)) return true;
+	if (Event == IE_Repeat && MenuKeys.Contains(Key)) return true;
+	if (Press) MenuKeys.Remove(Key);
+	if (Event == IE_Axis && (Key == EKeys::Gamepad_LeftX || Key == EKeys::Gamepad_LeftY))
+	{
+		(Key == EKeys::Gamepad_LeftX ? Stick.X : Stick.Y) = Amount;
+		if (Stick.GetAbsMax() <= .25)
+		{
+			bStickHeld = false;
+			StickStep = FIntPoint::ZeroValue;
+		}
+		if (bQuick || bStickHeld) return true;
+	}
+	if (bQuick || (!bOpen && (Key == EKeys::P || Key == EKeys::Gamepad_Special_Right) &&
+		Lab->SupportsQuick() && !Lab->IsActive()))
+	{
+		if (Press)
+		{
+			MenuKeys.Add(Key);
+			bGamepad = Key.IsGamepadKey();
+			if (bQuick) QuickKey(Key);
+			else OpenQuick();
+		}
+		return true;
+	}
 	if (Key==EKeys::Gamepad_Special_Left)
 	{
 		if (Press)
@@ -133,6 +166,7 @@ bool UGhostLabPanel::Handle(FKey Key,EInputEvent Event)
 			ViewDown = -1.;
 			SetComponentTickEnabled(false);
 			if (Long) Toggle();
+			else if (Lab->SupportsQuick() && !Lab->IsActive()) Lab->ToggleQuickDummy();
 			else if (!Lab->IsDrilling()) Gym->ToggleEnemy();
 		}
 		return true;
