@@ -55,13 +55,18 @@ void UGhostGuardReactionComponent::OnImpact(const FGhostGuardResult& Result)
 	Pose = {};
 	Pose.Away = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER, -GetOwner()->GetActorForwardVector());
 	const float Power = Result.Tuning.PoseStrength * (bBreak ? 1.4f : FMath::GetMappedRangeValueClamped(
-		FVector2f(7.f, 55.f), FVector2f(.48f, 1.24f), Result.Tuning.Motion.Slide));
+		FVector2f(9.f, 60.f), FVector2f(.70f, 1.36f), Result.Tuning.Motion.Slide));
 	Pose.Lean = (bParry ? -15.f : 12.f) * Power;
 	Pose.Twist = (Result.bLeft ? -7.f : 7.f) * Power;
 	Pose.Drop = (bBreak || Result.IsHeavy() ? 9.f : 6.f) * Power;
 	Pose.Step = (bBreak || Result.IsHeavy() ? 16.f : 7.f) * Power;
 	Pose.bPlantRearFoot = !bBreak;
-	if (bParry) Pose.Drop *= 1.35f;
+	if (!bBreak)
+	{
+		Pose.Drop *= bParry ? 1.55f : 1.18f;
+		Pose.Step *= Result.IsHeavy() ? 1.15f : 1.55f;
+		Pose.Twist *= 1.25f;
+	}
 
 	using Grip = EGhostGuardStyle;
 	switch (Result.Style)
@@ -138,7 +143,7 @@ bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
 	Out = Pose;
 	Out.Away = Owner->GetMesh()->GetComponentQuat().UnrotateVector(Pose.Away);
 	const float Pulse = bBreak ? FMath::Min(1.f, T * 10.f) * (1.f - FMath::SmoothStep(.15f,.68f,T))
-		: (.65f + .35f * FMath::SmoothStep(0.f,.18f,T)) * (1.f - FMath::SmoothStep(.37f,1.f,T));
+		: (.76f + .24f * FMath::SmoothStep(0.f,.14f,T)) * (1.f - FMath::SmoothStep(.45f,1.f,T));
 	const float Brace = Guard->IsBraced() ? 1.3f : 1.f;
 	Out.Lean *= Pulse * Brace;
 	Out.Twist *= Pulse;
@@ -146,6 +151,12 @@ bool UGhostGuardReactionComponent::SampleImpact(FGhostGuardPose& Out)
 	Out.Wrist *= Pulse;
 	Out.StepPhase = bBreak ? FMath::Min(1.f, T * 2.8f) : T;
 	Out.Drop *= FMath::Sin(PI * Out.StepPhase);
+	if (!bBreak && !bParry)
+	{
+		// Yield at the knees on contact, then rise once the rear foot takes the load.
+		Out.Drop = Pose.Drop * (.42f + .58f * FMath::SmoothStep(0.f,.24f,T)) *
+			(1.f - FMath::SmoothStep(.44f,1.f,T));
+	}
 	if (bParry)
 	{
 		// Settle into the frozen contact, then peel the weapon away after the rear foot lands.

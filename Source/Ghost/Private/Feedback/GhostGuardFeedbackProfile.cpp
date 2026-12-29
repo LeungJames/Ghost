@@ -9,23 +9,23 @@ UGhostGuardFeedbackProfile::UGhostGuardFeedbackProfile()
 {
 	using F = EGhostGuardForce;
 	// Motion (centimetres, brake, travel, recovery), then the independent camera and spark cue.
-	Blocks.Add(F::Rapid,      FGhostGuardTuning{{10,.045f,.080f,.130f},.065f,.55f,-3.f, 1.f,.22f, 6});
-	Blocks.Add(F::Projectile, FGhostGuardTuning{{ 7,.030f,.060f,.100f},.070f,.65f,-3.f, 1.f,.23f, 8});
-	Blocks.Add(F::Fist,       FGhostGuardTuning{{18,.060f,.100f,.155f},.090f,.80f,-4.f, 1.f,.32f,10});
-	Blocks.Add(F::Blade,      FGhostGuardTuning{{23,.065f,.115f,.170f},.110f,.85f,-5.f, 2.f,.39f,14});
-	Blocks.Add(F::Heavy,      FGhostGuardTuning{{38,.090f,.145f,.220f},.160f,2.2f,-10.f,5.f,.68f,20});
-	Blocks.Add(F::Rush,       FGhostGuardTuning{{48,.100f,.165f,.250f},.160f,2.2f,-10.f,5.f,.68f,20});
-	Blocks.Add(F::Massive,    FGhostGuardTuning{{55,.115f,.190f,.280f},.200f,2.5f,-14.f,8.f,.83f,26});
+	Blocks.Add(F::Rapid,      FGhostGuardTuning{{16,.075f,.105f,.175f},.065f,.55f,-3.f, 1.f,.22f, 6});
+	Blocks.Add(F::Projectile, FGhostGuardTuning{{ 9,.040f,.075f,.120f},.070f,.65f,-3.f, 1.f,.23f, 8});
+	Blocks.Add(F::Fist,       FGhostGuardTuning{{24,.085f,.120f,.200f},.090f,.80f,-4.f, 1.f,.32f,10});
+	Blocks.Add(F::Blade,      FGhostGuardTuning{{30,.095f,.145f,.210f},.110f,.85f,-5.f, 2.f,.39f,14});
+	Blocks.Add(F::Heavy,      FGhostGuardTuning{{48,.120f,.175f,.265f},.160f,2.2f,-10.f,5.f,.68f,20});
+	Blocks.Add(F::Rush,       FGhostGuardTuning{{60,.145f,.200f,.300f},.160f,2.2f,-10.f,5.f,.68f,20});
+	Blocks.Add(F::Massive,    FGhostGuardTuning{{68,.155f,.225f,.330f},.200f,2.5f,-14.f,8.f,.83f,26});
 	MoveOverrides.Add(TEXT("Rival.Rush"),F::Rush);
 	MoveOverrides.Add(TEXT("Rival.Mirror"),F::Rush);
 	Parry = {{},.30f,-9.f,24.f,0.f,.90f,36};
-	ParryMotion.Add(F::Rapid,      FGhostGuardMotion{ 5,.030f,.050f,.090f});
-	ParryMotion.Add(F::Projectile, FGhostGuardMotion{ 5,.030f,.050f,.090f});
-	ParryMotion.Add(F::Fist,       FGhostGuardMotion{ 8,.035f,.055f,.090f});
-	ParryMotion.Add(F::Blade,      FGhostGuardMotion{12,.045f,.070f,.120f});
-	ParryMotion.Add(F::Heavy,      FGhostGuardMotion{22,.055f,.090f,.160f});
-	ParryMotion.Add(F::Rush,       FGhostGuardMotion{30,.065f,.095f,.190f});
-	ParryMotion.Add(F::Massive,    FGhostGuardMotion{36,.080f,.130f,.220f});
+	ParryMotion.Add(F::Rapid,      FGhostGuardMotion{ 9,.045f,.065f,.120f});
+	ParryMotion.Add(F::Projectile, FGhostGuardMotion{ 7,.040f,.060f,.105f});
+	ParryMotion.Add(F::Fist,       FGhostGuardMotion{11,.055f,.075f,.130f});
+	ParryMotion.Add(F::Blade,      FGhostGuardMotion{17,.065f,.095f,.160f});
+	ParryMotion.Add(F::Heavy,      FGhostGuardMotion{28,.075f,.115f,.195f});
+	ParryMotion.Add(F::Rush,       FGhostGuardMotion{38,.095f,.130f,.235f});
+	ParryMotion.Add(F::Massive,    FGhostGuardMotion{44,.110f,.155f,.260f});
 	Break = {{},.29f,3.6f,-15.f,10.f,1.1f,28};
 }
 
