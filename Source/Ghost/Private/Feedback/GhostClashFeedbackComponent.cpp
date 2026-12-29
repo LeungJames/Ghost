@@ -100,7 +100,7 @@ void UGhostClashFeedbackComponent::ResetEffects()
 {
 	SparksAt = CueAt = -1.;
 	Bursts.Reset();
-	LastBlockSound = LastParry = LastBreak = -1.;
+	LastDeflect = LastBlockSound = LastParry = LastBreak = -1.;
 	if (IsValid(Surface)) Surface->ClearAllMeshSections();
 	for (auto& Sound : Sounds) if (Sound.IsValid()) Sound->Stop();
 	Sounds.Reset();
@@ -230,27 +230,55 @@ void UGhostClashFeedbackComponent::GuardImpact(const FGhostGuardResult& Result)
 	}
 	if (auto* FX = Hero->FindComponentByClass<UGhostWeaponFXComponent>()) FX->GuardFoley(Result,Gain);
 	LastBlockSound = Now;
+	EmitSparks(Contact, Result.Style, bHeavy, Result.Tuning.Sparks, &Result);
+}
 
+void UGhostClashFeedbackComponent::Deflect(const FGhostHitContext& Contact, EGhostGuardStyle Style, bool bHeavy, float Side)
+{
+	if (!Hero || !Profile) return;
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	// Keep every visible contact, but let simultaneous swings share one thud.
+	EmitSparks(Contact, Style, bHeavy, bHeavy ? 17 : 11);
+	if (Now - LastDeflect < .045) return;
+	const float Gain = .55f + .45f * FMath::SmoothStep(.045f, .15f, float(Now - LastDeflect));
+	LastDeflect = Now;
+	if (GhostFeedback::Audio())
+	{
+		Play(Profile->Thump, Contact.ImpactPoint, Gain * (bHeavy ? .56f : .41f), bHeavy ? .76f : .9f);
+		if (Style != EGhostGuardStyle::Fist)
+			Play(Profile->Metal, Contact.ImpactPoint, Gain * .18f, Style == EGhostGuardStyle::Axe ? .68f : .84f);
+	}
+	if (Now - LastParry > .115 && Now - LastBreak > .16 && Now - LastBlockSound > .055)
+		Rumble(bHeavy ? .57f : .35f, bHeavy ? .082f : .048f, bHeavy, bHeavy ? 0.f : Side);
+}
+
+void UGhostClashFeedbackComponent::EmitSparks(const FGhostHitContext& Contact, EGhostGuardStyle Style,
+	bool bHeavy, int32 Count, const FGhostGuardResult* Defense)
+{
 	// Keep previous contacts alive during rapid sequences, but cap even pathological overlaps.
 	if (Bursts.Num() >= 6)
 	{
-		const int32 Oldest = Bursts.IndexOfByPredicate([](const FGuardBurst& B){ return B.Outcome == EGhostGuardOutcome::Block; });
+		const int32 Oldest = Bursts.IndexOfByPredicate([](const FGuardBurst& B)
+		{
+			return B.Outcome == EGhostGuardOutcome::Block || B.Outcome == EGhostGuardOutcome::None;
+		});
 		Bursts.RemoveAt(Oldest == INDEX_NONE ? 0 : Oldest,1,EAllowShrinking::No);
 	}
 	auto& B = Bursts.AddDefaulted_GetRef();
-	B.Start = Now;
-	B.Outcome = Result.Outcome;
-	B.Style = Result.Style;
+	B.Start = GetWorld()->GetAudioTimeSeconds();
+	B.Outcome = Defense ? Defense->Outcome : EGhostGuardOutcome::None;
+	B.Style = Style;
 	B.bHeavy = bHeavy;
-	B.Center = P;
-	B.Sparks = FMath::Clamp(Result.Tuning.Sparks,0,64);
+	B.Center = Contact.ImpactPoint;
+	B.Sparks = FMath::Clamp(Count,0,64);
 	B.Seed = int32(GFrameCounter & 0xffff) * 31 + Bursts.Num();
-	B.Push = Result.PushDirection.GetSafeNormal2D(UE_SMALL_NUMBER,-Hero->GetActorForwardVector());
+	B.Push = (Defense ? Defense->PushDirection : Contact.AttackDirection).GetSafeNormal2D(
+		UE_SMALL_NUMBER, Hero->GetActorForwardVector() * (Defense ? -1. : 1.));
 	B.Normal = Contact.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER,-B.Push);
 	B.Reflected = Contact.SlashDirection.GetSafeNormal(UE_SMALL_NUMBER,B.Push).MirrorByVector(B.Normal);
 	B.Foot = Hero->GetActorLocation() - FVector::UpVector*(Hero->GetSimpleCollisionHalfHeight()-3.f);
-	B.bGrounded = Hero->GetCharacterMovement()->IsMovingOnGround();
-	B.bShatter = Result.bShatter && IsValid(Contact.Attacker.Get());
+	B.bGrounded = Defense && Hero->GetCharacterMovement()->IsMovingOnGround();
+	B.bShatter = Defense && Defense->bShatter && IsValid(Contact.Attacker.Get());
 	if (B.bShatter)
 		B.ShatterAt = Contact.Attacker->GetActorLocation() + Contact.Attacker->GetActorForwardVector()*Contact.Attacker->GetSimpleCollisionRadius();
 	DrawSurface(-1.f,-1.f);
@@ -287,7 +315,7 @@ void UGhostClashFeedbackComponent::TickComponent(float Delta, ELevelTick Type, F
 	const bool bCue = CueAge >= 0.f && CueAge < Profile->PauseCueSeconds && Combat->CurrentMove() == CueMove;
 	const double AudioNow = GetWorld()->GetAudioTimeSeconds();
 	Bursts.RemoveAll([AudioNow](const FGuardBurst& B){ return AudioNow-B.Start >= .46; });
-	if (!Bursts.IsEmpty() && Guard.IsValid() && Guard->IsHolding())
+	if (!Bursts.IsEmpty() && Bursts.Last().bGrounded && Guard.IsValid() && Guard->IsHolding())
 	{
 		auto& B = Bursts.Last();
 		B.bBraced |= Guard->IsBraced();

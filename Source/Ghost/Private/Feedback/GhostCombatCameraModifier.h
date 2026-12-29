@@ -26,6 +26,7 @@ public:
 	void Detach();
 	void ResetPresentation();
 	void SpecialPulse(float Degrees, float Seconds, float Peak);
+	void Deflect(const FGhostHitContext& Contact, bool bHeavy, float Side);
 	void PerfectContact(FVector Point, float Degrees);
 	void BreakContact(FVector Point, AActor* Target);
 	void Dodge(FVector Origin);
@@ -38,7 +39,7 @@ public:
 private:
 	// Only one contact owns the lens. Recoil and move framing have separate
 	// lifetimes, so a confirmed shot does not cancel its own muzzle kick.
-	enum class EBeat : uint8 { None, Light, Heavy, Block, Storm, Dodge, Clash, Void, Parry, GuardBreak, Break, Kill };
+	enum class EBeat : uint8 { None, Deflect, Light, Heavy, Block, Storm, Dodge, Clash, Void, Parry, GuardBreak, Break, Kill };
 	struct FOffset
 	{
 		FVector Travel = FVector::ZeroVector;

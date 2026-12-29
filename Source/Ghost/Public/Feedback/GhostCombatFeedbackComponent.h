@@ -15,6 +15,8 @@ class UCameraShakeAsset;
 class UGameplayCameraRigComponent;
 class UGhostCombatCameraModifier;
 class UGhostPerfectDodgeCameraModifier;
+struct FGhostHitContext;
+struct FGhostHitWindow;
 struct FGhostPerfectDodgeSettings;
 enum class EGhostShakeTier : uint8 { Light, Heavy, Break, Execution };
 
@@ -30,6 +32,7 @@ public:
 	void PlayImpact(UCameraShakeAsset* Shake, UCameraRigAsset* Rig, float Scale);
 	bool ShakeContact(EGhostShakeTier Tier, float Strength);
 	bool IsShaking() const;
+	void StrikeBlocked(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bHeavy);
 	void BreakContact(FVector Point, AActor* Target);
 	void PulseFOV(float Degrees, float Seconds, float PeakFraction = .5f);
 	void PlayPerfectDodge(const FGhostPerfectDodgeSettings& Settings);

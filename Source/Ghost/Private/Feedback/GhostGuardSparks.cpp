@@ -225,7 +225,7 @@ void UGhostClashFeedbackComponent::DrawGuards(GhostSlash::FBatch& Ink,GhostSlash
 			const FVector Across = N.Cross(Up).GetSafeNormal(UE_SMALL_NUMBER,Right);
 			Pulse(Light,Prism,P,Across,N.Cross(Across),Age,Profile->RingRadius);
 		}
-		if (!bBreak) Signature(Ink,Light,B.Style,P,X,Y,Age,bParry);
+		if (!bBreak && B.Outcome != Outcome::None) Signature(Ink,Light,B.Style,P,X,Y,Age,bParry);
 		Spray(Ink,Light,P,X,ToView,B.Style,B.Outcome,B.bHeavy,Age,B.Seed,
 			FMath::RoundToInt(B.Sparks*GhostFeedback::ParticleScale()));
 		Light.SparkGain(First,bBreak ? 12.f : bParry ? 8.5f : B.bHeavy ? 4.f : 2.85f);

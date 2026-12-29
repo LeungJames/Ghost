@@ -33,6 +33,7 @@ public:
 	double LastParryTime() const { return LastParry; }
 	double LastBreakTime() const { return LastBreak; }
 	void Assist(const FGhostHitContext& Contact);
+	void Deflect(const FGhostHitContext& Contact, EGhostGuardStyle Style, bool bHeavy, float Side);
 
 protected:
 	virtual void BeginPlay() override;
@@ -54,7 +55,10 @@ private:
 	TArray<FGuardBurst> Bursts;
 	TWeakObjectPtr<UGhostGuardComponent> Guard;
 	double LastBlockSound = -1., LastParry = -1., LastBreak = -1.;
+	double LastDeflect = -1.;
 	void GuardImpact(const FGhostGuardResult& Result);
+	void EmitSparks(const FGhostHitContext& Contact, EGhostGuardStyle Style, bool bHeavy, int32 Count,
+		const FGhostGuardResult* Defense = nullptr);
 	void DrawGuards(GhostSlash::FBatch& Ink, GhostSlash::FBatch& Light, GhostSlash::FBatch& Prism,
 		const FVector& ToView, const FVector& Right, const FVector& Up);
 	UFUNCTION() void PauseWindow();

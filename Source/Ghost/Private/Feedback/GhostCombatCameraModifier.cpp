@@ -97,6 +97,20 @@ void UGhostCombatCameraModifier::SpecialPulse(float Degrees, float Seconds, floa
 	if (bClash) Impact.Peak.Travel.X = 17.;
 }
 
+void UGhostCombatCameraModifier::Deflect(const FGhostHitContext& Contact, bool bHeavy, float Side)
+{
+	if (!Hero.IsValid() || UGhostExecutionComponent::Occupied(Hero.Get()) ||
+		(Impact.Kind == EBeat::Deflect && Age() < .05f) ||
+		!BeginBeat(EBeat::Deflect, bHeavy ? .145f : .105f, .24f)) return;
+	Opponent = Contact.Victim.Get();
+	Impact.Peak.Travel = FVector(bHeavy ? -7. : -4., -Side * 2., 0.);
+	Impact.Peak.Tilt = FRotator(.18, -.32 * Side, .53 * Side);
+	Impact.Peak.Lens = bHeavy ? 1.4f : .8f;
+	Impact.Frequency = bHeavy ? 58.f : 104.f;
+	Impact.Shake = bHeavy ? .42f : .26f;
+	Shake(EGhostShakeTier::Light, Impact.Shake);
+}
+
 void UGhostCombatCameraModifier::PerfectContact(FVector Point, float Degrees)
 {
 	// Non-breaking clashes and confirmed assists share a short rebound.

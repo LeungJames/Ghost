@@ -8,6 +8,8 @@
 #include "GameFramework/GameplayCameraRigComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Feedback/GhostBoneImpactComponent.h"
+#include "Feedback/GhostClashFeedbackComponent.h"
 #include "Feedback/GhostCombatTime.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostPartyComponent.h"
@@ -137,6 +139,32 @@ bool UGhostCombatFeedbackComponent::ShakeContact(EGhostShakeTier Tier, float Str
 bool UGhostCombatFeedbackComponent::IsShaking() const
 {
 	return IsValid(Camera) && Camera->HasCameraSystem() && ActiveShake.IsValid() && Camera->IsCameraShakeAssetPlaying(ActiveShake);
+}
+
+void UGhostCombatFeedbackComponent::StrikeBlocked(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bHeavy)
+{
+	const auto* Hero = Cast<AGhostCharacter>(GetOwner());
+	if (!Hero || Contact.Attacker.Get() != Hero || !Hero->IsLocallyControlled() || !Hero->IsPlayerControlled()) return;
+	const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
+	const bool bLeft = Contact.SourceBone == TEXT("hand_l") || Contact.SourceBone == TEXT("foot_l");
+	const float Side = Hit.SwingSide != 0.f ? Hit.SwingSide : bLeft ? -1.f : 1.f;
+	using S = EGhostGuardStyle;
+	const S Style = Hit.Shape == EGhostHitShape::Fist ? S::Fist : Cue.Weapon == EGhostWeaponFeel::Axe ? S::Axe :
+		Hit.Ignition > 0 || Cue.Weapon == EGhostWeaponFeel::Ember ? S::Ember : S::Katana;
+
+	// This is recoil on the striking limb. No hit confirmation, player block
+	// or parry event is produced, even if the boxer also counters this frame.
+	if (auto* Bones = Hero->FindComponentByClass<UGhostBoneImpactComponent>())
+	{
+		FGhostBoneImpactSettings Pulse;
+		Pulse.RecoilDegrees = bHeavy ? 5.7f : Cue.bRapid ? 3.f : 4.4f;
+		Pulse.Duration = bHeavy ? .145f : Cue.bRapid ? .075f : .11f;
+		Pulse.ReboundRatio = .42f;
+		Bones->PlayImpact(Contact, Pulse, true);
+	}
+	if (auto* Clash = Hero->FindComponentByClass<UGhostClashFeedbackComponent>())
+		Clash->Deflect(Contact, Style, bHeavy, Side);
+	if (IsValid(Presentation)) Presentation->Deflect(Contact, bHeavy, Side);
 }
 
 void UGhostCombatFeedbackComponent::BreakContact(FVector Point, AActor* Target)
