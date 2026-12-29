@@ -68,6 +68,7 @@ void AGhostEnemyCharacter::BeginPlay()
 	Super::BeginPlay();
 	// The giant and the duelist keep their authored death poses.
 	if (IsA<AGhostBossCharacter>() || IsA<AGhostRivalCharacter>()) return;
+	if (auto* Burst = GetWorld()->GetSubsystem<UGhostDeathBurst>()) Burst->Prepare(GetActorLocation());
 	Health->OnDied.AddUObject(this, &AGhostEnemyCharacter::Disperse);
 	Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostEnemyCharacter::RestoreBody);
 }

@@ -14,6 +14,7 @@ class GHOST_API UGhostDeathBurst final : public UWorldSubsystem
 {
 	GENERATED_BODY()
 public:
+	void Prepare(const FVector& At);
 	void Emit(const AGhostEnemyCharacter& Enemy, const FGhostHitContext* Contact);
 	void Cancel(const AGhostEnemyCharacter& Enemy);
 	virtual void Deinitialize() override;
@@ -29,7 +30,7 @@ private:
 	{
 		TWeakObjectPtr<const AGhostEnemyCharacter> Victim;
 		TArray<FGrain> Grains;
-		double Born;
+		double ReleaseAt;
 		uint64 Frame;
 		FVector Pivot;
 		FVector Outward = FVector::ZeroVector;
