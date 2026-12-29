@@ -73,6 +73,8 @@ void UGhostAnimInstance::NativeInitializeAnimation()
 	bAirStrikeRecovery = false;
 	bBladeGuard = false;
 	EquippedLoop = nullptr;
+	ForwardCarry = nullptr;
+	CarryRelease = 0.f;
 }
 
 void UGhostAnimInstance::ReturnToIdle()
@@ -134,14 +136,19 @@ void UGhostAnimInstance::PlayEquippedLoop(UAnimSequence* Clip, float Phase)
 	ActiveClip = Clip->GetFName();
 }
 
+float UGhostAnimInstance::CarryPhase() const
+{
+	const float Phase = Montage_GetPosition(ActiveMontage) / ActiveMontage->GetPlayLength();
+	return FMath::Frac(1.f + Phase - PhaseOffset);
+}
+
 bool UGhostAnimInstance::SampleRunCarry(FGhostGuardPose& Out) const
 {
-	if (!ForwardCarry || ForwardCarry == EquippedLoop || !ActiveMontage || !Montage_IsActive(ActiveMontage)) return false;
-	const float Phase = Montage_GetPosition(ActiveMontage) / ActiveMontage->GetPlayLength();
+	if (!ForwardCarry || !ActiveMontage || !Montage_IsActive(ActiveMontage)) return false;
 	Out = {};
 	Out.Stance = ForwardCarry;
-	Out.StanceWeight = 1.f;
-	Out.StanceTime = FMath::Frac(1.f + Phase - PhaseOffset) * ForwardCarry->GetPlayLength();
+	Out.StanceWeight = 1.f - FMath::SmoothStep(.5f * BlendTime, 1.5f * BlendTime, CarryRelease);
+	Out.StanceTime = (CarryRelease > 0.f ? LastCarryPhase : CarryPhase()) * ForwardCarry->GetPlayLength();
 	return true;
 }
 
@@ -219,18 +226,27 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			TravelSector = (FMath::RoundToInt(MovementAngle / 45.f) + 8) % 8;
 		float Phase = 0.f;
 		float PlayRate = GaitRate;
-		if (bStrafe && !bWalking && Set->RunStrides.Num() == 8)
+		auto* Carry = Set->RunStrides.Num() == 8 && Set->Walk.Num() == 8 ? Set->Walk[0].Get() : nullptr;
+		if (bStrafe && !bWalking && Carry)
 		{
+			// Frank's sprint bends the torso by 48 degrees. Keep its legs and
+			// drive the upright shoulder carry with the same foot on every heading.
+			constexpr float CarryLeftPlant = 67.f / 70.f;
 			const auto& Stride = Set->RunStrides[TravelSector];
-			ForwardCarry = Loops[0];
-			const float Offset = Stride.LeftPlant - Set->RunStrides[0].LeftPlant;
-			if (PreviousCarry == ForwardCarry && ActiveMontage && Montage_IsActive(ActiveMontage))
-			{
-				const float Previous = Montage_GetPosition(ActiveMontage) / ActiveMontage->GetPlayLength();
-				Phase = FMath::Frac(2.f + Previous + Offset - PhaseOffset);
-			}
+			ForwardCarry = Carry;
+			const float Offset = Stride.LeftPlant - CarryLeftPlant;
+			if (PreviousCarry == Carry && CarryRelease == 0.f && ActiveMontage && Montage_IsActive(ActiveMontage))
+				Phase = FMath::Frac(1.f + CarryPhase() + Offset);
+			CarryRelease = 0.f;
 			PhaseOffset = Offset;
 			PlayRate = FMath::Clamp(GroundSpeed / FMath::Max(1.f, Stride.Speed), .35f, 1.35f);
+		}
+		else if (Carry && PreviousCarry == Carry && ActiveMontage && Montage_IsActive(ActiveMontage))
+		{
+			// Mask the outgoing sprint while its full-body slot blends to idle or walk.
+			if (CarryRelease == 0.f) LastCarryPhase = CarryPhase();
+			CarryRelease += DeltaSeconds;
+			if (CarryRelease < 1.5f * BlendTime) ForwardCarry = Carry;
 		}
 		PlayEquippedLoop(bStrafe ? Loops[TravelSector].Get() : Set->Idle.Get(), Phase);
 		LocomotionState = bStrafe ? EState::Loop : EState::Idle;
