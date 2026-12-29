@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Training/GhostTrainingRules.h"
+#include "Training/GhostQuickTraining.h"
 #include "Training/GhostCombatRecorder.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
@@ -436,6 +437,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	bMeleeSwing = UsesMeleePoise() && !bReaction && !Move->Hits.IsEmpty() &&
 		Move->Hits[0].Shape == EGhostHitShape::Fist && !FGhostThreat::IsSpecial(*Move);
 	const auto* Rival = Cast<AGhostRivalCharacter>(Character.Get());
+	bRetireLinks = false;
 	bRivalSwing = Rival && !bReaction && !Move->Hits.IsEmpty() && !FGhostThreat::IsSpecial(*Move);
 	if (bRivalSwing && !bPursuitLink)
 	{
@@ -590,6 +592,12 @@ void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 	ActiveSet = nullptr;
 	Trace->ResetAttack();
 	OnMoveEnded.Broadcast(ID);
+}
+
+void UGhostCombatComponent::RetireFollowUps()
+{
+	if (IsChasingMiss()) InterruptMove();
+	else if (Active) bRetireLinks = true;
 }
 
 void UGhostCombatComponent::InterruptMove()
@@ -850,7 +858,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	if (Hit.bMeleeImpact || Hit.Rebound.Height > 0.f)
 		if (auto* Fighter = Cast<AGhostHordeFighter>(Character)) Fighter->ReserveSlamImpact();
 	float DamageTaken = Hit.Damage;
-	if (const auto* Lab = GhostPractice::Active(GetWorld()); Lab && Lab->Health!=0)
+	if (const auto* Lab = GhostPractice::Active(GetWorld()); (Lab && Lab->Health != 0) || GhostQuick::Unlimited(GetWorld()))
 		DamageTaken = FMath::Min(DamageTaken,FMath::Max(0.f,Health->Health-1.f));
 	Health->TakeHit(DamageTaken, Contact);
 	if (Health->IsDead() && BladeHeat) BladeHeat->Reset();
@@ -1220,9 +1228,9 @@ void UGhostCombatComponent::FinishMoveTick(float From)
 		{
 			MeleeOutcome = EGhostMeleeOutcome::Miss;
 			UGhostCombatRecorder::EndAttack(*this);
-			if (BeginMissChase()) return;
+			if (CanFollowUp() && BeginMissChase()) return;
 		}
-		if (bPunch)
+		if (bPunch && CanFollowUp())
 		{
 			if (CastChecked<AGhostEnemyCharacter>(Character)->ContinueMeleeCombo() || !Active) return;
 			if (Sparring && M.Hits.Last().bMeleeFinisher) Sparring->AfterVolley();

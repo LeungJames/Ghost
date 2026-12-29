@@ -1,5 +1,6 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Training/GhostTrainingRules.h"
+#include "Training/GhostQuickTraining.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Characters/GhostBossCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -89,7 +90,7 @@ bool UGhostExecutionComponent::Eligible(ACharacter* Target)
 	const auto* Enemy = Cast<AGhostEnemyCharacter>(Target);
 	if (!IsValid(Enemy) || !Enemy->Health || Enemy->Health->IsDead() || Occupied(Enemy) ||
 		!Enemy->GetCharacterMovement()->IsMovingOnGround()) return false;
-	if (const auto* Lab = GhostPractice::Active(Enemy->GetWorld()); Lab && Lab->Health != 0) return false;
+	if (const auto* Lab = GhostPractice::Active(Enemy->GetWorld()); (Lab && Lab->Health != 0) || GhostQuick::Unlimited(Enemy->GetWorld())) return false;
 	if (const auto* Guard = Enemy->FindComponentByClass<UGhostGuardComponent>()) return Guard->CanExecute();
 	const auto* Boss = Cast<AGhostBossCharacter>(Enemy);
 	const float Fraction = Boss ? .10f : .20f;

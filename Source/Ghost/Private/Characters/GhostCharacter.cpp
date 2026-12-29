@@ -525,5 +525,7 @@ void AGhostCharacter::ToggleEnemy()
 }
 void AGhostCharacter::ResetGym()
 {
+	if (auto* Lab = FindComponentByClass<UGhostTrainingComponent>(); Lab && Lab->SupportsQuick() && !Lab->IsActive())
+		return Lab->ResetQuick();
 	if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>()) Gym->ResetGym();
 }

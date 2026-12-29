@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Training/GhostQuickTraining.h"
 
 namespace GhostDuelAI
 {
@@ -119,8 +120,13 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 	using namespace GhostDuelAI;
 	const float Gap = Rival.GetHorizontalDistanceTo(&Target);
 	const bool bLate = Rival.IsSecondPhase();
+	const auto* Settings = GhostQuick::Active(Rival.GetWorld());
+	const float GuardBias = Settings ? Settings->GuardWeight() : 1.f;
 	auto Eligible = [&](const FGhostRivalChoice& Choice)
 	{
+		if (Choice.ID == TEXT("Rival.Guard") && GuardBias <= 0.f) return false;
+		if (Settings && Settings->Behavior == EGhostBehavior::Offense &&
+			(Evasive(Choice.ID) || Choice.ID == TEXT("Rival.Feint"))) return false;
 		if ((Choice.bLate && !bLate) || Gap < Choice.NearRange || Gap > Choice.FarRange ||
 			(Evasive(Choice.ID) && Now<EvadeReady) || (Special(Choice.ID) && Now<SpecialReady)) return false;
 		const double* Time = Used.Find(Choice.ID);
@@ -178,7 +184,8 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 		// An observed close exchange biases the next decision, never a live strike.
 		const bool bPressure = Seen && Seen->At >= LastExchange && Now - LastExchange < 1.25 &&
 			FVector::Dist2D(Seen->Position,Rival.GetActorLocation()) < 205.;
-		const float Score = Choice.Weight * Factor * (Choice.ID == TEXT("Rival.Guard") && bPressure ? 2.4f : 1.f);
+		const float Bias = Choice.ID == TEXT("Rival.Guard") ? GuardBias * (bPressure ? 2.4f : 1.f) : 1.f;
+		const float Score = Choice.Weight * Factor * Bias;
 		Weight += Score;
 		if (Random.FRand()*Weight < Score) Pick = Choice.ID;
 	}

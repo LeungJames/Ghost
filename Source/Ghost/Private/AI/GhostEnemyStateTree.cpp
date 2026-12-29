@@ -1,6 +1,8 @@
 #include "AI/GhostEnemyStateTree.h"
 
 #include "AI/GhostHordeDirector.h"
+#include "AI/GhostRivalProfile.h"
+#include "Training/GhostQuickTraining.h"
 #include "Engine/World.h"
 #include "NavigationData.h"
 #include "Training/GhostGymGameMode.h"
@@ -30,6 +32,8 @@ namespace GhostEnemy
 
 	static APawn* GetTarget(const AGhostEnemyCharacter& Enemy)
 	{
+		if (const auto* S = GhostQuick::Active(Enemy.GetWorld()); S && S->Behavior == EGhostBehavior::Defense)
+			return nullptr;
 		const auto* Gym = Enemy.GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
 		if (const auto* Rival = Cast<AGhostRivalCharacter>(&Enemy); Rival && Rival->IsDrawing()) return nullptr;
 		// Keep spectators in Chase so they can sidestep. Only the chosen pair
@@ -89,6 +93,7 @@ EStateTreeRunStatus FGhostEnemyTask::EnterState(FStateTreeExecutionContext& Cont
 		// The director counts recovery while the previous attacker backs away.
 		const auto* Gym = Enemy ? Enemy->GetWorld()->GetAuthGameMode<AGhostGymGameMode>() : nullptr;
 		Data.Remaining = Enemy && !(Gym && Gym->Director) ? Enemy->AttackRecovery() : 0.f;
+		if (const auto* S = Enemy ? GhostQuick::Active(Enemy->GetWorld()) : nullptr) Data.Remaining *= S->RecoveryScale();
 	}
 	return EStateTreeRunStatus::Running;
 }
@@ -158,6 +163,18 @@ EStateTreeRunStatus FGhostEnemyTask::Tick(FStateTreeExecutionContext& Context, f
 					Gym->Director->PathFailed(*Enemy);
 			}
 			return EStatus::Running;
+		}
+		if (const auto* S = GhostQuick::Active(Enemy->GetWorld()); S && S->Behavior == EGhostBehavior::Fixed && S->IsRival())
+		{
+			const auto* Set = Cast<UGhostRivalProfile>(Enemy->Combat->MoveSet.Get());
+			const auto* Choice = Set ? Set->Choice(S->FixedMove()) : nullptr;
+			if (Choice && Enemy->GetHorizontalDistanceTo(Target) < Choice->NearRange && !Enemy->Combat->IsBusy())
+			{
+				if (!bIdle) AI->StopMovement();
+				const FVector Away = (Enemy->GetActorLocation() - Target->GetActorLocation()).GetSafeNormal2D();
+				Enemy->AddMovementInput(Away);
+				return EStatus::Running;
+			}
 		}
 		if (bIdle && Data.Remaining <= 0.f)
 		{

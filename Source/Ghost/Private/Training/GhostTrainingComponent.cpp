@@ -9,7 +9,6 @@
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostPartyComponent.h"
-#include "Combat/GhostSparringComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Training/GhostEncoreComponent.h"
 #include "Engine/World.h"
@@ -116,7 +115,8 @@ void UGhostTrainingComponent::ConfigureQuick(bool bResetResistance)
 	auto* Combat = Enemy->Combat.Get();
 	if (bDummy || bDefense)
 	{
-		if (auto* AI = Enemy->GetController()) AI->StopMovement();
+		if (!Combat->IsStunned() && Enemy->GetCharacterMovement()->IsMovingOnGround())
+			if (auto* AI = Enemy->GetController()) AI->StopMovement();
 		const auto* Move = Combat->MoveSet ? Combat->MoveSet->Find(Combat->CurrentMove()) : nullptr;
 		if (!Combat->IsStunned() && (Combat->IsChasingMiss() || (Move && !Move->Hits.IsEmpty())))
 			Combat->InterruptMove();
@@ -141,6 +141,9 @@ bool UGhostTrainingComponent::ApplyQuick(FGhostQuickTrainingSettings Settings)
 	if (bReplace && !Gym->UseTrainingEnemy(Settings.IsRival() ? AGhostRivalCharacter::StaticClass() : nullptr))
 		return false;
 	const bool bMode = Quick.Behavior != Settings.Behavior;
+	if (!bRestart && (bMode || Quick.FixedMove() != Settings.FixedMove() ||
+		(Settings.Behavior == EGhostBehavior::Fixed && Quick.Pattern != Settings.Pattern)))
+		Gym->GetEnemy()->Combat->RetireFollowUps();
 	const bool bDummy = Settings.Behavior == EGhostBehavior::Dummy;
 	const bool bResistance = (bMode && (bDummy || Quick.Behavior == EGhostBehavior::Dummy)) ||
 		(bDummy && Quick.bRealPoise != Settings.bRealPoise);

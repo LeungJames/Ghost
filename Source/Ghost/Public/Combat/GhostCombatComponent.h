@@ -87,6 +87,9 @@ public:
 	bool ResistsControl() const;
 	EGhostMeleeOutcome LastMeleeOutcome() const { return MeleeOutcome; }
 	bool IsChasingMiss() const { return ChaseElapsed >= 0.f; }
+	// Switching drills retires follow-ups without removing armor or active frames.
+	void RetireFollowUps();
+	bool CanFollowUp() const { return !bRetireLinks; }
 	UFUNCTION(BlueprintPure) bool IsStunned() const;
 	UFUNCTION(BlueprintPure) bool IsFrozen() const { return FreezeRemaining > 0; }
 	bool InAirDescent() const;
@@ -137,6 +140,7 @@ private:
 	EGhostMeleeOutcome MeleeOutcome = EGhostMeleeOutcome::None;
 	bool bMeleeSwing = false;
 	bool bRivalSwing = false;
+	bool bRetireLinks = false;
 	bool bLatePursuit = false;
 	uint8 PursuitCutsLeft = 0;
 	FName PursuitCut;

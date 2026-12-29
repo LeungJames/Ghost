@@ -49,5 +49,6 @@ private:
 	float RiposteFrame = 0.f;
 	bool bPursueHit = false;
 	float Recovery = 0.f;
+	double PracticeGuardReady = 0.;
 	FGhostRivalBrain Brain;
 };

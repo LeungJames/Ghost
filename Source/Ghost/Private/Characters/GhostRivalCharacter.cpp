@@ -17,6 +17,7 @@
 #include "Feedback/GhostRivalVisualComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Training/GhostQuickTraining.h"
 
 AGhostRivalCharacter::AGhostRivalCharacter()
 {
@@ -57,6 +58,8 @@ bool AGhostRivalCharacter::IsDrawing() const
 
 bool AGhostRivalCharacter::IsSecondPhase() const
 {
+	if (const auto* S = GhostQuick::Active(GetWorld()); S && S->IsRival() && S->Stage != EGhostStage::Auto)
+		return S->Stage == EGhostStage::Second;
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
 	return Profile && Health->Health <= Health->MaxHealth*Profile->PhaseThreshold;
 }
@@ -66,6 +69,17 @@ FName AGhostRivalCharacter::SelectAttack(const APawn& Target, bool bPursuing) co
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
 	if (!Profile || IsDrawing() || Guard->IsBroken() || IsPassive() || Combat->IsStunned() ||
 		Combat->IsFrozen() || GetCharacterMovement()->IsFalling()) return NAME_None;
+	if (const auto* S = GhostQuick::Active(GetWorld()); S && S->IsRival())
+	{
+		if (S->Behavior == EGhostBehavior::Defense || S->Behavior == EGhostBehavior::Dummy) return NAME_None;
+		if (S->Behavior == EGhostBehavior::Fixed)
+		{
+			const auto* Choice = Profile->Choice(S->FixedMove());
+			const float Gap = GetHorizontalDistanceTo(&Target);
+			return Choice && (!Choice->bLate || IsSecondPhase()) && Gap >= Choice->NearRange && Gap <= Choice->FarRange
+				? Choice->ID : NAME_None;
+		}
+	}
 	return Brain.Choose(*this,*Profile,Target,GetWorld()->GetTimeSeconds());
 }
 
@@ -87,6 +101,7 @@ void AGhostRivalCharacter::BeginAction(FName Move)
 
 void AGhostRivalCharacter::OnBlock(bool bLeft)
 {
+	if (const auto* S = GhostQuick::Active(GetWorld()); S && S->Behavior != EGhostBehavior::Duel) return;
 	if (IsPassive() || Combat->CurrentMove() != TEXT("Rival.Guard")) return;
 	// Absorb sustained pressure. Each successive contact defers the answer.
 	Riposte = bLeft ? TEXT("Rival.ReturnL") : TEXT("Rival.ReturnR");
@@ -128,13 +143,13 @@ void AGhostRivalCharacter::Footwork()
 	if (Combat->IsChasingMiss()) return;
 	const FName Move = Combat->CurrentMove();
 	const float Frame = Combat->GetFrame();
-	if (Move == TEXT("Rival.Guard") && !IsPassive() && !Riposte.IsNone() && Frame >= RiposteFrame)
+	if (Move == TEXT("Rival.Guard") && !IsPassive() && Combat->CanFollowUp() && !Riposte.IsNone() && Frame >= RiposteFrame)
 	{
 		const FName Next = Riposte;
 		if (Combat->TryStartMove(Next)) AttackStarted(Next);
 		return;
 	}
-	if (Move == TEXT("Rival.Chase") && !IsPassive() && bPursueHit && Frame >= 26.f)
+	if (Move == TEXT("Rival.Chase") && !IsPassive() && Combat->CanFollowUp() && bPursueHit && Frame >= 26.f)
 	{
 		// The follow-up is a new attack and travels on the already committed line.
 		const FName Next(TEXT("Rival.Follow"));
@@ -162,6 +177,14 @@ void AGhostRivalCharacter::Tick(float DeltaSeconds)
 		Guard->IsBroken() || UGhostExecutionComponent::Occupied(this) || !GetCharacterMovement()->IsMovingOnGround()) return;
 	if (Combat->IsBusy()) Footwork();
 	else UpdateGait();
+	const auto* S = GhostQuick::Active(GetWorld());
+	if (!S || S->Behavior != EGhostBehavior::Defense || IsPassive()) return;
+	Riposte = NAME_None;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
+	if (!Combat->IsBusy() && Now >= PracticeGuardReady && Player && !UGhostExecutionComponent::Protected(Player)
+		&& Combat->TryStartMove(TEXT("Rival.Guard")))
+		PracticeGuardReady = Now + 2. / S->GuardWeight();
 }
 
 bool AGhostRivalCharacter::SampleCombatStance(FGhostGuardPose& Out) const
@@ -218,6 +241,7 @@ void AGhostRivalCharacter::UpdateGait()
 void AGhostRivalCharacter::ResetAI()
 {
 	Brain.Reset();
+	PracticeGuardReady = 0.;
 	bCloseStep = false;
 	WalkSector = 0;
 	GetCharacterMovement()->MaxWalkSpeed = 395.f;

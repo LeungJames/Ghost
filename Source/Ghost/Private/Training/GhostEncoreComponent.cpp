@@ -1,5 +1,6 @@
 #include "Training/GhostEncoreComponent.h"
 #include "Training/GhostTrainingRules.h"
+#include "Training/GhostQuickTraining.h"
 
 #include "Algo/Count.h"
 #include "Combat/GhostCombatComponent.h"
@@ -54,7 +55,7 @@ void UGhostEncoreComponent::Toggle()
 		return;
 	}
 
-	if (GhostPractice::Active(GetWorld())) return;
+	if (GhostPractice::Active(GetWorld()) || GhostQuick::Assisted(GetWorld())) return;
 	Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
 	if (!Combat) return;
 	if (!Record)
@@ -93,7 +94,7 @@ void UGhostEncoreComponent::EndPlay(const EEndPlayReason::Type Reason)
 
 void UGhostEncoreComponent::ResetChain()
 {
-	if (GhostPractice::Active(GetWorld()))
+	if (GhostPractice::Active(GetWorld()) || GhostQuick::Assisted(GetWorld()))
 	{
 		Unbind();
 		State = EPhase::Off;

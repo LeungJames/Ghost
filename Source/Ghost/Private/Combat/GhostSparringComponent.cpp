@@ -10,6 +10,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Training/GhostQuickTraining.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace GhostSparring
@@ -87,14 +88,23 @@ void UGhostSparringComponent::TickComponent(float Delta, ELevelTick Type, FActor
 		return;
 	}
 	if (Start >= 0. && !IsBracing()) Start = -1.;
+	const auto* Settings = GhostQuick::Active(GetWorld());
+	const float Weight = Settings ? Settings->GuardWeight() : 1.f;
+	if (Weight <= 0.f)
+	{
+		Start = AttemptUntil = -1.;
+		return;
+	}
+	const bool bDefense = Settings && Settings->Behavior == EGhostBehavior::Defense;
+	if (bDefense && Start < 0.) AttemptUntil = Now;
 	if (AttemptUntil < Now || Now < Ready || Boxer->Combat->IsFrozen() || IsResistingLift()) return;
 	const auto* Player = UGameplayStatics::GetPlayerCharacter(this, 0);
 	if (!Player || UGhostExecutionComponent::Protected(Player)) return;
 	const FVector To = Player->GetActorLocation() - Boxer->GetActorLocation();
-	if (To.Size2D() > 245. || Boxer->GetActorForwardVector().Dot(To.GetSafeNormal2D()) < .50) return;
+	if (!bDefense && (To.Size2D() > 245. || Boxer->GetActorForwardVector().Dot(To.GetSafeNormal2D()) < .50)) return;
 	// Respond to a completed exchange. No polling inputs or interrupting a live chain.
 	Start = Now;
-	Ready = Now + GhostSparring::Cooldown;
+	Ready = Now + (bDefense ? 1.12f : GhostSparring::Cooldown) / Weight;
 	AttemptUntil = -1.;
 }
 

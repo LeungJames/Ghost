@@ -25,6 +25,7 @@
 #include "Ghost/Ghost.h"
 #include "Kismet/GameplayStatics.h"
 #include "Training/GhostGymGameMode.h"
+#include "Training/GhostQuickTraining.h"
 #include "UObject/ConstructorHelpers.h"
 
 AGhostEnemyCharacter::AGhostEnemyCharacter()
@@ -119,6 +120,7 @@ void AGhostEnemyCharacter::SetPassive(bool bNewPassive)
 
 FName AGhostEnemyCharacter::SelectAttack(const APawn& Target, bool bPursuing) const
 {
+	if (const auto* S = GhostQuick::Active(GetWorld()); S && S->Behavior == EGhostBehavior::Defense) return NAME_None;
 	const float Range = bPursuing ? FMath::Min(ChaseStopDistance, PunchRange) : PunchRange;
 	const auto* Set = Combat->MoveSet.Get();
 	if (!Set || GetDistanceTo(&Target) > Range) return NAME_None;
@@ -163,6 +165,16 @@ bool AGhostEnemyCharacter::ContinueMeleeCombo()
 	const int32 Step = FMath::Max(1, MeleeStep);
 	auto Choices = GhostMelee::Choices(Current,Step,Outcome,bPreviousBlock,Guard && Guard->IsHolding(),
 		Combat->EnemyPoiseRatio(),Distance);
+	if (const auto* S = GhostQuick::Active(GetWorld()); S && S->Behavior == EGhostBehavior::Fixed)
+	{
+		// Fixed strings keep their exact order even after blocks and at low poise.
+		Choices.Reset();
+		const bool bPursuit = S->Pattern == 4;
+		if (S->Pattern >= 1 && Step <= (bPursuit ? 2 : 1) && Distance <= GhostMelee::JabReach)
+			Choices.Add(Step == 1 ? GhostMelee::Fast2 : GhostMelee::Fast1);
+		else if (S->Pattern >= 2 && Step == (bPursuit ? 3 : 2) && Distance <= GhostMelee::FinishReach)
+			Choices.Add(S->Pattern == 3 ? GhostMelee::FinishSlow : GhostMelee::FinishFast);
+	}
 	const auto* Set = Combat->CurrentSet();
 	Choices.RemoveAll([Set](FName ID)
 	{
