@@ -1337,7 +1337,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
 	if (auto* Chased = ChasedVictim.Get(); Chased && !Chased->Movement->IsFalling()) ChasedVictim.Reset();
 	if (CounterRemaining > 0.f && Delta > 0.f &&
-		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= 0.f) ClearCounter();
+		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= UE_KINDA_SMALL_NUMBER) ClearCounter();
 	AdvanceRise(Delta);
 	const bool bAir = Movement->IsFalling();
 	if (FX && bWasAir != bAir && !Active && !IsStunned()) FX->AirChanged(bAir);

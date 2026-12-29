@@ -97,8 +97,9 @@ float UGhostCombatTime::Parry(UGhostCombatComponent& Hero, EGhostCutRole Cut, bo
 	if (auto* Time = Hero.GetWorld()->GetSubsystem<UGhostCombatTime>(); Time && GhostFeedback::SlowMotion())
 	{
 		if (bBreak) Time->Request(Hero, EBeat::BreakParry, .18f, .30f, .16f);
-		else if (bTail) Time->Request(Hero, EBeat::Clash, .28f, .22f, .12f);
-		else if (bStrong) Time->Request(Hero, EBeat::Clash, .40f, .18f, .10f);
+		// Leave enough real time to counter after the defender's full backstep.
+		else if (bTail) Time->Request(Hero, EBeat::Clash, .28f, .18f, .10f);
+		else if (bStrong) Time->Request(Hero, EBeat::Clash, .40f, .14f, .08f);
 		else if (!bQuick) Time->Request(Hero, EBeat::Clash, .55f, .14f, .08f);
 	}
 	return Stop;
