@@ -172,6 +172,28 @@ bool AGhostRivalCharacter::Deflected(FName MoveID, int32 Window, ACharacter& Def
 	return false;
 }
 
+namespace GhostRivalEscape
+{
+	static FName Answer(const UGhostRivalProfile& Profile, const FGhostRivalBrain& Brain,
+		const FGhostQuickTrainingSettings* Settings, bool bLate, double Now, double Gap, FName Preferred)
+	{
+		const FName Options[] = {Preferred, TEXT("Rival.Quick"), TEXT("Rival.Guard"),
+			TEXT("Rival.Crescent"), TEXT("Rival.Tempest")};
+		for (FName ID : Options)
+		{
+			const auto* Attack = Profile.Choice(ID);
+			if (!Attack || (Attack->bLate && !bLate) || Gap < Attack->NearRange ||
+				Gap > Attack->FarRange || !Brain.CanAnswer(*Attack,Now)) continue;
+			if (Settings && ID == TEXT("Rival.Guard") && Settings->GuardWeight() <= 0.f) continue;
+			if (Settings && Settings->Waves == EGhostIntensity::Off &&
+				(Attack->Sequence == EGhostRivalSequence::Barrage || Attack->Sequence == EGhostRivalSequence::Hybrid))
+				continue;
+			return ID;
+		}
+		return NAME_None;
+	}
+}
+
 void AGhostRivalCharacter::PrepareEscape(FName Move)
 {
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
@@ -180,38 +202,32 @@ void AGhostRivalCharacter::PrepareEscape(FName Move)
 	const bool bLate = IsSecondPhase();
 	const auto& Motion = bLate ? Profile->SecondEscape : Profile->FirstEscape;
 	const double Now = GetWorld()->GetTimeSeconds();
-	auto Available = [&](FName ID)
-	{
-		const auto* Attack = Profile->Choice(ID);
-		return Attack && (!Attack->bLate || bLate) && Brain.CanAnswer(*Attack,Now);
-	};
-	const bool bWave = !S || S->Waves != EGhostIntensity::Off;
-	const bool bGuard = (!S || S->GuardWeight() > 0.f) && Available(TEXT("Rival.Guard"));
 	const FVector Back = -GetActorForwardVector();
-	FVector Direction;
-	if (Move == TEXT("Rival.EscapeBack"))
-	{
-		Direction = Back;
-		if (bWave && Available(TEXT("Rival.Crescent")) && (!bGuard || FMath::FRand() < .66f))
-			Reply = TEXT("Rival.Crescent");
-		else if (bGuard) Reply = TEXT("Rival.Guard");
-	}
-	else
-	{
-		Direction = Move == TEXT("Rival.EscapeLeft") ? -SideAxis : SideAxis;
-		if (bLate && bWave && Available(TEXT("Rival.Tempest")) && FMath::RandBool())
-		{
-			Direction = (Back + Direction).GetSafeNormal2D();
-			Reply = TEXT("Rival.Tempest");
-		}
-		else if (Available(TEXT("Rival.Quick"))) Reply = TEXT("Rival.Quick");
-		else if (bGuard) Reply = TEXT("Rival.Guard");
-	}
-	double Distance = FMath::FRandRange(Motion.ShortStep,FMath::Max(Motion.ShortStep,Motion.LongStep));
-	// Keep a short lateral retreat within reach of the returning draw cut.
-	if (Reply == TEXT("Rival.Quick"))
-		Distance = FMath::Min(Distance,FMath::Max(225.,double(Motion.ShortStep)));
+	const bool bBack = Move == TEXT("Rival.EscapeBack");
+	FVector Direction = bBack ? Back : (Move == TEXT("Rival.EscapeLeft") ? -SideAxis : SideAxis);
+	const auto* Tempest = Profile->Choice(TEXT("Rival.Tempest"));
+	const bool bHybrid = !bBack && bLate && (!S || S->Waves != EGhostIntensity::Off) &&
+		Tempest && Brain.CanAnswer(*Tempest,Now) && FMath::RandBool();
+	if (bHybrid) Direction = (Back + Direction).GetSafeNormal2D();
+	const FName Preferred = bHybrid ? TEXT("Rival.Tempest") : bBack ? TEXT("Rival.Crescent") : TEXT("Rival.Quick");
+	const float LongStep = FMath::Max(Motion.ShortStep,Motion.LongStep);
+	const float Distance = FMath::FRandRange(Motion.ShortStep,LongStep);
 	EscapeTravel = Direction * Distance;
+
+	// Try a short draw step or a longer wave setup if the chosen stride
+	// would land between their ranges. Never shorten the retreat into a shuffle.
+	const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
+	if (!Player) return;
+	const FVector Offset = Player->GetActorLocation()-GetActorLocation();
+	for (float Travel : {Distance,Motion.ShortStep,LongStep})
+	{
+		const auto Answer = GhostRivalEscape::Answer(*Profile,Brain,S,bLate,Now,(Offset-Direction*Travel).Size2D(),Preferred);
+		if (Answer.IsNone()) continue;
+		if (!Reply.IsNone() && Answer != Preferred) continue;
+		Reply = Answer;
+		EscapeTravel = Direction * Travel;
+		if (Reply == Preferred) break;
+	}
 }
 
 void AGhostRivalCharacter::AdvanceEscape(const ACharacter& Player,float Frame)
@@ -230,14 +246,17 @@ void AGhostRivalCharacter::AdvanceEscape(const ACharacter& Player,float Frame)
 	const double Turn = 6. * FMath::Max(Frame-LastMotionFrame,0.f);
 	const double Yaw = FMath::FixedTurn(GetActorRotation().Yaw,ToPlayer.Rotation().Yaw,Turn);
 	SetActorRotation(FRotator(0.,Yaw,0.));
-	if (Reply.IsNone() || Frame < 20.f || FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw,ToPlayer.Rotation().Yaw)) > 20.)
+	if (Frame < 20.f || FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw,ToPlayer.Rotation().Yaw)) > 20.)
 		return;
-	const FName Next = Reply;
+	// The player can close in or back off while the step plays. Re-evaluate
+	// once at commitment, then let the normal AI resume if no answer fits.
+	EscapeTravel = FVector::ZeroVector;
+	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
+	if (!Profile) return;
+	const FName Next = GhostRivalEscape::Answer(*Profile,Brain,S,IsSecondPhase(),GetWorld()->GetTimeSeconds(),
+		ToPlayer.Size2D(),Reply);
 	Reply = NAME_None;
-	if ((Next == TEXT("Rival.Guard") && S && S->GuardWeight() == 0.f) ||
-		(Next == TEXT("Rival.Quick") && ToPlayer.Size2D() > 330.) ||
-		((Next == TEXT("Rival.Crescent") || Next == TEXT("Rival.Tempest")) &&
-			((S && S->Waves == EGhostIntensity::Off) || ToPlayer.Size2D() < 240.))) return;
+	if (Next.IsNone()) return;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostRivalAnswer),false,this);
 	Query.AddIgnoredActor(&Player);
 	if (!GetWorld()->LineTraceTestByChannel(GetActorLocation(),Player.GetActorLocation(),ECC_Visibility,Query) &&
