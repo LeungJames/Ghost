@@ -6,6 +6,7 @@
 
 class UAnimMontage;
 class UAnimSequence;
+struct FGhostGuardPose;
 
 UENUM(BlueprintType)
 enum class EGhostLocomotionState : uint8
@@ -44,6 +45,7 @@ public:
 
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	bool SampleRunCarry(FGhostGuardPose& Out) const;
 
 private:
 	/** Guard clips use the same directional keys as the unarmed walk graph. */
@@ -57,7 +59,9 @@ private:
 	TObjectPtr<UAnimMontage> ActiveMontage;
 
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> EquippedLoop;
-	void PlayEquippedLoop(UAnimSequence* Clip);
+	void PlayEquippedLoop(UAnimSequence* Clip, float Phase = 0.f);
+	UPROPERTY(Transient) TObjectPtr<UAnimSequence> ForwardCarry;
+	float PhaseOffset = 0.f;
 	int32 TravelSector = 0;
 	float LastTurnAngle = 0.f;
 	bool bLandingInMotion = false;

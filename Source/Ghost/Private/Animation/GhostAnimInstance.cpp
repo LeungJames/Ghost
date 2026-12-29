@@ -1,4 +1,5 @@
 #include "Animation/GhostAnimInstance.h"
+#include "Animation/GhostGuardReactionComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGuardComponent.h"
@@ -121,20 +122,34 @@ bool UGhostAnimInstance::IsEnding() const
 		ActiveMontage->GetPlayLength() - Montage_GetPosition(ActiveMontage) <= BlendTime * Montage_GetPlayRate(ActiveMontage);
 }
 
-void UGhostAnimInstance::PlayEquippedLoop(UAnimSequence* Clip)
+void UGhostAnimInstance::PlayEquippedLoop(UAnimSequence* Clip, float Phase)
 {
 	if (Clip == EquippedLoop && ActiveMontage && Montage_IsActive(ActiveMontage)) return;
 	ActiveMontage = PlaySlotAnimationAsDynamicMontage(Clip, TEXT("DefaultSlot"), BlendTime, BlendTime);
 	if (!ActiveMontage) return;
+	if (Phase > 0.f) Montage_SetPosition(ActiveMontage, Phase * ActiveMontage->GetPlayLength());
 	const FName Section = ActiveMontage->GetSectionName(0);
 	Montage_SetNextSection(Section, Section, ActiveMontage);
 	EquippedLoop = Clip;
 	ActiveClip = Clip->GetFName();
 }
 
+bool UGhostAnimInstance::SampleRunCarry(FGhostGuardPose& Out) const
+{
+	if (!ForwardCarry || ForwardCarry == EquippedLoop || !ActiveMontage || !Montage_IsActive(ActiveMontage)) return false;
+	const float Phase = Montage_GetPosition(ActiveMontage) / ActiveMontage->GetPlayLength();
+	Out = {};
+	Out.Stance = ForwardCarry;
+	Out.StanceWeight = 1.f;
+	Out.StanceTime = FMath::Frac(1.f + Phase - PhaseOffset) * ForwardCarry->GetPlayLength();
+	return true;
+}
+
 void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
+	const auto* PreviousCarry = ForwardCarry.Get();
+	ForwardCarry = nullptr;
 	const AGhostCharacter* Character = Cast<AGhostCharacter>(TryGetPawnOwner());
 	if (!Character || MotionClips.IsEmpty())
 	{
@@ -202,10 +217,25 @@ void UGhostAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		const bool bStrafe = bMoving && Loops.Num() == 8;
 		if (FMath::Abs(FMath::FindDeltaAngleDegrees(TravelSector * 45.f, MovementAngle)) > 28.f)
 			TravelSector = (FMath::RoundToInt(MovementAngle / 45.f) + 8) % 8;
-		PlayEquippedLoop(bStrafe ? Loops[TravelSector].Get() : Set->Idle.Get());
+		float Phase = 0.f;
+		float PlayRate = GaitRate;
+		if (bStrafe && !bWalking && Set->RunStrides.Num() == 8)
+		{
+			const auto& Stride = Set->RunStrides[TravelSector];
+			ForwardCarry = Loops[0];
+			const float Offset = Stride.LeftPlant - Set->RunStrides[0].LeftPlant;
+			if (PreviousCarry == ForwardCarry && ActiveMontage && Montage_IsActive(ActiveMontage))
+			{
+				const float Previous = Montage_GetPosition(ActiveMontage) / ActiveMontage->GetPlayLength();
+				Phase = FMath::Frac(2.f + Previous + Offset - PhaseOffset);
+			}
+			PhaseOffset = Offset;
+			PlayRate = FMath::Clamp(GroundSpeed / FMath::Max(1.f, Stride.Speed), .35f, 1.35f);
+		}
+		PlayEquippedLoop(bStrafe ? Loops[TravelSector].Get() : Set->Idle.Get(), Phase);
 		LocomotionState = bStrafe ? EState::Loop : EState::Idle;
 		if (bStrafe && ActiveMontage)
-			Montage_SetPlayRate(ActiveMontage, GaitRate);
+			Montage_SetPlayRate(ActiveMontage, PlayRate);
 		return;
 	}
 	if (EquippedLoop && !bBladeGuard)

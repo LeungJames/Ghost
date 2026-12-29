@@ -229,6 +229,16 @@ struct GHOST_API FGhostMoveDefinition
 	float FPS() const;
 };
 
+/** Nominal speed and normalized mid-stance of the left foot for one run loop. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostRunStride
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1")) float Speed = 425.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", ClampMax="1")) float LeftPlant = 0.f;
+};
+
 UCLASS(BlueprintType)
 class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 {
@@ -276,6 +286,8 @@ public:
 	/** Optional eight-way loops, clockwise from forward. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TArray<TObjectPtr<UAnimSequence>> Walk;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TArray<TObjectPtr<UAnimSequence>> Run;
+	/** When populated, keep the forward run's weapon carry over the seven strafing gaits. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Locomotion) TArray<FGhostRunStride> RunStrides;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FVector BladeBase = FVector(0,0,5);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Weapon) FVector BladeTip = FVector(0,0,103);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Moves, meta=(TitleProperty="ID"))

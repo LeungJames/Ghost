@@ -1,4 +1,5 @@
 #include "Animation/GhostBoneAnimInstance.h"
+#include "Animation/GhostAnimInstance.h"
 #include "Animation/GhostGuardReactionComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "Animation/AnimClassInterface.h"
@@ -8,6 +9,7 @@
 #include "Animation/AnimationPoseData.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostPartyComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TwoBoneIK.h"
@@ -67,6 +69,9 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		bSampled = Instance->Impact && Instance->Impact->Sample(Snapshot);
 		bGuarded = Instance->GuardReaction && Instance->GuardReaction->Sample(Guard);
 		bLanding = !bGuarded && Instance->Impact && Instance->Impact->SampleLanding(Guard);
+		const auto* Mesh = InInstance->GetSkelMeshComponent();
+		const auto* Locomotion = Mesh ? Cast<UGhostAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
+		bCarrying = !bGuarded && !bLanding && Locomotion && Locomotion->SampleRunCarry(Guard);
 		Flight.Sample(Cast<ACharacter>(InInstance->GetOwningActor()), GetDeltaSeconds());
 		Limbs.Reset();
 		Applied = 0;
@@ -202,7 +207,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		// Preserve the graph's linked input, curves and custom attributes.
 		EvaluateAnimationNode(Output);
 		const bool bImpulse = bSampled && (!FMath::IsNearlyZero(Snapshot.Degrees) || !FMath::IsNearlyZero(Snapshot.LeanDegrees));
-		if (!bImpulse && !bGuarded && !bLanding && Flight.Weight <= 0.f) return true;
+		if (!bImpulse && !bGuarded && !bLanding && !bCarrying && Flight.Weight <= 0.f) return true;
 		auto& Pose = Output.Pose;
 		const FBoneContainer& Bones = Pose.GetBoneContainer();
 		auto Resolve = [&Bones](FName Name)
@@ -218,7 +223,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			if (Joint.IsValid()) Limbs.Add(Name, ComponentSpace(Pose, Joint));
 		}
 		if (Flight.Weight > 0.f) FloatLegs(Pose);
-		if (bGuarded || bLanding) GuardBody(Output);
+		if (bGuarded || bLanding || bCarrying) GuardBody(Output);
 
 		// Convert the component-space impulse to each joint's parent space.
 		// Traverse from proximal to distal, always starting from the fresh input.
@@ -268,6 +273,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 	FGhostBonePose Snapshot;
 	FGhostGuardPose Guard;
 	bool bLanding = false;
+	bool bCarrying = false;
 	bool bGuarded = false;
 	TMap<FName, FTransform> Limbs;
 	float Applied = 0;

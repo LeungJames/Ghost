@@ -397,10 +397,38 @@ static void Dives(FTree& Tree)
 	Tree.B.Entry(T::Counter,C::Heavy,true,TEXT("Axe.CounterDive"));
 }
 
+static bool UpgradeRun(UGhostMoveSetDataAsset& Set, bool& bDirty)
+{
+	if (Set.Run.Num() != 8 || !Set.Run[0]) return false;
+	if (!Set.RunStrides.IsEmpty()) return Set.RunStrides.Num() == 8;
+	const auto* Fists = Load<UGhostMoveSetDataAsset>(TEXT("/Game/Combat/Data/DA_GauntletMoveSet"));
+	if (!Fists || Fists->Run.Num() != 8) return false;
+	for (int32 I = 1; I < 8; ++I)
+	{
+		// Only migrate the original Frank placeholders, retaining custom loops.
+		if (Set.Run[I] != Set.Run[0] && (!Set.Walk.IsValidIndex(I) || Set.Run[I] != Set.Walk[I])) continue;
+		auto* Clip = Fists->Run[I].Get();
+		if (!Clip || Clip->GetSkeleton() != Set.Run[0]->GetSkeleton()) return false;
+		if (!Clip->bForceRootLock && !Clip->bEnableRootMotion)
+			Clip = GhostCombatAssets::Locked(Clip->GetOutermost()->GetName());
+		if (!Clip) return false;
+		Set.Run[I] = Clip;
+	}
+	// Frank is in place (measure planted foot travel). The strafe sources
+	// cover 289-291 cm per 20-frame cycle, with opposite leading feet.
+	Set.RunStrides = {
+		{590.f,.975f}, {436.f,.425f}, {436.f,.915f}, {433.f,.965f},
+		{436.f,.455f}, {433.f,.455f}, {436.f,.425f}, {436.f,.965f}
+	};
+	bDirty = true;
+	return true;
+}
+
 // Run from both installers: FBuilder::Add deliberately leaves already saved
 // moves alone. A fresh axe has four lights, the combo upgrade adds five/six.
 bool Upgrade(UGhostMoveSetDataAsset& Set, bool& bDirty)
 {
+	if (!UpgradeRun(Set,bDirty)) return false;
 	const auto Retired = [](FName ID)
 	{
 		return ID == TEXT("Axe.Air1") || ID == TEXT("Axe.Air2") || ID == TEXT("Axe.Air3") ||
