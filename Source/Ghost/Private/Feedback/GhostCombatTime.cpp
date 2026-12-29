@@ -4,8 +4,11 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "GhostKillFeedback.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/WorldSettings.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 TStatId UGhostCombatTime::GetStatId() const
 {
@@ -106,13 +109,30 @@ void UGhostCombatTime::Counter(const UGhostCombatComponent& Hero)
 	if (Beat == EBeat::Clash && Source.Get() == &Hero) Clear();
 }
 
+void UGhostCombatTime::Execution(UGhostCombatComponent& Hero)
+{
+	// Choreographed executions keep their original timing, including mid-wave.
+	if (GhostFeedback::SlowMotion()) Request(Hero, EBeat::Execution, .30f, .60f, .20f);
+}
+
 void UGhostCombatTime::Impact(UGhostCombatComponent& Hero, const FGhostResolvedHit& Hit)
 {
-	if (!GhostFeedback::SlowMotion()) return;
+	if (!GhostFeedback::SlowMotion() || !IsValid(Hero.GetOwner())) return;
+	const auto Kill = GhostFeedback::KillBeat(*Hero.GetOwner(), Hit);
+	if (Kill == GhostFeedback::EKillBeat::Invalid) return;
+	const bool bFinish = Kill == GhostFeedback::EKillBeat::Finish;
 	// A later victim in a sweep may upgrade the beat, but must not restart it.
-	if (!Hit.bFirstInWindow && Beat >= (Hit.bKilled ? EBeat::Kill : EBeat::Shatter)) return;
+	if (!Hit.bFirstInWindow && Beat >= (bFinish ? EBeat::Kill : EBeat::Shatter)) return;
 	const auto& Cue = Hit.Cue;
-	if (Hit.bKilled) Request(Hero, EBeat::Kill, .30f, .60f, .20f);
+	if (bFinish)
+	{
+#if !UE_BUILD_SHIPPING
+		if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
+			UE_LOG(LogTemp, Display, TEXT("GHOST_KILL_SLOW frame=%llu id=%s serial=%u window=%d"),
+				GFrameCounter, *Hit.Contact.MoveID.ToString(), Hit.AttackSerial, Hit.Contact.HitIndex);
+#endif
+		Request(Hero, EBeat::Kill, .30f, .60f, .20f);
+	}
 	else if (Hit.bBrokePoise) Shatter(Hero);
 	else if (Hit.bFirstInWindow && (Cue.bHeavy || Cue.bCharged || Cue.bSlam || Cue.bCounter || Cue.SlowSeconds > 0.f))
 	{

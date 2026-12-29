@@ -39,18 +39,23 @@ void FView::Impact(const FBurst& Hit) const
 	const bool bBlocked = Hit.bArmor && !Hit.bBreak;
 	const FLinearColor Gold(1.f,.42f,.04f);
 	const FLinearColor Tint = bGun ? Gold : Hue(Hit.Weapon);
-	const FLinearColor Core = FMath::Lerp(Tint, FLinearColor::White, .72f);
+	const bool bPolish = GhostFeedback::SpatialImpacts();
+	const FLinearColor Core = FMath::Lerp(Tint, FLinearColor::White, Hit.bCluster ? .32f :
+		bPolish && (bGun || bFist || Hit.Weapon == EWeapon::Axe) ? .50f : .72f);
 	const float T = Hit.Age/Hit.Life;
 	const float Size = Hit.Size * (bBlocked ? .68f : 1.f);
 	const auto* AirMesh = Hit.AirMesh.Get();
-	const float Flash = AirMesh ? 1.f - FMath::SmoothStep(.033f, .115f, Hit.Age)
+	const float Flash = Hit.bCluster ? 1.f - FMath::SmoothStep(.018f,.074f,Hit.Age)
+		: bPolish && bGun ? 1.f - FMath::SmoothStep(.016f,.060f,Hit.Age)
+		: AirMesh ? 1.f - FMath::SmoothStep(.033f, .115f, Hit.Age)
 		: 1.f - FMath::SmoothStep(.02f, Hit.bBreak ? .23f : Hit.bHeavy ? .28f : .21f, T);
 	const float Glow = FMath::Square(1.f-T);
 	// Skeletal contacts may lie just inside armor. Bias the glint toward the eye.
 	const FVector P = AirMesh && Flash > 0.f
 		? AirMesh->GetSocketTransform(Hit.AirBone).TransformPosition(Hit.AirOffset) + ToEye*30.
 		: Hit.Origin + ToEye*(Hit.bWall ? 3. : Hit.bArmor || Hit.bBreak ? 24. : 13.) + Hit.Normal*(Hit.bWall ? 2 : 0);
-	const FVector Aim = FVector::VectorPlaneProject(Hit.Axis, ToEye).GetSafeNormal(UE_SMALL_NUMBER, Right);
+	const FVector Cut = Hit.bCluster && bMage ? FVector::UpVector : Hit.Axis;
+	const FVector Aim = FVector::VectorPlaneProject(Cut, ToEye).GetSafeNormal(UE_SMALL_NUMBER, Right);
 	const FVector Across = FVector::CrossProduct(ToEye, Aim);
 	if (Flash > 0.f)
 	{
@@ -67,9 +72,9 @@ void FView::Impact(const FBurst& Hit) const
 				Light.Star(P + Ray*Reach, Ray*(Reach*.86), Width*(3.4*Size*Flash), I%2 ? Core : Tint, Flash);
 			}
 		}
-		const float Reach = (bGun ? 46.f : bSword ? 92.f : 55.f)*Size*(Hit.bHeavy ? 1.f : .62f);
+		const float Reach = (bGun ? 46.f : bSword ? 92.f : bPolish && Hit.Weapon == EWeapon::Axe ? 78.f : 55.f)*Size*(Hit.bHeavy ? 1.f : .62f);
 		const float L = Reach * (.7f + .3f*Flash);
-		Light.Star(P, Aim*L, Across*(6.f*Size), Core, Flash*.94f);
+		Light.Star(P, Aim*L, Across*((bPolish && bSword ? 3.8f : 6.f)*Size), Core, Flash*.94f);
 		if (Hit.bHeavy || bGun) Light.Star(P, Across*(L*.43f), Aim*(3.f*Size), Tint, Flash*.7f);
 		Light.Halo(P, Aim*(L*.39f), Across*(L*.24f), Tint, Flash*.37f);
 		if (bSword && !bBlocked)
@@ -85,7 +90,7 @@ void FView::Impact(const FBurst& Hit) const
 		// Compression is expelled along the strike, with an opening behind the active fist.
 		for (int32 I=0; I<7; ++I)
 		{
-			const FVector Ray = (Hit.Axis + Across.RotateAngleAxis(I*137,Hit.Axis)*.83).GetSafeNormal();
+			const FVector Ray = (Hit.Axis + Across.RotateAngleAxis(I*137,Hit.Axis)*(bPolish ? .62 : .83)).GetSafeNormal();
 			const FVector At = P + Ray*((1-Glow)*96*Size);
 			Flame(At,Ray*65+FVector::UpVector*(71*T),24.f*Glow,T*15+I,Glow*.86f);
 			Smoke(At,27+48*T,Glow*.47f);
@@ -119,7 +124,8 @@ void FView::Impact(const FBurst& Hit) const
 			Dir = (Hit.Axis + Scatter*.83).GetSafeNormal();
 		}
 		else if (bSword) Dir = (Hit.Axis*.87 + Scatter + Normal*.22).GetSafeNormal();
-		const FVector At = Hit.Origin + Dir*(bMage ? Speed*Fade*.64f : Distance)
+		if (Hit.bCluster) Dir = (Dir + Hit.Outward*.78).GetSafeNormal(UE_SMALL_NUMBER,Dir);
+		const FVector At = Hit.Origin + Dir*(bMage && !Hit.bCluster ? Speed*Fade*.64f : Distance)
 			+ FVector::UpVector*(bMage ? 0.f : Size*Time*(Lift*53.f - (bSword ? 89.f : 52.f)*Time));
 		const FVector Travel = (Dir + FVector::UpVector*(Lift*.38f - .74f*Time)).GetSafeNormal();
 		if (Hit.bBreak && I%3 != 0)

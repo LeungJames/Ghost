@@ -1,5 +1,8 @@
 #include "Characters/GhostEnemyCharacter.h"
 
+#include "Characters/GhostBossCharacter.h"
+#include "Characters/GhostRivalCharacter.h"
+#include "Feedback/GhostDeathBurst.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Feedback/GhostBoneImpactComponent.h"
 #include "AI/GhostEnemyAIController.h"
@@ -58,6 +61,33 @@ AGhostEnemyCharacter::AGhostEnemyCharacter()
 	CreateDefaultSubobject<UGhostWeaponFXComponent>(TEXT("WeaponFX"));
 	CreateDefaultSubobject<UGhostHitFlashComponent>(TEXT("HitFlash"));
 	Combat = CreateDefaultSubobject<UGhostCombatComponent>(TEXT("Combat"));
+}
+
+void AGhostEnemyCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	// The giant and the duelist keep their authored death poses.
+	if (IsA<AGhostBossCharacter>() || IsA<AGhostRivalCharacter>()) return;
+	Health->OnDied.AddUObject(this, &AGhostEnemyCharacter::Disperse);
+	Health->OnHealthChanged.AddUniqueDynamic(this, &AGhostEnemyCharacter::RestoreBody);
+}
+
+void AGhostEnemyCharacter::Disperse(const FGhostHitContext* Contact)
+{
+	bDispersed = true;
+	if (auto* Burst = GetWorld()->GetSubsystem<UGhostDeathBurst>()) Burst->Emit(*this, Contact);
+	// Keep the paired animation, sockets and camera target alive through the follow-through.
+	SetActorHiddenInGame(true);
+	SetActorEnableCollision(false);
+}
+
+void AGhostEnemyCharacter::RestoreBody(float Current, float Maximum)
+{
+	if (!bDispersed || Current <= 0.f) return;
+	bDispersed = false;
+	if (auto* Burst = GetWorld()->GetSubsystem<UGhostDeathBurst>()) Burst->Cancel(*this);
+	SetActorHiddenInGame(false);
+	SetActorEnableCollision(true);
 }
 
 void AGhostEnemyCharacter::SetPassive(bool bNewPassive)

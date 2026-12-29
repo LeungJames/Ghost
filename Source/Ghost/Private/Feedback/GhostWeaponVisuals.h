@@ -2,6 +2,7 @@
 
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GhostSurfaceBatch.h"
+#include "GhostImpactStyle.h"
 #include "Combat/GhostThreat.h"
 
 namespace GhostWeaponVisuals
@@ -53,6 +54,12 @@ struct FCut
 struct FBurst
 {
 	FVector Origin, Axis, Normal;
+	// Only group contacts from the same owner's simultaneous hit window.
+	uint64 Frame = MAX_uint64;
+	uint32 Serial = 0;
+	int32 Window = INDEX_NONE;
+	FVector Outward = FVector::ZeroVector;
+	bool bCluster = false;
 	EWeapon Weapon;
 	float Size, Radius, Density, Age = 0, Life = .38f;
 	int32 Seed;
@@ -101,6 +108,7 @@ struct FSpire
 struct FElementField
 {
 	EField Kind;
+	bool bAssist = false;
 	FVector Origin, Floor, Forward, Normal;
 	double Started;
 	float Life, Radius, Age = 0;

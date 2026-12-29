@@ -369,7 +369,8 @@ static void Missiles(FTree& Tree, const UGhostMoveSetDataAsset& Set)
 		Tree.Chain(Volley, 40, 48, Light, Heavy);
 	}
 	for (const auto& M : Set.Moves)
-		if (!M.bUninterruptible && M.LinkFrom >= 0 && M.Action != E::Shoot && M.Action != E::Reaction &&
+		if (M.ID != Set.GroundSwap && M.ID != Set.AirSwap &&
+			!M.bUninterruptible && M.LinkFrom >= 0 && M.Action != E::Shoot && M.Action != E::Reaction &&
 			M.Action != E::Charge && M.Action != E::Dodge)
 			Tree.B.Branch(M.ID, C::Shoot, M.bAir ? Set.AirFire : Set.GroundFire, M.LinkFrom, M.EndFrame);
 }

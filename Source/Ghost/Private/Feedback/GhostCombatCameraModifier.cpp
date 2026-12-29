@@ -11,6 +11,7 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostGuardFeedbackProfile.h"
+#include "GhostKillFeedback.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 void UGhostCombatCameraModifier::Attach(AGhostCharacter& Character)
@@ -48,6 +49,7 @@ void UGhostCombatCameraModifier::Detach()
 void UGhostCombatCameraModifier::ResetPresentation()
 {
 	Impact = {};
+	MidKill = {};
 	Framing = Applied = {};
 	Opponent.Reset();
 	ShoulderDistance = 285.f;
@@ -80,6 +82,7 @@ bool UGhostCombatCameraModifier::BeginBeat(EBeat Kind, float Duration, float Cre
 	Impact.Start = Kind == EBeat::Dodge ? GetWorld()->GetTimeSeconds() : GetWorld()->GetAudioTimeSeconds();
 	Impact.Seconds = Duration;
 	Impact.Crest = FMath::Clamp(Crest, .01f, .99f);
+	if (Kind >= EBeat::Block) MidKill.Start = -1.;
 	if (Kind >= EBeat::Parry)
 		GuardAt = SwitchedAt = DodgeAt = StormAt = BurstAt = TensionAt = -1.;
 	return true;
@@ -124,9 +127,9 @@ void UGhostCombatCameraModifier::CloseImpact(FVector Point, double Side)
 	Impact.Delay = 0.f;
 	Impact.Crest = bKill ? .19f : .22f;
 	Impact.Seconds = bKill ? .86f : .49f;
-	Impact.Peak.Travel = FVector(bKill ? 105. : 79., Side*11., bBroken ? -23. : -12.);
+	Impact.Peak.Travel = FVector(bKill ? FinishTravel : 79., Side*11., bBroken ? -23. : -12.);
 	Impact.Peak.Tilt = FRotator(bBroken ? -2.2 : 1.4, .65*Side, Side*(bKill ? 6.3 : 4.6));
-	Impact.Peak.Lens = bKill ? -18.f : -15.f;
+	Impact.Peak.Lens = bKill ? FinishLens : -15.f;
 	Impact.bRebound = false;
 	Impact.Shake = FMath::Clamp(Impact.Shake, 1.f, 1.3f);
 	Shake(bKill ? EGhostShakeTier::Execution : EGhostShakeTier::Break, Impact.Shake);
@@ -250,22 +253,44 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	if (!Hero.IsValid()) return;
 	const auto& Cue = Hit.Cue;
 	const auto& Contact = Hit.Contact;
-	const bool bMajor = Hit.bBrokePoise || Hit.bKilled;
-	if (!Hit.bFirstInWindow && !bMajor) return;
+	if (!Hit.bFirstInWindow && !Hit.bBrokePoise && !Hit.bKilled) return;
 	if (UGhostExecutionComponent::Occupied(Hero.Get()))
 	{
 		if (Hit.bKilled && Contact.Attacker.Get() == Hero.Get())
 			Shake(EGhostShakeTier::Execution, Cue.Shake * FMath::Sqrt(Cue.Strength));
 		return;
 	}
+	const auto Kill = GhostFeedback::KillBeat(*Hero, Hit);
+	if (Kill == GhostFeedback::EKillBeat::Invalid) return;
+	const bool bMidKill = Kill == GhostFeedback::EKillBeat::MidFight;
+	const bool bFinish = Kill == GhostFeedback::EKillBeat::Finish;
+	const bool bMajor = Hit.bBrokePoise || bFinish;
+	if (bMidKill || bFinish)
+	{
+		// Keep the first contact's focus and recoil when a later victim dies.
+		// The cast serial belongs to this hit even after an assist or a swap.
+		// Reflected bolts share a sentinel serial but have independent first hits.
+		const bool bPush = bMidKill &&
+			(Hit.bFirstInWindow || MidKill.Serial != Hit.AttackSerial || MidKill.Window != Contact.HitIndex) &&
+			(Impact.Kind <= EBeat::Heavy || Age() >= Impact.Seconds);
+		if (bPush)
+			MidKill = { GetWorld()->GetAudioTimeSeconds(), Hit.AttackSerial, Contact.HitIndex };
+#if !UE_BUILD_SHIPPING
+		if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
+			UE_LOG(LogTemp, Display, TEXT("GHOST_KILL frame=%llu id=%s serial=%u window=%d victim=%s tier=%s push=%d strength=%.2f"),
+				GFrameCounter, *Contact.MoveID.ToString(), Hit.AttackSerial, Contact.HitIndex, *GetNameSafe(Contact.Victim.Get()),
+				bMidKill ? TEXT("mid") : TEXT("finish"), int32(bPush), bMidKill ? MidKillStrength : 1.f);
+#endif
+		if (bMidKill && !Hit.bFirstInWindow) return;
+	}
 	const bool bReceived = Contact.Victim.Get() == Hero.Get();
 	if (!bMajor && !bReceived && (Contact.MoveID == TEXT("Orbit.Burst") || Contact.MoveID == TEXT("Mage.Storm"))) return;
 	const bool bGun = Cue.Weapon == EGhostWeaponFeel::Gun;
 	const bool bFist = Cue.Weapon == EGhostWeaponFeel::Fist;
 	const bool bPower = Cue.bHeavy || Cue.bCharged || Cue.bCounter || Cue.bSlam || Cue.bLaunch;
-	if (bGun && GunHitFrame == GFrameCounter && !Hit.bBrokePoise && !Hit.bKilled) return;
+	if (bGun && GunHitFrame == GFrameCounter && !bMajor) return;
 	if (bGun) GunHitFrame = GFrameCounter;
-	const EBeat Kind = Hit.bKilled ? EBeat::Kill : Hit.bBrokePoise ? EBeat::Break : bPower ? EBeat::Heavy : EBeat::Light;
+	const EBeat Kind = bFinish ? EBeat::Kill : Hit.bBrokePoise ? EBeat::Break : bPower ? EBeat::Heavy : EBeat::Light;
 	if (!Hit.bFirstInWindow && Impact.Kind >= Kind && Age() < Impact.Seconds) return;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	if (Impact.Kind == EBeat::Parry && Cue.bCounter && !bReceived) Impact = {};
@@ -299,7 +324,7 @@ void UGhostCombatCameraModifier::Resolved(const FGhostResolvedHit& Hit)
 	if (!BeginBeat(Kind, Duration, Kind >= EBeat::Break ? .115f : .20f)) return;
 	if (auto* Audio = GetWorld()->GetSubsystem<UGhostCombatAudioBus>())
 		Audio->DuckAccent(Kind >= EBeat::Break ? 1.f : bPower ? .72f : .45f);
-	Opponent = bReceived ? Contact.Attacker.Get() : Contact.Victim.Get();
+	Opponent = bReceived ? Contact.Attacker.Get() : bMidKill ? nullptr : Contact.Victim.Get();
 	const float Power = FMath::Clamp(Cue.Strength, 0.f, 2.f);
 	const float Side = Cue.Side != 0.f ? Cue.Side : (Hit.AttackSerial + Contact.HitIndex) % 2 ? -1.f : 1.f;
 	FOffset& Peak = Impact.Peak;

@@ -314,7 +314,7 @@ void UGhostExecutionComponent::Strike()
 	Hit.Cue.Shake = .76f;
 	Hit.Cue.Stop = 0.f;
 	// Normal damage resolution would start a second death montage and interrupt this pair.
-	Victim->Health->TakeHit(Damage);
+	Victim->Health->TakeHit(Damage, &Hit.Contact);
 	if (!bExecuting || !Other.Body.IsValid() || !IsValid(Victim)) return;
 	if (Victim->UsesMeleePoise() && Victim->Health->IsDead()) Victim->Poise->ResetPoise();
 	if (auto* Flash = Target->FindComponentByClass<UGhostHitFlashComponent>())
@@ -325,7 +325,7 @@ void UGhostExecutionComponent::Strike()
 	Combat->OnResolvedHit.Broadcast(Hit);
 	Victim->OnResolvedHit.Broadcast(Hit);
 	if (bExecuting)
-		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Impact(*Combat,Hit);
+		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Execution(*Combat);
 }
 
 void UGhostExecutionComponent::ClearDeathPoses(bool bAll)
@@ -384,7 +384,7 @@ void UGhostExecutionComponent::Finish(bool bCompleted)
 			if (auto* Visual = Target->FindComponentByClass<UGhostRivalVisualComponent>()) Visual->Disarm(false);
 	}
 	Release(Lead,Target,false);
-	Release(Other,Hero,bCompleted && bKilled);
+	Release(Other,Hero,bCompleted && bKilled && Target && !Target->IsHidden());
 	ClearEffects();
 	bExecuting = bKilled = false;
 	Scene = {};

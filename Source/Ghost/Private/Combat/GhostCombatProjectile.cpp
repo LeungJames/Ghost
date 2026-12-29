@@ -244,7 +244,17 @@ void AGhostCombatProjectile::Area()
 	{
 		if (auto* FX = GetOwner()->FindComponentByClass<UGhostWeaponFXComponent>())
 		{
-			if (Hit.Spell == EGhostSpell::Gravity) FX->GravityField(Center,Radius);
+			if (Hit.Spell == EGhostSpell::Gravity) FX->GravityField(Center,Radius,IsStormAssist());
+			else if (IsStormAssist())
+			{
+				FHitResult Floor;
+				if (GetWorld()->LineTraceSingleByObjectType(Floor,Center,Center-FVector(0,0,980),
+					FCollisionObjectQueryParams(ECC_WorldStatic)) && Floor.ImpactNormal.Z > .65)
+				{
+					SigilNormal = Floor.ImpactNormal;
+					SigilCenter = Floor.ImpactPoint + SigilNormal*3.;
+				}
+			}
 			if (ID == TEXT("Mage.Thunder") || ID == TEXT("Mage.Storm") || ID == TEXT("Mage.Counter") || ID == TEXT("Mage.Counter.Air"))
 				FX->Storm(Center, ID == TEXT("Mage.Storm"));
 		}

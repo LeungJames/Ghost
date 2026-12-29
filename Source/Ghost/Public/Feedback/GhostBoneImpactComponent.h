@@ -7,6 +7,8 @@
 struct FGhostHitContext;
 struct FGhostBoneImpactSettings;
 struct FGhostResolvedHit;
+struct FGhostGuardPose;
+class UAnimSequence;
 class USkeletalMeshComponent;
 
 /** A value-only snapshot passed to parallel pose evaluation. */
@@ -29,6 +31,7 @@ public:
 	void PlayImpact(const FGhostHitContext& Contact, const FGhostBoneImpactSettings& Settings,
 		bool bRecoil, const FGhostResolvedHit* Resolved = nullptr);
 	void ResetImpact();
+	void LandSlam(UAnimSequence* Clip, float StunLeft);
 	static FTransform UnshakenHand(const USkeletalMeshComponent* Mesh, FName Bone = TEXT("hand_r"));
 
 protected:
@@ -38,6 +41,10 @@ protected:
 private:
 	friend struct FGhostBoneAnimProxy;
 	bool Sample(FGhostBonePose& Pose);
+	bool SampleLanding(FGhostGuardPose& Out);
+	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Landing;
+	double LandedAt = 0.;
+	float LoadTime = 0.f;
 	void LogSample(float AppliedDegrees) const;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Mesh;
 	FGhostBonePose Pulse;

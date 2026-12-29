@@ -116,11 +116,12 @@ void UGhostWeaponFXComponent::Storm(FVector Origin, bool bFull)
 	if (bFull) GhostFeedback::Sound(GetOwner(), TEXT("Storm"), Origin, .59f);
 }
 
-void UGhostWeaponFXComponent::GravityField(FVector Origin, float Radius)
+void UGhostWeaponFXComponent::GravityField(FVector Origin, float Radius, bool bAssist)
 {
 	using namespace GhostWeaponVisuals;
 	if (Visuals && Radius > 0.f)
-		Plant(*GetWorld(), *Visuals, EField::Gravity, Origin, OwnerCharacter->GetActorForwardVector(), Radius, .95f, false);
+		if (auto* Field = Plant(*GetWorld(), *Visuals, EField::Gravity, Origin, OwnerCharacter->GetActorForwardVector(), Radius, .95f, false))
+			Field->bAssist = bAssist && GhostFeedback::SpatialImpacts();
 }
 
 void UGhostWeaponFXComponent::ClearElements()

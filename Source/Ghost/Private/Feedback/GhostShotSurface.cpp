@@ -13,7 +13,8 @@ void FView::Tracer(const FRound& Shot) const
 	const FLinearColor Flame(1.f,.22f,.008f);
 	const FLinearColor Gold(1.f,.75f,.23f);
 	const float Beam = 1.f - FMath::SmoothStep(.006f,.095f,Shot.Age);
-	const float Flash = 1.f - FMath::SmoothStep(.012f,.072f,Shot.Age);
+	const bool bVolley = Shot.bVolley && GhostFeedback::SpatialImpacts();
+	const float Flash = 1.f - FMath::SmoothStep(.012f,bVolley ? .052f : .072f,Shot.Age);
 	const float T = Shot.Age/Shot.Life;
 	if (Beam > 0.f && !Ray.IsNearlyZero())
 	{
@@ -34,7 +35,7 @@ void FView::Tracer(const FRound& Shot) const
 	const FVector Muzzle = Shot.Start;
 	if (Flash > 0.f)
 	{
-		Light.Halo(Muzzle, Right*31, Up*31, Flame, Flash*.53f);
+		Light.Halo(Muzzle, Right*31, Up*31, Flame, Flash*(bVolley ? .40f : .53f));
 		Light.Star(Muzzle + Dir*17, Dir*26, Across*9, Flame, Flash*.77f);
 		Light.Star(Muzzle + Dir*11, Dir*14, Across*5, Gold, Flash*.99f);
 		Light.Star(Muzzle, Across*22, Dir*7, Flame, Flash*.72f);

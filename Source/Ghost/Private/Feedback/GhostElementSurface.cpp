@@ -304,9 +304,14 @@ void FView::Field(const FElementField& F) const
 	{
 		const float Pull = FMath::SmoothStep(.03f,.84f,T);
 		const FVector Center = F.Origin;
-		Glass.Halo(Center,Right*111,Up*116,Plasma,.18f*Fade);
-		Ink.Halo(Center,Right*86,Up*93,FLinearColor(.011f,.002f,.021f),Fade*.78f);
-		Runes(Center,F.Normal,F.Radius*(.61f-.44f*Pull),T,Fade*.73f,12);
+		const float Interior = F.bAssist ? 1.f-FMath::SmoothStep(.17f,.46f,T) : 1.f;
+		const float Bloom = Fade*Interior;
+		if (Bloom > 0.f)
+		{
+			Glass.Halo(Center,Right*111,Up*116,Plasma,.18f*Bloom);
+			Ink.Halo(Center,Right*86,Up*93,FLinearColor(.011f,.002f,.021f),Bloom*.78f);
+			Runes(Center,F.Normal,F.Radius*(.61f-.44f*Pull),T,Bloom*.73f,12);
+		}
 		for (int32 I=0; I<Count(144); ++I)
 		{
 			const float Q = FMath::Frac(I*.606f+T*1.27f);
@@ -317,7 +322,8 @@ void FView::Field(const FElementField& F) const
 				+ D*R + Z*(37.f*FMath::Sin(I+T*9));
 			const FVector Spin = F.Normal.Cross(D);
 			if (bRock) Fragment(P,D.RotateAngleAxis(T*323,Spin)*12,7,FLinearColor(.064f,.027f,.098f),Fade,false);
-			Light.Star(P,(Spin*.46-D)*19,Up*2,I%3 ? Plasma : Silver,Fade*(bRock ? .48f : .73f));
+			const float Strength = F.bAssist ? FMath::Lerp(Interior,1.f,FMath::Clamp(2.f*R/F.Radius,0.f,1.f)) : 1.f;
+			Light.Star(P,(Spin*.46-D)*19,Up*2,I%3 ? Plasma : Silver,Fade*Strength*(bRock ? .48f : .73f));
 		}
 		return;
 	}

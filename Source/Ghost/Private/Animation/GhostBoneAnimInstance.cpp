@@ -66,6 +66,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		auto* Instance = CastChecked<UGhostBoneAnimInstance>(InInstance);
 		bSampled = Instance->Impact && Instance->Impact->Sample(Snapshot);
 		bGuarded = Instance->GuardReaction && Instance->GuardReaction->Sample(Guard);
+		bLanding = !bGuarded && Instance->Impact && Instance->Impact->SampleLanding(Guard);
 		Flight.Sample(Cast<ACharacter>(InInstance->GetOwningActor()), GetDeltaSeconds());
 		Limbs.Reset();
 		Applied = 0;
@@ -101,7 +102,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 						Overlay.Pose[Bone].GetRotation(), Guard.ClipWeight).GetNormalized());
 			}
 		}
-		if (Guard.Step <= 0.f || Guard.StepPhase >= 1.f) return;
+		if ((!bLanding && Guard.Step <= 0.f) || Guard.StepPhase >= 1.f) return;
 
 		// Lower the pelvis under load, then solve each foot from its original planted
 		// position. The leading foot lifts first, the rear leg catches the slide.
@@ -126,7 +127,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			auto Ankle = Pose[Foot] * Calf;
 			const FVector Limb = (Ankle.GetLocation() - Thigh.GetLocation()).GetSafeNormal();
 			const FVector Bend = FVector::VectorPlaneProject(Calf.GetLocation() - Thigh.GetLocation(), Limb);
-			const FVector Pole = Thigh.GetLocation() + Bend.GetSafeNormal(.01, -Guard.Away) * 100.;
+			const FVector Pole = Thigh.GetLocation() + Bend.GetSafeNormal(.01, bLanding ? FVector::RightVector : -Guard.Away) * 100.;
 			const float T = bBack ? FMath::SmoothStep(.22f, .97f, Guard.StepPhase)
 				: FMath::SmoothStep(0.f, .65f, Guard.StepPhase);
 			const float Reach = bBack ? -FMath::Sin(2.f * PI * T) : -.48f * FMath::Sin(PI * T);
@@ -189,7 +190,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		// Preserve the graph's linked input, curves and custom attributes.
 		EvaluateAnimationNode(Output);
 		const bool bImpulse = bSampled && (!FMath::IsNearlyZero(Snapshot.Degrees) || !FMath::IsNearlyZero(Snapshot.LeanDegrees));
-		if (!bImpulse && !bGuarded && Flight.Weight <= 0.f) return true;
+		if (!bImpulse && !bGuarded && !bLanding && Flight.Weight <= 0.f) return true;
 		auto& Pose = Output.Pose;
 		const FBoneContainer& Bones = Pose.GetBoneContainer();
 		auto Resolve = [&Bones](FName Name)
@@ -205,7 +206,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			if (Joint.IsValid()) Limbs.Add(Name, ComponentSpace(Pose, Joint));
 		}
 		if (Flight.Weight > 0.f) FloatLegs(Pose);
-		if (bGuarded) GuardBody(Output);
+		if (bGuarded || bLanding) GuardBody(Output);
 
 		// Convert the component-space impulse to each joint's parent space.
 		// Traverse from proximal to distal, always starting from the fresh input.
@@ -254,6 +255,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 
 	FGhostBonePose Snapshot;
 	FGhostGuardPose Guard;
+	bool bLanding = false;
 	bool bGuarded = false;
 	TMap<FName, FTransform> Limbs;
 	float Applied = 0;

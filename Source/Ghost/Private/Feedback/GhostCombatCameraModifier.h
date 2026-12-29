@@ -54,6 +54,17 @@ private:
 		float Seconds = .2f, Crest = .2f, Delay = 0.f, Shake = 0.f;
 		bool bVertical = false, bRebound = false, bParry = false, bNativeShake = false;
 	};
+	// A weak push can accompany a contact without replacing its authored beat.
+	struct FMidKill
+	{
+		double Start = -1.;
+		uint32 Serial = 0;
+		int32 Window = INDEX_NONE;
+	};
+	static constexpr double FinishTravel = 105.;
+	static constexpr float FinishLens = -18.f;
+	static constexpr float MidKillSeconds = .30f;
+	static constexpr float MidKillStrength = .35f;
 
 	TWeakObjectPtr<AGhostCharacter> Hero;
 	TWeakObjectPtr<UGhostCombatComponent> Combat;
@@ -64,6 +75,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Screen;
 
 	FBeat Impact;
+	FMidKill MidKill;
 	FOffset Framing, Applied;
 	FVector Focus = FVector::ZeroVector;
 	FLinearColor Accent = FLinearColor::White;
@@ -87,5 +99,6 @@ private:
 	float Age() const;
 	bool BeginBeat(EBeat Kind, float Duration, float Crest);
 	void UpdateFraming(double Now, float BossVisibility);
+	void ComposeMidKill(double Now);
 	void Composite(double Now, const FMinimalViewInfo& View, float Aspect);
 };

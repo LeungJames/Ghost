@@ -7,6 +7,7 @@
 class UGhostCombatComponent;
 class UGhostHealthComponent;
 class UGhostHitDetectionComponent;
+struct FGhostHitContext;
 
 /** Shared enemy pawn. Fixed training drills may still play individual moves. */
 UCLASS()
@@ -59,9 +60,13 @@ public:
 	TObjectPtr<UGhostHitDetectionComponent> HitDetection;
 
 protected:
+	virtual void BeginPlay() override;
 	virtual bool StartMeleeLink(const APawn& Target, TConstArrayView<FName> Choices);
 
 private:
+	void Disperse(const FGhostHitContext* Contact);
+	UFUNCTION() void RestoreBody(float Current, float Maximum);
+	bool bDispersed = false;
 	void RestartBehavior();
 	int32 MeleeStep = 0;
 	bool bPreviousBlock = false;

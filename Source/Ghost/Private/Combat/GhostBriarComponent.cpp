@@ -74,9 +74,11 @@ bool UGhostBriarComponent::Visible(FVector From, FVector To) const
 	return !GetWorld()->LineTraceTestByChannel(From,To,ECC_Visibility,Query);
 }
 
-void UGhostBriarComponent::Plant(FVector Center)
+bool UGhostBriarComponent::Plant(FVector Center, bool bAppendOnly)
 {
 	using namespace GhostBriar;
+	if (bAppendOnly && (Seeds.Num() >= 2 || (!Seeds.IsEmpty() && FVector::Dist2D(Center, Seeds.Last()) < 80.f)))
+		return false;
 	const FVector Caster = GetOwner()->GetActorLocation();
 	FVector Point = Center;
 	// On a stationary opponent, carry the caster's lateral displacement into the next seed.
@@ -88,18 +90,22 @@ void UGhostBriarComponent::Plant(FVector Center)
 		else
 		{
 			Expires = GetWorld()->GetTimeSeconds()+Duration;
-			return;
+			return true;
 		}
 	}
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostBriarFloor),false,GetOwner());
 	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It) Query.AddIgnoredActor(*It);
 	FHitResult Floor;
 	if (!Visible(Center,Point) || !GetWorld()->LineTraceSingleByChannel(Floor,Point,Point-FVector::UpVector*950.f,
-		ECC_Visibility,Query) || Floor.ImpactNormal.Z < .68f) return;
+		ECC_Visibility,Query) || Floor.ImpactNormal.Z < .68f) return false;
 	Point = Floor.ImpactPoint + FVector::UpVector*3.f;
 	const FVector Offset = FVector::UpVector*28.f;
 	if (!Seeds.IsEmpty() && (FVector::Dist2D(Seeds.Last(),Point) > MaxSpan ||
-		!Visible(Seeds.Last()+Offset,Point+Offset))) Seeds.Reset();
+		!Visible(Seeds.Last()+Offset,Point+Offset)))
+	{
+		if (bAppendOnly) return false;
+		Seeds.Reset();
+	}
 	if (Seeds.Num() == 2) Seeds.RemoveAt(0);
 	Seeds.Add(Point);
 	LastCaster = Caster;
@@ -108,6 +114,7 @@ void UGhostBriarComponent::Plant(FVector Center)
 	if (FX) FX->SetSeeds(Seeds);
 	GhostFeedback::Sound(GetOwner(),TEXT("Wind"),Point,Seeds.Num()==2 ? .38f : .26f,Seeds.Num()==2 ? 1.52f : 1.24f);
 	SetComponentTickEnabled(true);
+	return true;
 }
 
 bool UGhostBriarComponent::Covers(FVector Center, float EndRadius, float Width) const
@@ -200,8 +207,7 @@ void UGhostBriarComponent::Release(UGhostCombatComponent& Combat,int32 Index)
 		if (ResetAt != Combat.ResetSerial || Attack != Combat.AttackSerial || !Combat.Active) return;
 		if (Hit.Spell == EGhostSpell::Seed && (Focus == Enemy || (!Focus && bFirst)))
 		{
-			Plant(P);
-			BloomProfile = Hit.Presentation;
+			if (Plant(P, Combat.bSwapStrike)) BloomProfile = Hit.Presentation;
 		}
 		bFirst = false;
 	}

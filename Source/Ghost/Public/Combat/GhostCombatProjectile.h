@@ -35,6 +35,9 @@ private:
 	TWeakObjectPtr<UGhostCombatComponent> Caster;
 	TWeakObjectPtr<ACharacter> Target;
 	FVector Center, Velocity, Origin, Last;
+	FVector SigilCenter = FVector::ZeroVector;
+	FVector SigilNormal = FVector::ZeroVector;
+	bool IsStormAssist() const { return ID == TEXT("Mage.Assist.Storm") || ID == TEXT("Mage.Assist.Storm.Air"); }
 	TSet<TWeakObjectPtr<ACharacter>> Contacts;
 	// The collision set also contains failed strikes. Only these ordered hits can conduct a chain.
 	TArray<TWeakObjectPtr<ACharacter>, TInlineAllocator<3>> ChainHits;

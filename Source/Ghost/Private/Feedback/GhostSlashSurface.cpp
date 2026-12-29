@@ -141,7 +141,8 @@ void UGhostWeaponFXComponent::DrawSurface()
 		{
 			const int32 First = State.Light.V.Num();
 			DrawFX.Impact(Burst);
-			State.Light.SparkGain(First,Burst.bBreak ? 11.f : Burst.bHeavy ? 4.f : 3.25f);
+			const float Gain = Burst.bBreak ? 11.f : Burst.bHeavy ? 4.f : 3.25f;
+			State.Light.SparkGain(First,Burst.bCluster ? FMath::Min(Gain,5.f) : Gain);
 		}
 	}
 	if (GhostFeedback::Ground()) for (const auto& Skid : State.Skids) DrawFX.Skid(Skid);

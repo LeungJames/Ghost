@@ -230,7 +230,8 @@ static bool Install(UGhostMoveSetDataAsset& Set)
 		}
 	}
 	for (const auto& M : Set.Moves)
-		if (!M.bUninterruptible && M.LinkFrom>=0 && M.Action!=E::Shoot && M.Action!=E::Reaction && M.Action!=E::Charge && M.Action!=E::Dodge)
+		if (M.ID != Set.GroundSwap && M.ID != Set.AirSwap && !M.bUninterruptible && M.LinkFrom>=0 &&
+			M.Action!=E::Shoot && M.Action!=E::Reaction && M.Action!=E::Charge && M.Action!=E::Dodge)
 			B.Branch(M.ID,C::Shoot,M.bAir ? AirFire : Fire,M.LinkFrom,M.EndFrame);
 	return Set.Idle && B.Finish() && (!bTravelChanged || GhostCombatAssets::Save(&Set));
 }

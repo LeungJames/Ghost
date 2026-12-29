@@ -15,6 +15,7 @@ class GHOST_API UGhostCombatTime final : public UTickableWorldSubsystem
 	GENERATED_BODY()
 public:
 	void Impact(UGhostCombatComponent& Hero, const FGhostResolvedHit& Result);
+	void Execution(UGhostCombatComponent& Hero);
 	void Assist(UGhostCombatComponent& Hero, bool bShatter);
 	void Shatter(UGhostCombatComponent& Hero);
 	void Clash(UGhostCombatComponent& Hero, bool bShatter, bool bParry = false);
@@ -28,7 +29,7 @@ public:
 	float Rate() const { return bApplied ? Factor : 1.f; }
 
 private:
-	enum class EBeat : uint8 { None, Heavy, Dodge, Clash, Assist, Shatter, Kill };
+	enum class EBeat : uint8 { None, Heavy, Dodge, Clash, Assist, Shatter, Kill, Execution };
 	EBeat Beat = EBeat::None;
 	TWeakObjectPtr<UGhostCombatComponent> Source;
 	float TrainingRate = 1.f, TrainingBase = 1.f;

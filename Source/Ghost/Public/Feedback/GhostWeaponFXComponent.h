@@ -37,7 +37,7 @@ public:
 	// Spatial events shared by combat and the authored execution timeline.
 	void IceFan(FVector Origin, FVector Direction, bool bHeavy = true);
 	void Storm(FVector Origin, bool bFull = true);
-	void GravityField(FVector Origin, float Radius);
+	void GravityField(FVector Origin, float Radius, bool bAssist = false);
 	void ClearElements();
 	void Play(USoundBase* Sound, float Volume = 1.f, float Pitch = 1.f, const FVector* At = nullptr);
 	UPROPERTY(Transient) TMap<FName, TObjectPtr<USoundBase>> ElementSounds;

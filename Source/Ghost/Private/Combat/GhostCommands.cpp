@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Training/GhostCombatRecorder.h"
+#include "Feedback/GhostCombatTime.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostBladeHeatComponent.h"
@@ -12,6 +13,7 @@
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCommandInputComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostTargetingComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -145,9 +147,48 @@ void UGhostCombatComponent::ResetDirection()
 	if (GhostCommands::IsMotion(Pending.Technique)) Pending = {};
 }
 
+void UGhostCombatComponent::TraceInput(const TCHAR* Event, EGhostCommand Input, bool bAuto, FName Next) const
+{
+#if !UE_BUILD_SHIPPING
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("GhostInputLog"));
+	if (!bLog || !Character || !Character->IsPlayerControlled()) return;
+	const auto* World = GetWorld();
+	const auto* Clock = World->GetSubsystem<UGhostCombatTime>();
+	UE_LOG(LogTemp, Display, TEXT("GHOST_INPUT frame=%llu real=%.4f game=%.4f event=%s input=%s auto=%d grip=%s move=%s key=%.2f serial=%u window=%d target=%s pending=%s ms=%.1f held=%d swap=%d candidate=%s next=%s stop=%.3f rate=%.3f"),
+		GFrameCounter,World->GetRealTimeSeconds(),World->GetTimeSeconds(),Event,*UEnum::GetValueAsString(Input),bAuto,
+		*GetNameSafe(SelectedSet()),*CurrentMove().ToString(),Frame,AttackSerial,LastWindow,*GetNameSafe(Target.Get()),
+		*UEnum::GetValueAsString(Pending.Input),Pending.Remaining*1000.f,bShootDown,Change.Requested(),
+		*UEnum::GetValueAsString(Pending.OnSwap.Input),*Next.ToString(),FreezeRemaining,Clock ? Clock->Rate() : 1.f);
+#endif
+}
+
+void UGhostCombatComponent::ReleaseShoot()
+{
+	bShootDown = false;
+	TraceInput(TEXT("release"),EGhostCommand::Shoot);
+}
+
 void UGhostCombatComponent::ReleaseHeavy()
 {
 	bHeavyDown = false;
+	TraceInput(TEXT("release"),EGhostCommand::Heavy);
+}
+
+void UGhostCombatComponent::QueuePlayerAttack(EGhostCommand Command)
+{
+	bCollectingAttack = true;
+	SubmitCommand(Command);
+}
+
+void UGhostCombatComponent::FlushPlayerAttack()
+{
+	if (!bCollectingAttack) return;
+	bCollectingAttack = false;
+	if (Change.Requested()) return;
+	// The wheel never arrived in this input pass. A later scroll cannot
+	// resurrect a button that lost the ordinary same-grip priority check.
+	Pending.OnSwap = {};
+	Consume(Frame);
 }
 
 void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
@@ -177,6 +218,12 @@ void UGhostCombatComponent::SubmitGuard()
 	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
 		Recorder->Edge(TEXT("LB"),bEligible,false);
 	if (!bEligible) return;
+	if (Change.Requested())
+	{
+		CancelWeaponChange();
+		Pending = {};
+		Equipment->Present(SelectedSet());
+	}
 	// Raise first: a refused stance must never leave the held mark or the parry
 	// timestamp behind. Both are only meaningful while the guard is actually up.
 	Guard->Press();
@@ -224,12 +271,14 @@ bool UGhostCombatComponent::ShouldReserveLandingLight(const UGhostMoveSetDataAss
 void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 {
 	using namespace GhostCommands;
-	if (UGhostExecutionComponent::Occupied(Character) || IsStunned() || !MoveSet || !Movement || Command == C::None) return;
+	TraceInput(TEXT("press"),Command,bAutomatic);
+	auto Reject = [&](const TCHAR* Why) { TraceInput(Why,Command,bAutomatic); };
+	if (UGhostExecutionComponent::Occupied(Character) || IsStunned() || !MoveSet || !Movement || Command == C::None) return Reject(TEXT("unavailable"));
 	const bool bAir = Movement->IsFalling();
 	// An unavailable command cannot break an ongoing pull or run-in.
-	if (bAir && (Command == C::Launch || (Command == C::Dodge && bAirDodged))) return;
+	if (bAir && (Command == C::Launch || (Command == C::Dodge && bAirDodged))) return Reject(TEXT("air-restricted"));
 	const bool bSlam = Active && Active->AxeSlam != EGhostAxeSlam::None && Active->bAir;
-	if (bSlam && (Command != C::Light || bAutomatic)) return;
+	if (bSlam && (Command != C::Light || bAutomatic)) return Reject(TEXT("slam-locked"));
 	if (Chain && Chain->Pulling())
 	{
 		if (Command == C::Dodge)
@@ -240,16 +289,16 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 			SetHang(0);
 		}
 		else if (bAutomatic || !Chain->CanBufferAttack() ||
-			(Command != C::Light && Command != C::Heavy && Command != C::Shoot)) return;
+			(Command != C::Light && Command != C::Heavy && Command != C::Shoot)) return Reject(TEXT("pull"));
 	}
 	if (Approach && Approach->Running())
 	{
-		if (Command != C::Dodge && Command != C::Launch) return;
+		if (Command != C::Dodge && Command != C::Launch) return Reject(TEXT("approach"));
 		Approach->Cancel();
 	}
 	const bool bShoot = Command == C::Shoot;
 	auto* Set = bShoot ? (Equipment ? Equipment->Ranged() : nullptr) : SelectedSet();
-	if (!Set) return;
+	if (!Set) return Reject(TEXT("no-set"));
 	const bool bFresh = !bAutomatic && (!bShoot || !bShootDown);
 	if (bShoot) bShootDown = true;
 	if (Command == C::Heavy)
@@ -261,11 +310,17 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	const FVector Direction = Character->IsA<AGhostCharacter>()
 		? CastChecked<AGhostCharacter>(Character)->GetCombatDirection() : Character->GetLastMovementInputVector();
 	FBufferedCommand Request{Command, Active ? Active->BufferSeconds : .2f, HeavyPress, Direction, T::Normal, bAutomatic};
+	if (bShoot && bFresh && Character->IsPlayerControlled() && Set != SelectedSet())
+	{
+		const auto* Party = Character->FindComponentByClass<UGhostPartyComponent>();
+		if (!Party || !Party->IsMage()) Request.ShotGrip = SelectedSet();
+	}
 	if (bSlam)
 	{
 		// This edge belongs to the first ground cut. Even a blade break must
 		// allow the slam to reach its impact before spending its one link.
 		Pending = Request;
+		TraceInput(TEXT("landing-buffer"),Command,bAutomatic);
 		ResetDirection();
 		return;
 	}
@@ -274,9 +329,35 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	if (Command == C::Heavy) Request.PressLocation = Character->GetActorLocation();
 	const auto Gesture = bFresh && CommandInput
 		? CommandInput->Consume(GetWorld()->GetTimeSeconds(), Set->CommandTiming) : T::Normal;
-	if (Command == C::Launch)
+	// Keep the tie conditional until the final wheel choice. The outgoing
+	// move's branches do not determine which exits the incoming grip has.
+	// No extra command survives the shot itself.
+	const bool bManualStrike = bFresh && (Command == C::Light || Command == C::Heavy || Command == C::Launch);
+	const bool bSlamConversion = Change.Requested() && bAir && Command == C::Heavy && !bAutomatic &&
+		!Set->AirSwap.IsNone() && Set->AirSwap == Set->AirLight;
+	if (bManualStrike && !bShootDown && Pending.ShotGrip.IsValid() &&
+		(bCollectingAttack || Change.Requested()) &&
+		(Pending.OnSwap.Input == C::None || (bSlamConversion && Pending.OnSwap.Input == C::Light)))
 	{
-		if (Set->Launcher.IsNone() || (!Request.bBreakLink && Active && Active->LinkFrom < 0)) return;
+		Pending.OnSwap = {Command, Command == C::Launch ? LaunchPress + 1 : Request.Press, Direction};
+		TraceInput(TEXT("swap-candidate"),Command);
+	}
+	if (Change.Requested() && !bAutomatic && Command != C::Dodge && !bShoot)
+	{
+		// A buffered manual edge belongs to the selected weapon's exit. Don't
+		// reject it against the outgoing grip or lose it during a long swing.
+		if (Command == C::Launch)
+		{
+			bLaunchDown = true;
+			Request.Press = ++LaunchPress;
+		}
+		else if (IsMotion(Gesture) && Set->FindSkill(Gesture, Command, bAir)) Request.Technique = Gesture;
+		else if (Active && !bClashed && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
+			Request.Technique = T::Pause;
+	}
+	else if (Command == C::Launch)
+	{
+		if (Set->Launcher.IsNone() || (!Request.bBreakLink && Active && Active->LinkFrom < 0)) return Reject(TEXT("launcher-locked"));
 		bLaunchDown = true;
 		Request.Press = ++LaunchPress;
 	}
@@ -287,18 +368,18 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		Request.Technique = T::Counter;
 	else if (Command == C::Dodge)
 	{
-		if (Active && !CanCounter() && Active->DodgeFrom < 0) return;
+		if (Active && !CanCounter() && Active->DodgeFrom < 0) return Reject(TEXT("dodge-locked"));
 	}
 	else if (IsMotion(Gesture) && Set->FindSkill(Gesture, Command, bAir))
 	{
-		if (!Request.bBreakLink && Active && Active->LinkFrom < 0 && !Match(*Active, Command, Gesture, Frame, Active->EndFrame, true)) return;
+		if (!Request.bBreakLink && Active && Active->LinkFrom < 0 && !Match(*Active, Command, Gesture, Frame, Active->EndFrame, true)) return Reject(TEXT("motion-locked"));
 		Request.Technique = Gesture;
 		if (Targeting) Request.Direction = Targeting->MovementRotation().Vector();
 	}
 	else if (Active && (Request.bBreakLink || !(CanCounter() && (bShoot || Command == C::Light))))
 	{
 		const bool bSwap = Set != ActiveSet;
-		if (bSwap && !Request.bBreakLink && Active->LinkFrom < 0 && Active->Action != EGhostAction::Dodge) return;
+		if (bSwap && !Request.bBreakLink && Active->LinkFrom < 0 && Active->Action != EGhostAction::Dodge) return Reject(TEXT("swap-locked"));
 		// Classify on the button edge, never on the eventual dispatch frame after a freeze.
 		if (bFresh && !bClashed && Match(*Active, Command, T::Pause, Frame, Frame, bConfirmed))
 			Request.Technique = T::Pause;
@@ -308,22 +389,31 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 			// into a confirmed follow-up or cancel a charge, dive, or assist.
 			if (!bFresh || bAir || (Command != C::Light && Command != C::Heavy) || Active->bUninterruptible ||
 				(Active->Action != EGhostAction::Dodge && (Active->Action != EGhostAction::Strike || Active->Hits.IsEmpty() ||
-					Active->Branches.ContainsByPredicate([Command](const auto& B) { return B.Command == Command && B.bRequireHit; })))) return;
+					Active->Branches.ContainsByPredicate([Command](const auto& B) { return B.Command == Command && B.bRequireHit; })))) return Reject(TEXT("no-branch"));
 		}
 	}
 	// A landing tap may be refreshed but always yields to a legal air action.
 	const bool bRepeat = bFresh && Command == C::Light && Pending.Input == C::Light &&
 		Request.Technique == T::Normal && Pending.Technique == T::Normal && !Pending.bBreakLink;
-	if (!Pending.bOnLanding && !bRepeat && Request.Order() <= Pending.Order()) return;
+	// A deliberate slam conversion supersedes a mash already waiting for landing.
+	const bool bConvert = bSlamConversion && Pending.Input == C::Light;
+	// The swap entry can already have started while its follow-up is still
+	// buffered. A tap made on this new grip has no such exception.
+	const bool bAfterSwap = bManualStrike && bSwapStrike && !Change.Requested() && ActiveSet == Set &&
+		CanReplaceShot(*Set, Command, bAir);
+	if (!bAfterSwap && !bConvert && !Pending.bOnLanding && !bRepeat && Request.Order() <= Pending.Order()) return Reject(TEXT("priority"));
 	Pending = Request;
-	if (!IsFrozen()) Consume(Frame);
+	TraceInput(TEXT("enqueue"),Command,bAutomatic);
+	if (Command == C::Dodge && Change.Requested()) CancelWeaponChange();
+	if (!IsFrozen() && !bCollectingAttack) Consume(Frame);
 }
 
 bool UGhostCombatComponent::Consume(float From)
 {
 	using namespace GhostCommands;
 	// A late tap belongs to the arrival, never to the flight itself.
-	if (Pending.Input == C::None || IsFrozen() || IsStunned() || (Chain && Chain->Pulling())) return false;
+	if (Pending.Input == C::None || Change.Requested() || IsFrozen() || IsStunned() || (Chain && Chain->Pulling())) return false;
+	if (bSwapStrike && Frame < Active->LinkFrom && Pending.Input != C::Dodge) return false;
 	if (Active && Active->AxeSlam != EGhostAxeSlam::None &&
 		(Active->bAir || (!bConfirmed && !Active->Hits.IsEmpty() && Frame <= Active->Hits.Last().End))) return false;
 	const bool bAir = Movement->IsFalling();
@@ -455,6 +545,7 @@ bool UGhostCombatComponent::Consume(float From)
 	const FVector Origin = Pending.PressLocation;
 	const bool bCounter = Pending.Technique == T::Counter;
 	const bool bRunIn = (Pending.Input == C::Launch || Pending.Input == C::Light) && Pending.Technique == T::Normal;
+	TraceInput(TEXT("consume"),Pending.Input,Pending.bAutomatic,Next);
 	Pending = {};
 	if (bRunIn && Approach && Approach->Begin(*this,*Set,Next,Broken)) return true;
 	if (!StartMove(Set, Next, bCounter, true, Broken)) return false;

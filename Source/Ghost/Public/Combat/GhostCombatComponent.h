@@ -49,6 +49,10 @@ public:
 	FGhostGunFiredEvent OnGunFired;
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
+	// Enhanced Input calls several Started delegates in one pass. Resolve
+	// attack edges after the wheel regardless of their binding order.
+	void QueuePlayerAttack(EGhostCommand Command);
+	void FlushPlayerAttack();
 	/** Held defense. The press opens the parry edge, the release ends the stance. */
 	UFUNCTION(BlueprintCallable) void SubmitGuard();
 	UFUNCTION(BlueprintCallable) void ReleaseGuard();
@@ -56,7 +60,7 @@ public:
 	void RecordDirection(FVector2D Axis);
 	void ResetDirection();
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
-	UFUNCTION(BlueprintCallable) void ReleaseShoot() { bShootDown = false; }
+	UFUNCTION(BlueprintCallable) void ReleaseShoot();
 	UFUNCTION(BlueprintCallable) void CycleWeapon(int32 Direction = 1);
 	void ReleaseLaunch() { bLaunchDown = false; }
 	UGhostMoveSetDataAsset* SelectedSet() const;
@@ -152,9 +156,42 @@ private:
 		bool bOnLanding = false;
 		FVector PressLocation = FVector::ZeroVector;
 		bool bBreakLink = false;
+		// A manual gun tap records the selected melee grip, never the temporary
+		// gun model. An equal-priority edge can replace it on a real swap only.
+		TWeakObjectPtr<UGhostMoveSetDataAsset> ShotGrip = nullptr;
+		struct FSwapPress
+		{
+			EGhostCommand Input = EGhostCommand::None;
+			uint32 Press = 0;
+			FVector Direction = FVector::ZeroVector;
+		};
+		FSwapPress OnSwap{};
 		int32 Order() const;
 	};
 	FBufferedCommand Pending;
+	bool CanReplaceShot(const UGhostMoveSetDataAsset& Set, EGhostCommand Button, bool bAir) const;
+	bool bCollectingAttack = false;
+	// A grip selection is separate from the one buffered button following it.
+	// An uncommitted windup has no hit windows, attack serial or air cost.
+	struct FWeaponChange
+	{
+		TWeakObjectPtr<UGhostMoveSetDataAsset> From;
+		TWeakObjectPtr<UAnimMontage> Preview;
+		float Age = 0.f;
+		bool bAir = false;
+		bool bRaisingAxe = false;
+		float BeforeRaiseGravity = 0.f;
+		double BeforeRaiseSpeed = 0.;
+		bool Requested() const { return From.IsValid(); }
+	};
+	FWeaponChange Change;
+	FName SwapRoute;
+	bool bSwapStrike = false;
+	bool bCarriedBreak = false;
+	void CancelWeaponChange();
+	bool AdvanceWeaponChange();
+	FName ResolveSwapRoute(const UGhostMoveSetDataAsset& Set, bool bAir) const;
+	void AddSwapBranches(const UGhostMoveSetDataAsset& Set);
 	// Retain an ordinal, never an executable request, across rest and dodge.
 	uint8 ResumeLight = 0;
 	double ResumeUntil = 0.;
@@ -231,8 +268,10 @@ private:
 	void Dash(FVector Direction, float Distance, float Duration, UCurveFloat* Curve);
 	void SelectTarget(bool bRanged);
 	void QueueCommand(EGhostCommand Command, bool bAutomatic);
+	void TraceInput(const TCHAR* Event, EGhostCommand Input, bool bAuto = false, FName Next = NAME_None) const;
 	bool Consume(float From);
-	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false, ACharacter* ForcedTarget = nullptr);
+	bool StartMove(UGhostMoveSetDataAsset* Set, FName ID, bool bCounter = false, bool bLinkedInput = false,
+		ACharacter* ForcedTarget = nullptr, bool bSwapEntry = false, UAnimSequence* ReactionClip = nullptr);
 	void BeginStep(const FGhostMoveDefinition& Move);
 	void StopStep();
 	void ResolveReaction(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact, FName Previous);

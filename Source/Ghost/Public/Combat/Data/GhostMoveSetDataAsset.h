@@ -216,6 +216,9 @@ class GHOST_API UGhostMoveSetDataAsset : public UDataAsset
 	GENERATED_BODY()
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundLight;
+	/** Optional attacks for an explicit weapon change. Neither consumes a melee combo beat. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName GroundSwap;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName AirSwap;
 	/** Natural landing follow-up, separate from a committed DiveLand. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName LandingLight;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Entry) FName Launcher;

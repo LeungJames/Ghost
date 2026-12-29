@@ -1,5 +1,6 @@
 #include "Combat/GhostCombatComponent.h"
 
+#include "Animation/AnimSequence.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostHealthComponent.h"
@@ -13,6 +14,26 @@
 
 namespace GhostGround
 {
+	// Only an unambiguous rear contact can substitute for an ordinary reaction.
+	// Keep the hit bone for the regional impulse and preserve explicitly directed attacks.
+	static UAnimSequence* RearVariant(const FGhostReactionSet& Set, const FGhostMoveDefinition& Move,
+		const FGhostHitWindow& Hit, double FromBehind, bool bAir)
+	{
+		using R = EGhostReactionType;
+		if (FromBehind < .7071 || Move.bAir != bAir || Hit.LaunchSpeed > 0.f ||
+			(Hit.Shape != EGhostHitShape::Blade && Hit.Shape != EGhostHitShape::Fist) ||
+			(Hit.Reaction.Type != R::Default && Hit.Reaction.Type != R::Medium &&
+				!(bAir && Hit.Reaction.Type == R::Air))) return nullptr;
+
+		auto* Alt = bAir ? Set.AirBack.Get() : Set.GroundBack.Get();
+		const auto* Base = Move.Animation.Get();
+		if (!Alt || !Base || Base->GetSkeleton() != Alt->GetSkeleton() || Alt->bEnableRootMotion ||
+			Alt->GetSamplingFrameRate() != Base->GetSamplingFrameRate() || Alt->GetNumberOfSampledKeys() <= Move.EndFrame ||
+			Base->GetAdditiveAnimType() != Alt->GetAdditiveAnimType()) return nullptr;
+		if (bAir) return Alt->GetAdditiveAnimType() == AAT_None && Alt->bForceRootLock ? Alt : nullptr;
+		return Alt->GetAdditiveAnimType() == AAT_LocalSpaceBase && Alt->IsValidAdditive() ? Alt : nullptr;
+	}
+
 	static EGhostReactionType Direction(const ACharacter& Defender, FVector Away,
 		const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
 	{
@@ -97,7 +118,10 @@ void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWin
 	const auto* Move = Mapped ? MoveSet->Find(*Mapped) : nullptr;
 	if (!Move || Move->Action != EGhostAction::Reaction)
 		Move = MoveSet->Find(Movement->IsFalling() ? MoveSet->AirHit : MoveSet->GroundHit);
-	if (!Move || Move->Action != EGhostAction::Reaction || !TryStartMove(Move->ID)) return;
+	if (!Move || Move->Action != EGhostAction::Reaction) return;
+	const double RearDot = Character->GetActorForwardVector().Dot(Away);
+	auto* Rear = GhostGround::RearVariant(MoveSet->Reactions, *Move, Hit, RearDot, Movement->IsFalling());
+	if (!StartMove(MoveSet, Move->ID, false, false, nullptr, false, Rear)) return;
 	SlideOnGround(Away,Hit.Reaction);
 }
 

@@ -1,9 +1,12 @@
 #include "Feedback/GhostCombatAudioBus.h"
 
+#include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Combat/GhostEquipmentComponent.h"
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "Feedback/GhostCombatAudioProfile.h"
 #include "Feedback/GhostCombatTime.h"
+#include "GameFramework/Pawn.h"
 #include "Ghost/Ghost.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
@@ -30,6 +33,57 @@ TStatId UGhostCombatAudioBus::GetStatId() const
 bool UGhostCombatAudioBus::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+void UGhostCombatAudioBus::PrimeCombatSounds(UWorld& World)
+{
+	// Wait until the pawn has initialized its loadout. A cold on-demand
+	// decode can otherwise start with a silent 4800-sample PCM block.
+	if (World.IsNetMode(NM_DedicatedServer) || !World.GetAudioDeviceRaw())
+	{
+		bPrimed = true;
+		return;
+	}
+	auto* Player = UGameplayStatics::GetPlayerPawn(&World, 0);
+	if (!Player || !Player->HasActorBegunPlay()) return;
+	bPrimed = true;
+	const auto* Gear = Player->FindComponentByClass<UGhostEquipmentComponent>();
+	if (!Gear) return;
+	EnsureProfile();
+	TSet<USoundBase*> Sounds;
+	using L = EGhostFoley;
+	if (Bank)
+		for (L Kind : {L::ImpactMetal, L::ImpactBone, L::ImpactFlesh, L::ImpactBody, L::ImpactSub,
+			L::ImpactRoom, L::ImpactVault, L::ImpactDive, L::ImpactRupture})
+			if (const auto* Layer = Bank->Layers.Find(Kind))
+				for (const auto& Wave : Layer->Variations)
+					if (Wave) Sounds.Add(Wave.Get());
+	// An axe landing can play the same transient as a swing and a contact.
+	// Prime both routes together, once per unique wave, to avoid a late echo.
+	auto Collect = [&Sounds](const UGhostMoveSetDataAsset* Set)
+	{
+		if (!Set) return;
+		for (const auto& Move : Set->Moves)
+		{
+			if (Move.Effects.Sound) Sounds.Add(Move.Effects.Sound.Get());
+			for (const auto& Hit : Move.Hits)
+			{
+				if (Hit.ShotSound) Sounds.Add(Hit.ShotSound.Get());
+				if (Hit.Impact && Hit.Impact->Sound) Sounds.Add(Hit.Impact->Sound.Get());
+			}
+		}
+	};
+	Collect(Gear->Selected());
+	if (Gear->Loadout)
+	{
+		Collect(Gear->Loadout->Ranged.Get());
+		for (const auto& Set : Gear->Loadout->AdditionalMelee) Collect(Set.Get());
+	}
+	for (auto* Wave : Sounds) UGameplayStatics::PrimeSound(Wave);
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("GhostAudioLog")))
+		UE_LOG(LogGhost, Display, TEXT("GHOST_PRIME frame=%llu sounds=%d"), GFrameCounter, Sounds.Num());
+#endif
 }
 
 void UGhostCombatAudioBus::EnsureProfile()
@@ -210,6 +264,7 @@ void UGhostCombatAudioBus::EndAccent()
 void UGhostCombatAudioBus::Tick(float Delta)
 {
 	Super::Tick(Delta);
+	if (!bPrimed && GetWorld()) PrimeCombatSounds(*GetWorld());
 	if (!SlowActive && !ExecutionActive && !AccentActive) return;
 	auto* World = GetWorld();
 	if (!World) return;

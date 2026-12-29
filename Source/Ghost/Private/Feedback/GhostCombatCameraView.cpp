@@ -309,6 +309,17 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	CameraOwner->AddCachedPPBlend(Layer, 1.f, VTBlendOrder_Override);
 }
 
+void UGhostCombatCameraModifier::ComposeMidKill(double Now)
+{
+	if (MidKill.Start < 0. || Now - MidKill.Start >= MidKillSeconds) return;
+	// Preserve authored pullbacks. The weak push shares the ordinary framing
+	// safety and collision pass, with no extra aim, roll, blur or camera shake.
+	if (Impact.Kind > EBeat::Heavy || Impact.Peak.Travel.X < 0. || Now - VortexAt < 1.34) return;
+	const float Weight = GhostCombatView::Pulse(float(Now - MidKill.Start) / MidKillSeconds, .25f);
+	Applied.Travel.X = FMath::Lerp(Applied.Travel.X, FMath::Max(Applied.Travel.X, FinishTravel * MidKillStrength), Weight);
+	Applied.Lens = FMath::Lerp(Applied.Lens, FMath::Min(Applied.Lens, FinishLens * MidKillStrength), Weight);
+}
+
 bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& View)
 {
 	using namespace GhostCombatView;
@@ -358,7 +369,9 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		Lens = bWide ? 91.f : 86.f;
 	}
 	if (Hero->GetCharacterMovement()->IsFalling()) { Arm = 333.f; Lens = 91.f; }
-	if (Gym && Gym->AliveCount() > 1) { Arm = 365.f; Lens = 93.f; }
+	// Don't stack the two-to-one shoulder transition on top of the push.
+	if (Gym && (Gym->AliveCount() > 1 || (MidKill.Start >= 0. && Now - MidKill.Start < MidKillSeconds)))
+		{ Arm = 365.f; Lens = 93.f; }
 	if (Boss.IsValid() && Hero->GetDistanceTo(Boss.Get()) < 1250.f)
 	{
 		const bool bAttack = !Boss->Combat->CurrentMove().IsNone();
@@ -461,6 +474,7 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 				-.29f*Wave) * Amplitude;
 		}
 	}
+	ComposeMidKill(Now);
 	if (Impact.Kind < EBeat::Heavy && Now-ShotAt < .105)
 	{
 		const float Kick = Pulse(float(Now-ShotAt)/.105f, .17f);

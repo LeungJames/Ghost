@@ -38,6 +38,7 @@ protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
 private:
+	void PrimeCombatSounds(UWorld& World);
 	void EnsureProfile();
 	void Push(TObjectPtr<USoundMix>& Slot, USoundMix* Mix);
 	void Pop(TObjectPtr<USoundMix>& Slot);
@@ -56,4 +57,5 @@ private:
 	double ExecutionUntil = 0.;
 	double AccentUntil = 0.;
 	bool bWarned = false;
+	bool bPrimed = false;
 };

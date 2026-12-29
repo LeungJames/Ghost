@@ -202,14 +202,7 @@ void AGhostHordeFighter::Tick(float Delta)
 {
 	Super::Tick(Delta);
 	TickRecoil(Delta);
-	const auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>();
-	if (Health->IsDead())
-	{
-		DeadFor += Delta;
-		if ((DeadFor > 2.f || (DeadFor > .2f && Combat->CurrentMove().IsNone())) && !IsHidden() && (!Gym || !Gym->bExecuting))
-			SetActorHiddenInGame(true);
-	}
-	else DeadFor = 0.f;
+	if (Health->IsDead()) return;
 	auto* Anim = GetMesh()->GetAnimInstance();
 	const auto* Set = Combat->MoveSet.Get();
 	if (!Anim || !Set || Combat->IsBusy() || GetCharacterMovement()->IsFalling())

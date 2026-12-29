@@ -66,6 +66,9 @@ void UGhostHitFlashComponent::Flash(const FGhostResolvedHit& Hit, float Opacity)
 {
 	auto* Fighter = Cast<ACharacter>(GetOwner());
 	if (!Fighter || !Overlay) return;
+	// A dispersed enemy already emitted its finishing effect. Do not add a second
+	// red spray or schedule blood decals against the now invisible body.
+	if (Hit.bKilled && Fighter->IsHidden()) return Restore();
 	auto* Mesh = Fighter->GetMesh();
 	const auto& C = Hit.Contact;
 	if (!Mesh || C.Victim != Fighter || C.ImpactPoint.ContainsNaN()) return;

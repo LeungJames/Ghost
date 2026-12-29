@@ -30,7 +30,6 @@ private:
 	UFUNCTION() void AttackEnded(FName MoveID);
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Gait;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Clip;
-	float DeadFor = 0.f;
 	bool bLinking = false;
 	uint64 WaveFrame = MAX_uint64;
 	uint64 SlamFrame = MAX_uint64;

@@ -457,7 +457,10 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 		Reap(*GetWorld(), *Visuals, Hit);
 	if (Hit.bFirstInWindow)
 	{
-		if (!Hit.Cue.bSlam && (Hit.bBrokePoise || Hit.WoundStacks || Hit.bKilled))
+		// The detached death cloud replaces the generic kill shock. In
+		// particular, never project a crater under a midair kill.
+		const bool bDispersed = Hit.bKilled && C.Victim && C.Victim->IsHidden();
+		if (!bDispersed && !Hit.Cue.bSlam && (Hit.bBrokePoise || Hit.WoundStacks || Hit.bKilled))
 			GroundShock(C.ImpactPoint,C.AttackDirection,Hit.bBrokePoise ? 190.f : 156.f,Hit.Cue.Tint,Hit.Cue.Strength*1.3f);
 		if (!Hit.Ignition && C.MoveID == TEXT("Katana.Ground.Heavy"))
 			IceFan(C.ImpactPoint, C.AttackDirection, true);
@@ -471,6 +474,30 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 	auto& B = Push<10>(Visuals->Bursts);
 	B.Weapon = Cue.Weapon;
 	B.Origin = C.ImpactPoint;
+	if (GhostFeedback::SpatialImpacts())
+	{
+		B.Frame = GFrameCounter;
+		B.Serial = Hit.AttackSerial;
+		B.Window = C.HitIndex;
+		auto SameWindow = [&B](const FBurst& Other)
+		{
+			return Other.Frame == B.Frame && Other.Serial == B.Serial && Other.Window == B.Window;
+		};
+		FVector Sum = FVector::ZeroVector;
+		int32 Count = 0;
+		for (const auto& Other : Visuals->Bursts)
+			if (SameWindow(Other)) { Sum += Other.Origin; ++Count; }
+		if (Count > 1)
+		{
+			const FVector Center = Sum / Count;
+			for (auto& Other : Visuals->Bursts)
+			{
+				if (!SameWindow(Other)) continue;
+				Other.bCluster = true;
+				Other.Outward = (Other.Origin - Center).GetSafeNormal2D();
+			}
+		}
+	}
 	B.Axis = Cue.Weapon == EWeapon::Fist ? C.AttackDirection : C.SlashDirection;
 	B.Normal = C.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, -C.AttackDirection);
 	B.bHeavy = Cue.bHeavy || Cue.bCounter || Cue.bCharged || Cue.bSlam || Hit.bKilled;

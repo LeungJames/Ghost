@@ -53,6 +53,10 @@ struct FGhostImpactFX
 	void Project(UWorld* World, UMaterialInterface* Material, const FPrint& Print)
 	{
 		if (!Material || !GhostFeedback::Ground()) return;
+#if WITH_EDITOR
+		const TCHAR* Cmd = FCommandLine::Get();
+		if (FParse::Param(Cmd,Print.bCrater ? TEXT("GhostNoCrater") : TEXT("GhostNoStains"))) return;
+#endif
 		const FVector Normal = Print.Normal.GetSafeNormal();
 		FVector Along = FVector::VectorPlaneProject(Print.Direction,Normal);
 		if (!Along.Normalize())
@@ -62,13 +66,19 @@ struct FGhostImpactFX
 		}
 		const FRotator R = FRotationMatrix::MakeFromXY(-Normal,Along).Rotator();
 		const float S = Print.Size;
-		auto* Decal = UGameplayStatics::SpawnDecalAtLocation(World,Material,FVector(6.,S,Print.bCrater ? S : S*.68f),Print.Point,R);
+		// Register the instance once, with its final mask and surface parameters.
+		auto* MID = UMaterialInstanceDynamic::Create(Material,World);
+		if (!MID) return;
+		const float Roughness = Print.bCrater ? .94f : .11f+.16f*Print.Seed;
+		MID->SetVectorParameterValue(TEXT("Mark"),FLinearColor(Print.Seed,Print.bCrater ? 1.f : 0.f,.98f));
+		MID->SetScalarParameterValue(TEXT("Roughness"),Roughness);
+#if WITH_EDITOR
+		if (FParse::Param(Cmd,TEXT("GhostPrintLog")))
+			UE_LOG(LogTemp,Display,TEXT("GHOST_PRINT frame=%llu material=%s compiling=%d crater=%d seed=%.3f roughness=%.2f fade=%.3f"),
+				GFrameCounter,*Material->GetPathName(),Material->IsCompiling(),Print.bCrater,Print.Seed,Roughness,Print.bCrater ? .035f : .07f);
+#endif
+		auto* Decal = UGameplayStatics::SpawnDecalAtLocation(World,MID,FVector(6.,S,Print.bCrater ? S : S*.68f),Print.Point,R);
 		if (!Decal) return;
-		if (auto* MID = Decal->CreateDynamicMaterialInstance())
-		{
-			MID->SetVectorParameterValue(TEXT("Mark"),FLinearColor(Print.Seed,Print.bCrater ? 1.f : 0.f,.98f));
-			MID->SetScalarParameterValue(TEXT("Roughness"),Print.bCrater ? .94f : .11f+.16f*Print.Seed);
-		}
 		Decal->SetSortOrder(Print.bCrater ? 1 : 2);
 		Decal->SetFadeScreenSize(.0009f);
 		Decal->SetFadeIn(0.f,Print.bCrater ? .035f : .07f);
@@ -90,6 +100,11 @@ void UGhostWeaponFXComponent::PrepareImpactFX()
 	RibbonFX = LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Combat/FX/Niagara/NS_BladeRibbon.NS_BladeRibbon"));
 	SprayFX = LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Combat/FX/Niagara/NS_BloodSpray.NS_BloodSpray"));
 	PrintMaterial = GhostFeedback::Material(TEXT("M_GhostResidue"));
+#if WITH_EDITOR
+	// On-demand shaders can be missing even when IsCompiling() is false.
+	// Complete the shared decal before its first draw, never on a combat hit.
+	if (PrintMaterial) PrintMaterial->EnsureIsComplete();
+#endif
 }
 
 void UGhostWeaponFXComponent::ResetImpactFX()

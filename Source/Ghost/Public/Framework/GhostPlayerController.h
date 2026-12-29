@@ -20,6 +20,7 @@ class AGhostPlayerController : public APlayerController
 
 public:
 	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+	virtual void PostProcessInput(const float DeltaTime, const bool bGamePaused) override;
 protected:
 
 	/** Input Mapping Contexts */

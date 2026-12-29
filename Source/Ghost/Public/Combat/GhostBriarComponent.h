@@ -38,7 +38,7 @@ private:
 	FVector LastCaster = FVector::ZeroVector;
 	double Expires = 0.;
 	bool bEquipped = false;
-	void Plant(FVector Center);
+	bool Plant(FVector Center, bool bAppendOnly);
 	void ClearField();
 	void Harvest(UGhostCombatComponent& Combat, const FGhostHitWindow& Hit, int32 Index, bool bRecall);
 	bool Visible(FVector From,FVector To) const;

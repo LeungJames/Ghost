@@ -327,6 +327,18 @@ void AGhostCombatProjectile::Draw() const
 				View.Runes(Center,-Normal,Radius*A,Age*3,A,9);
 				Spark(Center,17*A);
 			}
+			else if (IsStormAssist() && GhostFeedback::SpatialImpacts())
+			{
+				const float Pulse = 1.f - FMath::SmoothStep(.09f,.71f,T);
+				const bool bFloor = !SigilNormal.IsNearlyZero() && GhostFeedback::Ground();
+				if (Pulse > 0.f)
+					View.Lightning(Center+Z*540,bFloor ? SigilCenter : Center,6.5f,Pulse,Phase);
+				if (bFloor)
+				{
+					const float Rim = Radius*(.32f+.68f*(1.f-A*A*A));
+					View.Runes(SigilCenter,SigilNormal,Rim,Age*3,A*A,12);
+				}
+			}
 			else if (ID != TEXT("Mage.Storm") && ID != TEXT("Mage.Thunder"))
 			{
 				const bool bLift = ID == TEXT("Mage.Lift");

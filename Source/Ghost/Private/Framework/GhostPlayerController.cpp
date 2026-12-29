@@ -2,6 +2,7 @@
 
 
 #include "Framework/GhostPlayerController.h"
+#include "Combat/GhostCombatComponent.h"
 #include "Training/GhostLabPanel.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -16,6 +17,13 @@ bool AGhostPlayerController::InputKey(const FInputKeyEventArgs& Params)
 		if (auto* Panel = GetPawn()->FindComponentByClass<UGhostLabPanel>(); Panel && Panel->Handle(Params.Key,Params.Event))
 			return true;
 	return Super::InputKey(Params);
+}
+
+void AGhostPlayerController::PostProcessInput(const float DeltaTime, const bool bGamePaused)
+{
+	Super::PostProcessInput(DeltaTime, bGamePaused);
+	if (GetPawn() && !bGamePaused)
+		if (auto* Combat = GetPawn()->FindComponentByClass<UGhostCombatComponent>()) Combat->FlushPlayerAttack();
 }
 
 void AGhostPlayerController::BeginPlay()

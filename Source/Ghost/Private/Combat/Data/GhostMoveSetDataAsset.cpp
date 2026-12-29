@@ -40,6 +40,43 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 		if (Link.IsNone() || !Find(Link)) Error(ID, TEXT("Missing destination move"));
 	};
 	CheckLink(NAME_None, GroundLight);
+	// Enemies, temporary sidearms and sets that predate the upgrade have neither entry.
+	if (!GroundSwap.IsNone() || !AirSwap.IsNone())
+	{
+		for (bool bAir : {false, true})
+		{
+			const FName ID = bAir ? AirSwap : GroundSwap;
+			const auto* M = Find(ID);
+			if (ID.IsNone() || !M || M->bAir != bAir || M->GroundBeat)
+			{
+				Error(ID, TEXT("Missing or incompatible weapon swap entry"));
+				continue;
+			}
+			// The axe commits to the existing drop or its heavy alternative during the raise.
+			if (bAir && ID == AirLight && M->AxeSlam == EGhostAxeSlam::Light)
+			{
+				const auto* Heavy = Find(AirHeavy);
+				if (M->Action != EGhostAction::DiveStart || !Heavy || Heavy->Action != EGhostAction::DiveStart ||
+					Heavy->AxeSlam != EGhostAxeSlam::Heavy)
+					Error(ID, TEXT("Expected a light and heavy axe drop"));
+				continue;
+			}
+			if (ID == (bAir ? AirLight : GroundLight) || M->Action != (bAir ? EGhostAction::AirStrike : EGhostAction::Strike) ||
+				M->Hits.Num() != 1 || !M->Branches.IsEmpty() || !M->FollowUp.IsNone() || M->bUninterruptible)
+			{
+				Error(ID, TEXT("Expected a standalone single-hit weapon swap"));
+				continue;
+			}
+			const auto& Hit = M->Hits[0];
+			if (Hit.Start <= M->StartFrame || M->LinkFrom <= Hit.End || M->LinkFrom >= M->EndFrame ||
+				M->DodgeFrom <= Hit.End || M->DodgeFrom >= M->EndFrame)
+				Error(ID, TEXT("Expected a swap windup and a recovery window after contact"));
+			if (Hit.bGravityBurst || Hit.Wound != EGhostWoundAction::None || Hit.LaunchSpeed != 0.f ||
+				(Hit.Shape == EGhostHitShape::Spell && Hit.Spell != (bBriar ? EGhostSpell::Seed : EGhostSpell::Bolt)) ||
+				(Hit.Shape == EGhostHitShape::OrbitBlade && Hit.Orbit != EGhostOrbitPath::Send))
+				Error(ID, TEXT("Weapon swap cannot launch, recall or detonate"));
+		}
+	}
 	if (!LandingLight.IsNone())
 	{
 		const auto* Land = Find(LandingLight);

@@ -2,11 +2,14 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Ghost/Ghost.h"
 #include "Animation/GhostBoneAnimInstance.h"
+#include "Animation/GhostGuardReactionComponent.h"
+#include "Animation/AnimSequence.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
 
 namespace GhostBoneImpact
@@ -62,6 +65,40 @@ void UGhostBoneImpactComponent::EndPlay(const EEndPlayReason::Type Reason)
 void UGhostBoneImpactComponent::ResetImpact()
 {
 	Duration = 0;
+	Landing = nullptr;
+}
+
+void UGhostBoneImpactComponent::LandSlam(UAnimSequence* Clip, float StunLeft)
+{
+	if (!Clip || !Mesh || !Mesh->GetSkeletalMeshAsset() || StunLeft < .085f || Clip->bEnableRootMotion ||
+		Clip->GetAdditiveAnimType() != AAT_None || Clip->GetSkeleton() != Mesh->GetSkeletalMeshAsset()->GetSkeleton() ||
+		Clip->GetPlayLength() < .15f || !GhostBoneImpact::Enabled.GetValueOnGameThread()) return;
+	Landing = Clip;
+	LandedAt = GetWorld()->GetTimeSeconds();
+	LoadTime = FMath::Min(.15f,StunLeft);
+}
+
+bool UGhostBoneImpactComponent::SampleLanding(FGhostGuardPose& Out)
+{
+	if (!Landing) return false;
+	const auto* Owner = Cast<ACharacter>(GetOwner());
+	const auto* Combat = Owner ? Owner->FindComponentByClass<UGhostCombatComponent>() : nullptr;
+	const float T = float(GetWorld()->GetTimeSeconds() - LandedAt) / LoadTime;
+	if (T >= 1.f || T < 0.f || !Combat || !Combat->IsStunned() || !Combat->CurrentMove().IsNone() ||
+		!Owner->GetCharacterMovement()->IsMovingOnGround())
+	{
+		Landing = nullptr;
+		return false;
+	}
+	// Borrow only the first nine frames of compression. The animation proxy
+	// ignores the falling root and solves both feet back to their input pose.
+	const float Load = FMath::SmoothStep(0.f,.28f,T) * (1.f - FMath::SmoothStep(.34f,1.f,T));
+	Out = {};
+	Out.Clip = Landing;
+	Out.ClipTime = .15f * T;
+	Out.ClipWeight = .3f * Load;
+	Out.Drop = 5.5f * Load;
+	return true;
 }
 
 FTransform UGhostBoneImpactComponent::UnshakenHand(const USkeletalMeshComponent* Mesh, FName Bone)

@@ -476,12 +476,12 @@ void AGhostCharacter::GrapplePressed()
 {
 	FindComponentByClass<UGhostGrappleComponent>()->TryLaunch();
 }
-void AGhostCharacter::LaunchPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Launch); }
+void AGhostCharacter::LaunchPressed() { SampleMoveInput(); Combat->QueuePlayerAttack(EGhostCommand::Launch); }
 void AGhostCharacter::LaunchReleased() { Combat->ReleaseLaunch(); }
-void AGhostCharacter::PreviousWeapon() { Combat->CycleWeapon(-1); }
-void AGhostCharacter::CycleWeapon() { Combat->CycleWeapon(); }
-void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Light); }
-void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Heavy); }
+void AGhostCharacter::PreviousWeapon() { SampleMoveInput(); Combat->CycleWeapon(-1); }
+void AGhostCharacter::CycleWeapon() { SampleMoveInput(); Combat->CycleWeapon(); }
+void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->QueuePlayerAttack(EGhostCommand::Light); }
+void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->QueuePlayerAttack(EGhostCommand::Heavy); }
 void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
 void AGhostCharacter::DodgePressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Dodge); }
 void AGhostCharacter::GuardPressed() { Combat->SubmitGuard(); }
