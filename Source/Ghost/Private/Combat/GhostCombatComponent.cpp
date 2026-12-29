@@ -293,6 +293,8 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		(!Active && Chain && Chain->IsAnchor(PreviousTarget.Get()));
 	const bool bDropTogether = bAxePhase && Kind == EGhostAction::DiveLoop && Move->AxeSlam == EGhostAxeSlam::Heavy &&
 		AirPartner.IsValid() && AirPartner->Character.Get() == PreviousTarget.Get();
+	if (Character->IsPlayerControlled())
+		if (auto* Guard = Character->FindComponentByClass<UGhostGuardComponent>()) Guard->ClearResistance();
 	if (bGuardDown)
 	{
 		if (!bAir && (Kind == EGhostAction::Strike || Kind == EGhostAction::Launcher ||
@@ -780,7 +782,8 @@ void UGhostCombatComponent::Thaw()
 	{
 		if (auto* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.08f,Brace);
 		Brace = nullptr;
-		SetDrawn(false);
+		auto* Guard = Character->FindComponentByClass<UGhostGuardComponent>();
+		if (!Guard || !Guard->RetainBladeForRecovery()) SetDrawn(false);
 		if (Equipment) Equipment->Present(SelectedSet());
 	}
 	FreezeRemaining = 0;

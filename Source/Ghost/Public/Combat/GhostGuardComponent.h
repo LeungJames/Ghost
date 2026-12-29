@@ -46,6 +46,7 @@ public:
 	float ResistancePhase() const;
 	float ParryTravel() const { return FMath::Min(38.f, ParryDistance); }
 	void ClearResistance();
+	bool RetainBladeForRecovery();
 	bool IsBraced() const { return bBraced; }
 	/** Spend posture without authorizing a riposte. Returns true on a new break. */
 	bool Strain(float Amount, FVector Away);

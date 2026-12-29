@@ -138,7 +138,14 @@ void UGhostCombatComponent::AdvanceRise(float Delta)
 	ChasedVictim = Victim;
 	ChasedReset = Victim->ResetSerial;
 	RiseCorrectionLeft = Seconds;
-	if (!bImmediate && Approach) Approach->Track(0.f);
+	if (!bImmediate)
+	{
+		// The authored caster takeoff includes a 465 cm dash whose final
+		// velocity clamp also kills upward momentum. Remove the pending step
+		// before physics runs. Only the swept intercept owns a delayed rise.
+		StopStep();
+		if (Approach) Approach->Track(0.f);
+	}
 }
 
 void UGhostCombatComponent::AlignDelayedRise(float Delta)

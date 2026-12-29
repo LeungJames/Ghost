@@ -82,7 +82,7 @@ void UGhostGuardComponent::Raise()
 	++StanceId;
 	StanceSet = Combat->CurrentSet();
 	// Locomotion and the upper-body layer own the pose while the button is down.
-	bDrewBlade = !Combat->bDrawn;
+	bDrewBlade = bDrewBlade || !Combat->bDrawn;
 	Combat->SetDrawn(true);
 }
 
@@ -99,6 +99,7 @@ void UGhostGuardComponent::Lower(bool bKeepButton)
 	if (Combat)
 	{
 		// Mirror the raise: only the stance that unsheathed the blade puts it back.
+		if (bDrewBlade && !bKeepButton && RetainBladeForRecovery()) return;
 		if (bDrewBlade) Combat->SetDrawn(false);
 		bDrewBlade = false;
 	}
@@ -264,8 +265,20 @@ void UGhostGuardComponent::Slide(const FGhostGuardResult& Result)
 	Combat->Character->ConsumeMovementInputVector();
 }
 
+bool UGhostGuardComponent::RetainBladeForRecovery()
+{
+	if (ContactTime < 0. || !Combat || !Combat->bDrawn) return false;
+	bDrewBlade = true;
+	return true;
+}
+
 void UGhostGuardComponent::ClearResistance()
 {
+	if (bDrewBlade && !bHolding)
+	{
+		if (Combat && !Combat->Active) Combat->SetDrawn(false);
+		bDrewBlade = false;
+	}
 	ContactTime = -1.;
 	bAwaitThaw = bParryStep = false;
 	Recoil = FVector::ZeroVector;
@@ -289,7 +302,7 @@ float UGhostGuardComponent::FootworkScale() const
 
 void UGhostGuardComponent::UpdateSlide()
 {
-	if (Recoil.IsNearlyZero()) return;
+	if (Recoil.IsNearlyZero() || RemainingTravel <= 0.f) return;
 	const float Age = float(GetWorld()->GetAudioTimeSeconds() - ContactTime);
 	const float Remaining = FMath::Square(FMath::Max(0.f, 1.f - Age / FMath::Max(.01f, Motion.TravelSeconds)));
 	const FVector Step = Recoil * (1.f - Remaining / RemainingTravel);

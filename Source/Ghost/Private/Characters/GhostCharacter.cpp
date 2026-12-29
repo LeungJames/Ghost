@@ -357,15 +357,21 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 				FMath::Lerp(WalkSpeed, RunSpeed, (Amount - .5f) * 2.f);
 			GetCharacterMovement()->MaxWalkSpeed = Amount > SMALL_NUMBER ? Speed / Amount : RunSpeed;
 		}
-		// get forward vector
-		const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
-
-		// get right vector
-		const FVector RightDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
-
-		// add movement
-		AddMovementInput(ForwardDirection, Forward * Footwork);
-		AddMovementInput(RightDirection, Right * Footwork);
+		FVector Travel = YawRotation.RotateVector(FVector(Forward, Right, 0));
+		// A tangent calculated at the current position drifts out of orbit as
+		// CharacterMovement turns the velocity. Lead the turn only on side runs.
+		if (const auto* Focus = Targeting->GetLockedTarget(); Focus && !bAnalogWalk &&
+			!Combat->IsBusy() && (!Guard || !Guard->IsHolding()) && GetCharacterMovement()->IsMovingOnGround())
+		{
+			const double SideSpeed = GetVelocity().Dot(YawRotation.RotateVector(FVector::RightVector));
+			if (Right * SideSpeed > 0.)
+			{
+				const double Weight = 1. - FMath::SmoothStep(0.f, .35f, FMath::Abs(Forward) / Magnitude);
+				const double Lead = FMath::Clamp(.068 * SideSpeed / FMath::Max(1.f, GetHorizontalDistanceTo(Focus)), -.12, .12);
+				Travel = Travel.RotateAngleAxis(-FMath::RadiansToDegrees(Lead) * Weight, FVector::UpVector);
+			}
+		}
+		AddMovementInput(Travel.GetSafeNormal2D(), Magnitude * Footwork);
 	}
 }
 

@@ -7,6 +7,7 @@
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostPartyProfile.h"
 #include "Components/AudioComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -137,6 +138,7 @@ bool UGhostPartyComponent::TrySwitch()
 	if (Orbit) Orbit->LeaveFighter();
 	// The incoming fighter never inherits the outgoing stance.
 	Combat->ReleaseGuard();
+	if (auto* Stance = Hero->FindComponentByClass<UGhostGuardComponent>()) Stance->ClearResistance();
 	ReleaseMove();
 	if (Combat->ResetSerial != Serial || Combat->IsStunned())
 	{
