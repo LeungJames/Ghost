@@ -143,6 +143,9 @@ void UGhostCombatComponent::RecordDirection(FVector2D Axis)
 
 void UGhostCombatComponent::ResetDirection()
 {
+	// Lock changes, handoffs and incoming hits invalidate target-bound input.
+	DelayedRise = {};
+	RiseCorrectionLeft = 0.f;
 	if (CommandInput) CommandInput->ResetHistory();
 	if (GhostCommands::IsMotion(Pending.Technique)) Pending = {};
 }
@@ -307,6 +310,7 @@ void UGhostCombatComponent::SubmitGuard()
 	GuardInputFrame = GFrameCounter;
 	bCollectingAttack = false;
 	Pending = {};
+	DelayedRise = {};
 	bShootDown = bChase = bHeavyDown = bLaunchDown = false;
 	// Don't let the wheel commit a preview while a heavy is finishing.
 	if (Active && Change.Requested()) CancelWeaponChange();
@@ -353,6 +357,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	const bool bAir = Movement->IsFalling();
 	// An unavailable command cannot break an ongoing pull or run-in.
 	if (bAir && (Command == C::Launch || (Command == C::Dodge && bAirDodged))) return Reject(TEXT("air-restricted"));
+	if (Command == C::Launch && !bAutomatic && BufferDelayedRise()) return;
 	const bool bSlam = Active && Active->AxeSlam != EGhostAxeSlam::None && Active->bAir;
 	if (bSlam && (Command != C::Light || bAutomatic)) return Reject(TEXT("slam-locked"));
 	if (Chain && Chain->Pulling())
@@ -375,6 +380,10 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	const bool bShoot = Command == C::Shoot;
 	auto* Set = bShoot ? (Equipment ? Equipment->Ranged() : nullptr) : SelectedSet();
 	if (!Set) return Reject(TEXT("no-set"));
+	// A deliberate attack after a quiet wheel selection still gets the
+	// normal cross-grip entry, including a wheel and button on one frame.
+	if (!bAutomatic && Command != C::Dodge && DelayedRise.GripFrom.IsValid() &&
+		!Change.Requested() && CanDelayRise()) Change.From = DelayedRise.GripFrom;
 	const bool bFresh = !bAutomatic && (!bShoot || !bShootDown);
 	if (bShoot) bShootDown = true;
 	if (Command == C::Heavy)
@@ -487,6 +496,7 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	const bool bAfterSwap = bManualStrike && bSwapStrike && !Change.Requested() && ActiveSet == Set &&
 		CanReplaceShot(*Set, Command, bAir);
 	if (!bAfterSwap && !bConvert && !Pending.bOnLanding && !bRepeat && Request.Order() <= Pending.Order()) return Reject(TEXT("priority"));
+	DelayedRise = {};
 	Pending = Request;
 	TraceInput(TEXT("enqueue"),Command,bAutomatic);
 	if (Command == C::Dodge && Change.Requested()) CancelWeaponChange();
@@ -498,6 +508,7 @@ bool UGhostCombatComponent::Consume(float From)
 	using namespace GhostCommands;
 	// A late tap belongs to the arrival, never to the flight itself.
 	if (Pending.Input == C::None || Change.Requested() || IsFrozen() || IsStunned() || (Chain && Chain->Pulling())) return false;
+	if (RiseCorrectionLeft > 0.f && Pending.Input != C::Dodge) return false;
 	if (bSwapStrike && Frame < Active->LinkFrom && Pending.Input != C::Dodge) return false;
 	if (Active && Active->AxeSlam != EGhostAxeSlam::None &&
 		(Active->bAir || (!bConfirmed && !Active->Hits.IsEmpty() && Frame <= Active->Hits.Last().End))) return false;

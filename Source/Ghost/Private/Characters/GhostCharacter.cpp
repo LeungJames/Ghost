@@ -447,6 +447,13 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
 
+float AGhostCharacter::GetRawMoveMagnitude() const
+{
+	const auto* PC = Cast<APlayerController>(Controller);
+	const auto* Input = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
+	return Input && MoveAction ? Input->GetActionValue(MoveAction).Get<FVector2D>().Size() : 0.f;
+}
+
 void AGhostCharacter::SampleMoveInput()
 {
 	// Started can run before the movement action's Triggered delegate on the same input frame.

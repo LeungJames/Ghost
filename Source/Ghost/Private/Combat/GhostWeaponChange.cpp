@@ -64,6 +64,16 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 	CancelWeaponChange();
 	Equipment->Cycle(Direction);
 	auto* Set = SelectedSet();
+	// While a launched opponent is in reach the wheel alone selects the
+	// takeoff pose. Only an explicit follow-up should spend a swap attack.
+	if (CanDelayRise() && Pending.Input == EGhostCommand::None && !bShootDown &&
+		CastChecked<AGhostCharacter>(Character)->GetRawMoveMagnitude() <= .25f)
+	{
+		if (!DelayedRise.GripFrom.IsValid()) DelayedRise.GripFrom = Original;
+		if (DelayedRise.GripFrom.Get() == Set) DelayedRise.GripFrom.Reset();
+		if (!Active && !Brace) Equipment->Present(Set);
+		return;
+	}
 	if (CanCounter() || !Set || Set == Original || (Movement->IsFalling() ? Set->AirSwap : Set->GroundSwap).IsNone())
 	{
 		if (bPreview && Active) FinishMove(false);
@@ -99,7 +109,7 @@ bool UGhostCombatComponent::CanReplaceShot(const UGhostMoveSetDataAsset& Set, EG
 bool UGhostCombatComponent::AdvanceWeaponChange()
 {
 	using namespace GhostWeaponChange;
-	if (IsFrozen() || IsStunned() || (Chain && Chain->Pulling()) || (Approach && Approach->Running())) return false;
+	if (RiseCorrectionLeft > 0.f || IsFrozen() || IsStunned() || (Chain && Chain->Pulling()) || (Approach && Approach->Running())) return false;
 	if (Active && !CanLeave(*Active, Frame)) return false;
 	auto* Set = SelectedSet();
 	const bool bAir = Movement->IsFalling();

@@ -62,7 +62,7 @@ public:
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
 	UFUNCTION(BlueprintCallable) void ReleaseShoot();
 	UFUNCTION(BlueprintCallable) void CycleWeapon(int32 Direction = 1);
-	void ReleaseLaunch() { bLaunchDown = false; }
+	void ReleaseLaunch();
 	UGhostMoveSetDataAsset* SelectedSet() const;
 	UGhostMoveSetDataAsset* CurrentSet() const { return ActiveSet ? ActiveSet.Get() : SelectedSet(); }
 	UFUNCTION(BlueprintCallable) bool TryStartMove(FName ID);
@@ -261,6 +261,23 @@ private:
 	// This is a contact record only, never a request to suspend the victim.
 	TWeakObjectPtr<UGhostCombatComponent> ChasedVictim;
 	uint32 ChasedReset = 0;
+	// Only an actual launch opens a second takeoff. The contact outlives
+	// the attack's recovery and grip selection, but never another action.
+	struct FDelayedRise
+	{
+		TWeakObjectPtr<UGhostCombatComponent> Victim;
+		TWeakObjectPtr<UGhostMoveSetDataAsset> GripFrom;
+		uint32 VictimReset = 0;
+		double OpenedAt = -1.;
+		double PressedAt = -1.;
+	};
+	FDelayedRise DelayedRise;
+	float RiseCorrectionLeft = 0.f;
+	void OfferDelayedRise(UGhostCombatComponent& Victim);
+	bool CanDelayRise() const;
+	bool BufferDelayedRise();
+	void AdvanceRise(float Delta);
+	void AlignDelayedRise(float Delta);
 	// A light axe slam splits its budget across blade contact and touchdown.
 	TWeakObjectPtr<ACharacter> AxeCutTarget;
 	void PrepareAxeSlam();

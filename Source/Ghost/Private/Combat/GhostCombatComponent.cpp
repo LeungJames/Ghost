@@ -301,6 +301,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 	}
 	GuardLink = {};
 	FinishMove(true);
+	DelayedRise = {};
 	ChasedVictim.Reset();
 	ActiveSet = Set;
 	if (Equipment)
@@ -503,6 +504,7 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 
 void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 {
+	RiseCorrectionLeft = 0.f;
 	if (!bChain) CancelWeaponChange();
 	// A new action, approach or grapple can take ownership during free fall,
 	// when there is no longer an active montage to finish.
@@ -571,6 +573,7 @@ void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 void UGhostCombatComponent::InterruptMove()
 {
 	ReleaseGuard();
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ClearResistance();
 	GuardLink = {};
 	bCollectingAttack = false;
 	ChasedVictim.Reset();
@@ -1022,6 +1025,11 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		return true;
 	}
 	if (!Active || Montage.Get() != SourceMontage) return true;
+	// Armor and the first poise break can suppress the launch reaction.
+	// An already airborne bystander is not proof of a new launch.
+	if (Active->Action == EGhostAction::Launcher && Damage.LaunchSpeed > 0.f &&
+		FMath::IsNearlyEqual(float(Victim->Movement->Velocity.Z), Damage.LaunchSpeed))
+		OfferDelayedRise(*Victim);
 	// A reaction interrupts the victim's motion on every contact, including
 	// the second hit of a multi-hit swing. Restore the pair, not the budget.
 	if (Active->Action == EGhostAction::AirStrike && Character->IsA<AGhostCharacter>() &&
@@ -1182,7 +1190,12 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		(AirPartner.IsValid() && (!Movement->IsFalling() || Health->IsDead() || ResistsControl() ||
 			UGhostExecutionComponent::Occupied(Character))))) EndAirMotion();
 	if (AirReleaseElapsed >= 0.f) AdvanceAirRelease(Delta);
-	if (UGhostExecutionComponent::Occupied(Character)) return;
+	if (UGhostExecutionComponent::Occupied(Character))
+	{
+		DelayedRise = {};
+		RiseCorrectionLeft = 0.f;
+		return;
+	}
 	// Also support pawns driven by a controller without our input hook.
 	if (bCollectingAttack) FlushPlayerAttack();
 	if (Active && Active->Action == EGhostAction::AirStrike && Health->IsDead()) InterruptMove();
@@ -1208,27 +1221,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	if (auto* Chased = ChasedVictim.Get(); Chased && !Chased->Movement->IsFalling()) ChasedVictim.Reset();
 	if (CounterRemaining > 0.f && Delta > 0.f &&
 		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= 0.f) ClearCounter();
-	if (bChase && Active)
-	{
-		bChase = false;
-		const bool bHeld = bStandaloneLaunch ? bLaunchDown && MovePress == LaunchPress : bHeavyDown && MovePress == HeavyPress;
-		const auto* Life = Target.IsValid() ? Target->FindComponentByClass<UGhostHealthComponent>() : nullptr;
-		if (bHeld && Life && !Life->IsDead() && Target->GetCharacterMovement()->IsFalling())
-		{
-			Movement->SetMovementMode(MOVE_Falling);
-			Movement->Velocity = FVector(0,0,Target->GetCharacterMovement()->Velocity.Z);
-			// The launch button and the confirmed contact are both still valid.
-			// Preserve that identity through natural Rise completion only, up to
-			// the next action. Soft targeting or a new hard lock cannot claim it.
-			const auto Launched = Target;
-			if (StartMove(ActiveSet, Active->FollowUp) && Active && Active->Action == EGhostAction::Rise &&
-				Launched.IsValid() && Target == Launched)
-			{
-				ChasedVictim = Launched->FindComponentByClass<UGhostCombatComponent>();
-				if (ChasedVictim.IsValid()) ChasedReset = ChasedVictim->ResetSerial;
-			}
-		}
-	}
+	AdvanceRise(Delta);
 	const bool bAir = Movement->IsFalling();
 	if (FX && bWasAir != bAir && !Active && !IsStunned()) FX->AirChanged(bAir);
 	if (bWasAir && Movement->IsMovingOnGround())
@@ -1297,7 +1290,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	if (Change.Requested() && (!Active || Change.Preview.IsValid()) && AdvanceWeaponChange()) return;
 	if (Pending.Input != EGhostCommand::None && !Change.Requested())
 	{
-		Pending.Remaining -= Delta;
+		if (RiseCorrectionLeft <= 0.f) Pending.Remaining -= Delta;
 		if (Pending.Remaining < -UE_SMALL_NUMBER)
 		{
 			TraceInput(TEXT("expire"),Pending.Input,Pending.bAutomatic);

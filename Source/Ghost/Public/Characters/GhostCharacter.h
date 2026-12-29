@@ -132,6 +132,7 @@ public:
 	void SetBladeDrawn(bool bDraw, const FTransform& Grip);
 	UStaticMeshComponent* GetSword() const { return Sword; }
 	FVector GetCombatDirection() const { return CombatDirection; }
+	float GetRawMoveMagnitude() const;
 	virtual void Tick(float DeltaSeconds) override;
 
 	bool IsWalkingSlowly() const;
