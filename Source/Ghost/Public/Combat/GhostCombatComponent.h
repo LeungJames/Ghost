@@ -105,6 +105,7 @@ protected:
 
 private:
 	friend class UGhostClashSubsystem;
+	friend class UGhostCombatTime;
 	friend class UGhostGuardComponent;
 	friend class UGhostCombatRecorder;
 	friend class UGhostLabPanel;

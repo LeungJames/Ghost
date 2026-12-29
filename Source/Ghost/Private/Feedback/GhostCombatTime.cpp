@@ -6,6 +6,7 @@
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GhostKillFeedback.h"
 #include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
 #include "GameFramework/WorldSettings.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -86,16 +87,43 @@ void UGhostCombatTime::Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDod
 	Request(Hero, EBeat::Dodge, Settings.TimeDilation, Settings.SlowMoSeconds);
 }
 
-void UGhostCombatTime::Clash(UGhostCombatComponent& Hero, bool bShatter, bool bParry)
+float UGhostCombatTime::Parry(UGhostCombatComponent& Hero, EGhostCutRole Cut, bool bStrong, bool bBreak)
 {
-	if (bShatter) Shatter(Hero);
-	else if (bParry && GhostFeedback::SlowMotion()) Request(Hero, EBeat::Clash, .75f, .14f);
-	else Request(Hero, EBeat::Clash, 1.f, 0.f);
+	using C = EGhostCutRole;
+	const bool bTail = Cut == C::Finisher || Cut == C::HeavyFinisher;
+	const bool bQuick = Cut == C::Rapid || Cut == C::Accent;
+	const float Stop = bBreak ? .145f : bQuick ? .030f : bTail ? .130f : bStrong ? .115f : .095f;
+	Hero.Freeze(Stop);
+	if (auto* Time = Hero.GetWorld()->GetSubsystem<UGhostCombatTime>(); Time && GhostFeedback::SlowMotion())
+	{
+		if (bBreak) Time->Request(Hero, EBeat::BreakParry, .18f, .30f, .16f);
+		else if (bTail) Time->Request(Hero, EBeat::Clash, .28f, .22f, .12f);
+		else if (bStrong) Time->Request(Hero, EBeat::Clash, .40f, .18f, .10f);
+		else if (!bQuick) Time->Request(Hero, EBeat::Clash, .55f, .14f, .08f);
+	}
+	return Stop;
+}
+
+void UGhostCombatTime::Broken(UGhostCombatComponent& Defender)
+{
+	auto* World = Defender.GetWorld();
+	auto* Pawn = UGameplayStatics::GetPlayerPawn(World,0);
+	auto* Hero = Pawn ? Pawn->FindComponentByClass<UGhostCombatComponent>() : nullptr;
+	if (!Hero || !Hero->Health || Hero->Health->IsDead()) return;
+	const bool bPlayer = &Defender == Hero;
+	const float Stop = bPlayer ? .11f : .135f;
+	if (!bPlayer) Defender.Freeze(Stop);
+	Hero->Freeze(Stop);
+	if (auto* Time = World->GetSubsystem<UGhostCombatTime>(); Time && GhostFeedback::SlowMotion())
+	{
+		if (bPlayer) Time->Request(*Hero, EBeat::Shatter, .28f, .23f, .12f);
+		else Time->Shatter(*Hero);
+	}
 }
 
 void UGhostCombatTime::Shatter(UGhostCombatComponent& Hero)
 {
-	if (GhostFeedback::SlowMotion()) Request(Hero, EBeat::Shatter, .30f, .25f);
+	if (GhostFeedback::SlowMotion() && Beat != EBeat::Shatter) Request(Hero, EBeat::Shatter, .20f, .28f, .15f);
 }
 
 void UGhostCombatTime::Assist(UGhostCombatComponent& Hero, bool bShatter)
@@ -106,7 +134,15 @@ void UGhostCombatTime::Assist(UGhostCombatComponent& Hero, bool bShatter)
 
 void UGhostCombatTime::Counter(const UGhostCombatComponent& Hero)
 {
-	if (Beat == EBeat::Clash && Source.Get() == &Hero) Clear();
+	if (Beat != EBeat::Clash || Source.Get() != &Hero) return;
+	// A buffered riposte can start on thaw, before the time subsystem ticks.
+	// Preserve the first beat of contact, then release early without a speed cut.
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	const float Age = bApplied ? float(Now-Until)+Duration+Release : 0.f;
+	if (Age >= Duration) return;
+	Duration = FMath::Max(Age,.08f);
+	Release = .06f;
+	if (bApplied) Until = Now + Duration - Age + Release;
 }
 
 void UGhostCombatTime::Execution(UGhostCombatComponent& Hero)

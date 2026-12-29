@@ -74,6 +74,10 @@ enum class EGhostHitShape : uint8 { Blade, Fist, Impact, Shot, Spell, OrbitBlade
 UENUM(BlueprintType)
 enum class EGhostThreatType : uint8 { Normal, Blue, Red };
 
+/** Orthogonal to red/blue defense. An accent ends a short, protected burst. */
+UENUM(BlueprintType)
+enum class EGhostCutRole : uint8 { Normal, Rapid, Accent, Finisher, HeavyFinisher, Wave, HeavyWave };
+
 UENUM(BlueprintType)
 enum class EGhostOrbitPath : uint8 { Send, Cross, Wheel, Split, Guard, Recall, Lift, Crush, Surge };
 
@@ -132,6 +136,10 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanClash = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bCanBeClashed = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) EGhostThreatType Threat = EGhostThreatType::Normal;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) EGhostCutRole Cut = EGhostCutRole::Normal;
+	bool IsFlurryCut() const { return Cut == EGhostCutRole::Rapid || Cut == EGhostCutRole::Accent; }
+	bool IsDecisive() const { return Cut == EGhostCutRole::Finisher || Cut == EGhostCutRole::HeavyFinisher; }
+	bool IsSwordWave() const { return Cut == EGhostCutRole::Wave || Cut == EGhostCutRole::HeavyWave; }
 	/** A perfect guard against this contact breaks a regular melee attacker's poise. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Clash) bool bMeleeFinisher = false;
 	/** Guard posture spent on a regular block. -1 uses the defender's default cost. */

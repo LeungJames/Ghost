@@ -10,6 +10,7 @@
 #include "Combat/Data/GhostMoveSetDataAsset.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
+#include "Feedback/GhostCombatTime.h"
 #include "Training/GhostQuickTraining.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -147,6 +148,7 @@ bool UGhostGuardComponent::Strain(float Amount, FVector Away, bool bLaunchOnBrea
 	if (bLaunchOnBreak)
 	{
 		// The incoming launch owns the reaction, stun and movement this frame.
+		UGhostCombatTime::Broken(*Combat);
 		OnBroken.Broadcast();
 		return true;
 	}
@@ -162,6 +164,7 @@ bool UGhostGuardComponent::Strain(float Amount, FVector Away, bool bLaunchOnBrea
 	if (!bPlayer && !BreakMove.IsNone()) Combat->TryStartMove(BreakMove);
 	const float Distance = bPlayer ? 110.f : 100.f;
 	bBraced = Combat->BeginRecoil(Away, Distance, bPlayer ? .27f : .26f) < Distance * .75f;
+	UGhostCombatTime::Broken(*Combat);
 	OnBroken.Broadcast();
 	return true;
 }
@@ -247,7 +250,8 @@ void UGhostGuardComponent::Parry(const FGhostHitContext& Contact, const FGhostHi
 	Result.bLeft = bLeft;
 	Result.bShatter = bShatter;
 	Result.PostureBefore = Result.PostureAfter = Posture;
-	Present(Result, Hit, Contact.Attacker->GetActorLocation()-GetOwner()->GetActorLocation());
+	Present(Result, Hit, Hit.IsSwordWave() ? -Contact.AttackDirection :
+		Contact.Attacker->GetActorLocation()-GetOwner()->GetActorLocation());
 }
 
 bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction, FGhostGuardResult* Out)

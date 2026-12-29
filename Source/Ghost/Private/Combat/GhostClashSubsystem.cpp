@@ -264,8 +264,10 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 		Enemy.StunRemaining = Settings.StunSeconds;
 	}
 	// InterruptMove thaws the previous action. Freeze only after any stagger transition.
-	Enemy.Freeze(Settings.HitStop);
-	Freeze(Settings.HitStop);
+	const bool bShatter = bGuardBroken || (bHadArmor && Enemy.Poise->IsBroken());
+	const bool bStrong = bBlue || Incoming.bMeleeFinisher || Contact.MoveID == TEXT("Rival.Rush") ||
+		Incoming.Reaction.Type == EGhostReactionType::Heavy || (Enemy.Poise && !Enemy.UsesMeleePoise());
+	Enemy.Freeze(UGhostCombatTime::Parry(*this,Incoming.Cut,bStrong,bShatter));
 	if (IsFrozen())
 	{
 		// This is a pose, not a live attack. It cannot generate new contacts, spend
@@ -284,9 +286,6 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 			}
 		}
 	}
-	const bool bShatter = bGuardBroken || (bHadArmor && Enemy.Poise->IsBroken());
-	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
-		Time->Clash(*this, bShatter, true);
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
 		Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);
 	OnPerfectClash.Broadcast(Contact);

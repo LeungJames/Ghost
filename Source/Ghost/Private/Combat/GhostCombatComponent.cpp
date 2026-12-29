@@ -838,6 +838,7 @@ bool UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit, ACharacter* S
 		if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
 			Gym->Director->NotifyMeleeBreak(*CastChecked<AGhostEnemyCharacter>(Character));
 	}
+	UGhostCombatTime::Broken(*this);
 	return true;
 }
 
@@ -973,7 +974,6 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 			Victim->Sparring->CatchBlow(*Character, bHeavy);
 			Victim->BeginRecoil(Away, bHeavy ? 23.f : 10.f, .14f);
 		}
-		else if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Shatter(*this);
 		const float Stop = bHeavy ? .072f : .046f;
 		Freeze(Stop);
 		Victim->Freeze(Stop);
@@ -1009,8 +1009,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		{
 			const bool bAttackingPlayer = Character->IsPlayerControlled();
 			if (bAttackingPlayer && !CastSerial && !bSecondary) GrantBreakLink(Victim->Character);
-			if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
-				Time->Shatter(bAttackingPlayer ? *this : *Victim);
+			if (!bAttackingPlayer && !CastSerial) Freeze(.11f);
 			if (bAttackingPlayer)
 				if (auto* Camera = Character->FindComponentByClass<UGhostCombatFeedbackComponent>())
 					Camera->BreakContact(Contact.ImpactPoint, Other);
