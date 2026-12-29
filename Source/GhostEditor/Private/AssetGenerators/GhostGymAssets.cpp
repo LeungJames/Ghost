@@ -11,6 +11,7 @@
 #include "Builders/CubeBuilder.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Editor/UnrealEdTypes.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
@@ -71,27 +72,44 @@ static UMaterial* BuildPracticeMarkings()
 	Alpha.OutputName = TEXT("Coverage");
 	Alpha.OutputType = CMOT_Float1;
 	Print->Code = TEXT(R"(
-float2 p = abs(PositionWS.xy);
-float r = length(p);
-float aa = max(fwidth(r), 0.25);
-float angle = atan2(p.y, max(p.x, 0.001));
-float sector = angle * (2.0 / 3.14159265);
-float spokes = abs(frac(sector * 24.0 + .5) - .5) * 19.635;
-float major = abs(frac(sector * 4.0 + .5) - .5);
-float tick = max(spokes - .82, abs(r - 300.0) - (major < .06 ? 8.0 : 3.8));
-float arc = abs(r - 300.0) - .8;
-float outer = max(abs(r - 600.0) - 1.15, (major - .115) * 230.0);
-float ink = saturate(.5 - min(tick, min(arc, outer)) / aa);
+// Integrate both sides of a thin stroke. A single SDF ramp gives even a
+// subpixel stripe up to half a pixel of coverage, which flickers under jitter.
+struct FStroke
+{
+    float Band(float d, float halfWidth, float pixel)
+    {
+        return saturate(.5 + (halfWidth - abs(d)) / pixel)
+             - saturate(.5 - (halfWidth + abs(d)) / pixel);
+    }
+} stroke;
 
-// The last half metre is a warning track. The continuous rule is just inside the collision planes.
-float x = max(p.x,p.y);
-float y = min(p.x,p.y);
-float edgeAA = max(fwidth(x), .33);
-float rim = abs(x - 1594.0) - 2.2;
-float rule = max(abs(x - 1550.0) - .9, abs(frac(y / 100.0 + .5) - .5) * 100.0 - 32.0);
-float divisions = max(abs(x - 1573.0) - 13.0, abs(frac(y / 100.0 + .5) - .5) * 100.0 - 1.45);
-float edge = saturate(.5 - min(rim,min(rule,divisions)) / edgeAA);
-Coverage = max(.56 * ink, .89 * edge + .10 * smoothstep(1540.,1593.,x));
+float2 p = abs(PositionWS.xy);
+float2 pixel = max(1.25 * fwidth(PositionWS.xy), .25);
+float r = length(p);
+float2 dir = p / max(r, .001);
+float radial = max(dot(dir, pixel), .25);
+float tangent = max(dot(dir.yx, pixel), .25);
+float sector = atan2(p.y, max(p.x, .001)) * (2.0 / 3.14159265);
+float spoke = abs(frac(sector * 24.0 + .5) - .5) * 19.635;
+float major = abs(frac(sector * 4.0 + .5) - .5);
+float tick = stroke.Band(spoke, .82, tangent)
+           * stroke.Band(r - 300., major < .06 ? 8. : 3.8, radial)
+           * (1. - smoothstep(7., 16., tangent));
+float arc = stroke.Band(r - 300., .8, radial);
+float outer = stroke.Band(r - 600., 1.15, radial) * stroke.Band(major * 235.62, 27.1, tangent);
+float ink = max(tick, max(arc, outer));
+
+// Measure the pixel footprint before folding the perimeter into repeated metre marks.
+float x = max(p.x, p.y);
+float y = min(p.x, p.y);
+float2 w = p.x > p.y ? pixel : pixel.yx;
+float repeat = abs(frac(y / 100. + .5) - .5) * 100.;
+float rim = stroke.Band(x - 1594., 2.2, w.x);
+float rule = stroke.Band(x - 1550., .9, w.x) * stroke.Band(repeat, 32., w.y);
+float divisions = stroke.Band(x - 1573., 13., w.x) * stroke.Band(repeat, 1.45, w.y);
+float edge = max(rim, max(rule, divisions) * (1. - smoothstep(35., 80., w.y)));
+float track = stroke.Band(x - 1578., 22., max(35., w.x));
+Coverage = max(.56 * ink, (.89 * edge + .075 * track) * (1. - smoothstep(90., 160., w.x)));
 return lerp(float3(1.05,1.12,1.26), float3(2.0,.66,.35), step(1450., x));
 )");
 	Print->RebuildOutputs();
@@ -151,8 +169,16 @@ static bool PopulatePracticeGym(UWorld* World, UStaticMesh* Cube)
 		Mesh->SetWorldScale3D(FVector(Metres,Metres,1.));
 		Mesh->SetMaterial(0, Material);
 	};
-	Surface(TEXT("Infinite Studio Floor"), 0.f, 500.f, Floor);
-	Surface(TEXT("Range and Perimeter"), .45f, 32.f, Markings);
+	// Keep the editor's Z=0 grid behind the visible floor. Physics and nav stay at Z=0.
+	constexpr float FloorZ = 2.f;
+	Surface(TEXT("Infinite Studio Floor"), FloorZ, 500.f, Floor);
+	// Leave room for the edge filter beyond the 32 m play area at grazing angles.
+	Surface(TEXT("Range and Perimeter"), FloorZ + .45f, 34.f, Markings);
+
+	// A freshly generated level otherwise opens with the perspective eye on the floor.
+	auto& View = World->EditorViews[ELevelViewportType::LVT_Perspective];
+	View.CamPosition = FVector(-610., 310., 395.);
+	View.CamRotation = FRotator(-26., -25., 0.);
 
 	const FVector Rig(0,0,320);
 	auto* Sun = World->SpawnActor<ADirectionalLight>(Rig, FRotator(-17.75,58.63,0));
