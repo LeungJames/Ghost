@@ -174,6 +174,9 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 		}
 		if (auto* Party = Victim->Character->FindComponentByClass<UGhostPartyComponent>();
 			Party && Party->TryAssist(*Source, Event.Contact, false, Event.Time)) continue;
+		// A recovery boundary can fall between two sweeps on a long frame.
+		if (Victim->bGuardDown && Victim->Active && Victim->SampleTick == GFrameCounter)
+			Victim->TryRaiseGuard(FMath::Lerp(Victim->SampleStart, Victim->Frame, Event.Time));
 		if (CanParry(Event))
 		{
 			UGhostCombatRecorder::Resolve(*Source,Source->AttackSerial,HitIndex,Event.Time,EGhostRead::Meet);
@@ -215,7 +218,7 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 {
 	ResetDirection();
 	// A successful parry ends the held stance. The pose below replaces it for the hit stop.
-	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->SuspendForParry();
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Suspend();
 	const FGhostHitWindow Incoming = Enemy.Active->Hits[Contact.HitIndex];
 	const bool bBlue = Incoming.Threat == EGhostThreatType::Blue;
 	const auto Settings = CurrentSet()->PerfectClash;

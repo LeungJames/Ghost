@@ -39,6 +39,7 @@ struct FGhostPracticeInput
 	uint64 Frame = 0;
 	bool bEligible = false, bHeld = false;
 	float Cooldown = 0.f;
+	bool bWaiting = false;
 };
 DECLARE_MULTICAST_DELEGATE_OneParam(FGhostExchangeEvent,const FGhostExchange&);
 
@@ -51,7 +52,7 @@ public:
 	const TArray<FGhostExchange>& Recent() const { return Exchanges; }
 	const TArray<FGhostPracticeInput>& Inputs() const { return Edges; }
 	FGhostExchangeEvent OnExchange;
-	void Edge(FName Key, bool bEligible=true, bool bHeld=false, float Cooldown=0.f);
+	void Edge(FName Key, bool bEligible=true, bool bHeld=false, float Cooldown=0.f, bool bWaiting=false);
 	void ResetInputs();
 	static void BeginAttack(UGhostCombatComponent& Enemy);
 	static void EndAttack(UGhostCombatComponent& Enemy);

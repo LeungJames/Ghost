@@ -42,6 +42,7 @@ public:
 	bool Block(const FGhostHitContext& Contact,const FGhostHitWindow& Hit,float Fraction, FGhostGuardResult* Out = nullptr);
 	void Parry(const FGhostHitContext& Contact, const FGhostHitWindow& Hit, bool bLeft, bool bShatter);
 	uint32 StanceSerial() const { return StanceId; }
+	bool IsSliding() const { return !Recoil.IsNearlyZero(); }
 	bool IsBraced() const { return bBraced; }
 	void Expose(float Seconds);
 	void Reset();
@@ -49,8 +50,8 @@ public:
 	void Press();
 	/** Player input: lower the stance and forget the held button. */
 	void Release();
-	/** Replace the stance with the hit-stop pose without releasing the physical button. */
-	void SuspendForParry();
+	/** Temporarily yield the stance to an attack or hit-stop pose. */
+	void Suspend();
 	void ResumeAfterParry();
 protected:
 	virtual void BeginPlay() override;

@@ -69,12 +69,11 @@ int32 FGhostThreat::Warning(const FGhostMoveDefinition& Move, float Frame, float
 
 bool UGhostCombatComponent::CanInstantGuard(float ContactTime, double Facing) const
 {
-	if (GuardPressedAt < 0. || GuardAttack != AttackSerial || IsFrozen() ||
-		(Active && Active->bUninterruptible)) return false;
+	if (!bGuardDown || GuardPressedAt < 0. || Active) return false;
 	// The timestamp alone is not a stance: a refused or already lowered guard
 	// must never keep the instant window armed.
 	const auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>();
-	if (!Guard || !Guard->IsHolding()) return false;
+	if (!Guard || !Guard->IsGuarding(ContactTime)) return false;
 	// Input is sampled once before physics. Never backdate an older contact into the edge.
 	const auto* World = GetWorld();
 	const double Tail = GuardInputFrame == GFrameCounter ? 0. :

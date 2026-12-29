@@ -281,15 +281,19 @@ bool UGhostCombatComponent::StartMove(UGhostMoveSetDataAsset* Set, FName ID, boo
 		(!Active && Chain && Chain->IsAnchor(PreviousTarget.Get()));
 	const bool bDropTogether = bAxePhase && Kind == EGhostAction::DiveLoop && Move->AxeSlam == EGhostAxeSlam::Heavy &&
 		AirPartner.IsValid() && AirPartner->Character.Get() == PreviousTarget.Get();
-	const bool bQuickRelease = Active && Active->Action == EGhostAction::Charge && Active->TapMove == ID &&
-		GuardAttack == AttackSerial && GuardPressedAt >= 0.;
+	if (bGuardDown)
+	{
+		if (!bAir && (Kind == EGhostAction::Strike || Kind == EGhostAction::Launcher ||
+			Kind == EGhostAction::Shoot || Kind == EGhostAction::Charge)) LeaveStanceForAction();
+		else ReleaseGuard();
+	}
+	GuardLink = {};
 	FinishMove(true);
 	ChasedVictim.Reset();
 	ActiveSet = Set;
 	if (Equipment)
 		Equipment->Present(Kind == EGhostAction::Dodge || bReaction ? SelectedSet() : Set);
 	++AttackSerial;
-	if (bQuickRelease) GuardAttack = AttackSerial;
 	PresentedWindows.Reset();
 	CastWindows.Reset();
 	Playing = *Move;
@@ -532,6 +536,8 @@ void UGhostCombatComponent::FinishMove(bool bChain, bool bReleaseAir)
 
 void UGhostCombatComponent::InterruptMove()
 {
+	ReleaseGuard();
+	GuardLink = {};
 	bCollectingAttack = false;
 	ChasedVictim.Reset();
 	ResumeLight = 0;
@@ -556,6 +562,7 @@ void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
 	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>()) Recorder->ResetInputs();
+	GuardInputFrame = MAX_uint64;
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Reset();
 	if (auto* Briar = GetOwner()->FindComponentByClass<UGhostBriarComponent>()) Briar->Reset();
 	if (Chain) Chain->Reset();
@@ -1076,6 +1083,7 @@ void UGhostCombatComponent::TickMove(float Delta)
 
 void UGhostCombatComponent::FinishMoveTick(float From)
 {
+	if (bGuardDown && (TryRaiseGuard(Frame) || !Active)) return;
 	const auto& M = *Active;
 	if (IsFrozen() || (Change.Requested() && AdvanceWeaponChange()) || Consume(From)) return;
 	if (bMeleeSwing && Frame >= M.Hits.Last().End + 1.f)
@@ -1154,6 +1162,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ResumeAfterParry();
 		Delta = 0.f;
 	}
+	if (bGuardDown && !Active && !(Approach && Approach->Running())) TryRaiseGuard(Frame);
 	if (Chain) Chain->Advance(*this,Delta);
 	if (Change.Preview.IsValid()) Change.Age += Delta;
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);

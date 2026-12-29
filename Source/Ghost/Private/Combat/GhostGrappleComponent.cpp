@@ -97,6 +97,7 @@ bool UGhostGrappleComponent::TryLaunch()
 	const float Distance = Hero->GetHorizontalDistanceTo(Other);
 	if ((!bPullSelf && Hero->GetDistanceTo(Other)<Stop-15.f) || Aim.IsNearlyZero()) return false;
 	if (bPullSelf) Stop = FMath::Min(Stop,Distance);
+	C->ReleaseGuard();
 	C->FinishMove(false);
 	if (Visuals) ClearVisuals();
 	C->Pending = {};

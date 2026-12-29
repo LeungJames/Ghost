@@ -158,6 +158,7 @@ private:
 		bool bBreakLink = false;
 		// A manual gun tap records the selected melee grip, never the temporary
 		// gun model. An equal-priority edge can replace it on a real swap only.
+		FName GuardExit = NAME_None;
 		TWeakObjectPtr<UGhostMoveSetDataAsset> ShotGrip = nullptr;
 		struct FSwapPress
 		{
@@ -205,6 +206,21 @@ private:
 	bool bLaunchDown = false, bStandaloneLaunch = false;
 	bool bHeavyDown = false, bConfirmed = false, bChase = false;
 	bool bGuardDown = false;
+	// A suspended stance remembers the held button, never its spent parry.
+	bool CanRaiseAt(float AtFrame, bool bFresh) const;
+	bool TryRaiseGuard(float AtFrame);
+	void LeaveStanceForAction();
+	void RememberGuardLink(float AtFrame);
+	FName GuardBranch(EGhostCommand Button, EGhostTechnique Technique) const;
+	struct FGuardLink
+	{
+		TWeakObjectPtr<UGhostMoveSetDataAsset> Set;
+		FName Move;
+		double Start = 0.;
+		float Frame = 0.f;
+		bool bHit = false;
+	};
+	FGuardLink GuardLink;
 	bool bAirDodged = false, bWasAir = false, bDrawn = false;
 	bool bPerfectDodge = false;
 	bool bOrbitDiveTarget = false;
@@ -212,8 +228,8 @@ private:
 	float CounterRemaining = 0.f;
 	// A physical button edge lives independently of queued combo commands.
 	double GuardPressedAt = -1.;
-	uint64 GuardInputFrame = 0;
-	uint32 GuardAttack = 0;
+	uint64 GuardInputFrame = MAX_uint64;
+	static constexpr double GuardBufferSeconds = .20;
 	bool CanInstantGuard(float ContactTime, double Facing) const;
 	void DefeatThreat();
 	uint32 ResetSerial = 0;

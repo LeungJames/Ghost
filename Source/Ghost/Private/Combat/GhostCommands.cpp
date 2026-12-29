@@ -193,8 +193,8 @@ void UGhostCombatComponent::FlushPlayerAttack()
 
 void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 {
-	// Any action lowers the guard. Attack keys never open a parry window of their own.
-	if (bGuardDown) ReleaseGuard();
+	// Only an action that actually starts may suspend a held stance.
+	if (bGuardDown && GuardInputFrame == GFrameCounter && !CanCounter()) return;
 	const bool bAttack = Command == EGhostCommand::Light || Command == EGhostCommand::Heavy;
 	const bool bEligible = bAttack && Character && Character->IsPlayerControlled() && Movement && SelectedSet() && (Active || !IsBusy()) &&
 		!UGhostExecutionComponent::Occupied(Character) && !IsStunned() && !IsFrozen() && !CanCounter() &&
@@ -208,32 +208,104 @@ void UGhostCombatComponent::SubmitCommand(EGhostCommand Command)
 	QueueCommand(Command, false);
 }
 
+bool UGhostCombatComponent::CanRaiseAt(float AtFrame, bool bFresh) const
+{
+	if (!Active) return true;
+	const auto& M = *Active;
+	if (M.bAir || M.bUninterruptible || M.GuardCancel == EGhostGuardCancel::Locked) return false;
+	using A = EGhostAction;
+	if (M.Action == A::Charge) return bFresh;
+	if (M.Action != A::Strike && M.Action != A::Launcher && M.Action != A::Shoot) return false;
+	if (bFresh && (M.GuardCancel == EGhostGuardCancel::Immediate ||
+		(M.GuardCancel == EGhostGuardCancel::Automatic &&
+			(M.GroundBeat || M.ID == ActiveSet->LandingLight)))) return true;
+	if (M.Hits.IsEmpty()) return false;
+	// A deliberate press can cut a flurry between hits. Holding through a
+	// strike always lets the entire attack play out before ordinary defense.
+	bool bPassedHit = false;
+	for (const auto& H : M.Hits)
+	{
+		if (AtFrame >= H.End + 1.f) bPassedHit = true;
+		else if (!bFresh || AtFrame >= H.Start) return false;
+	}
+	return bPassedHit;
+}
+
+void UGhostCombatComponent::LeaveStanceForAction()
+{
+	if (!bGuardDown) return;
+	GuardPressedAt = -1.;
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Suspend();
+}
+
+void UGhostCombatComponent::RememberGuardLink(float AtFrame)
+{
+	GuardLink = {};
+	if (!Active || Active->Action != EGhostAction::Strike || Active->Hits.IsEmpty()) return;
+	if (AtFrame < Active->Hits[0].Start && !bConfirmed)
+	{
+		// Cancelling the wind-up cannot skip a light or earn a heavy exit.
+		ResumeLight = Active->GroundBeat;
+		return;
+	}
+	if (!bSwapStrike && !Active->Branches.IsEmpty())
+		GuardLink = { ActiveSet.Get(), Active->ID, GetWorld()->GetTimeSeconds(), AtFrame, bConfirmed };
+}
+
+FName UGhostCombatComponent::GuardBranch(EGhostCommand Button, EGhostTechnique Technique) const
+{
+	if (Active || !GuardLink.Set.IsValid() || GuardLink.Set.Get() != SelectedSet()) return NAME_None;
+	const auto* M = GuardLink.Set->Find(GuardLink.Move);
+	if (!M) return NAME_None;
+	const float Key = GuardLink.Frame + float(GetWorld()->GetTimeSeconds()-GuardLink.Start)*M->FPS()*M->Rate;
+	const auto* B = GhostCommands::Match(*M,Button,Technique,Key,Key,GuardLink.bHit);
+	return B ? B->Next : NAME_None;
+}
+
+bool UGhostCombatComponent::TryRaiseGuard(float AtFrame)
+{
+	if (!bGuardDown || !Character || !Character->IsPlayerControlled() || !Movement->IsMovingOnGround() ||
+		IsStunned() || UGhostExecutionComponent::Occupied(Character) || (Chain && Chain->Pulling())) return false;
+	auto* Guard = Character->FindComponentByClass<UGhostGuardComponent>();
+	if (!Guard || Guard->IsHolding() || Guard->IsBroken()) return false;
+	const double Press = GuardPressedAt;
+	const bool bFresh = Press >= 0. && GetWorld()->GetAudioTimeSeconds()-Press <= GuardBufferSeconds;
+	if (!CanRaiseAt(AtFrame,bFresh)) return false;
+	if (!bFresh && (Change.Requested() || Pending.Input != EGhostCommand::None || bShootDown || bChase)) return false;
+
+	if (Active || Change.Requested() || (Approach && Approach->Running()))
+	{
+		RememberGuardLink(AtFrame);
+		FinishMove(false);
+		if (Equipment) Equipment->Present(SelectedSet());
+	}
+	GuardPressedAt = bFresh ? Press : -1.;
+	Guard->Press();
+	return Guard->IsHolding();
+}
+
 void UGhostCombatComponent::SubmitGuard()
 {
 	auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>();
-	const bool bEligible = Character && Character->IsPlayerControlled() && Movement && SelectedSet() && Guard &&
-		!bGuardDown && !Guard->IsBroken() && !Guard->IsHolding() && !UGhostExecutionComponent::Occupied(Character) &&
-		!IsStunned() && !IsFrozen() && !Movement->IsFalling() && !Active && !(Chain && Chain->Pulling()) &&
-		!(Approach && Approach->Running());
+	const bool bEligible = Character && Character->IsPlayerControlled() && Movement && Movement->IsMovingOnGround() &&
+		SelectedSet() && Guard && !bGuardDown && !Guard->IsBroken() && !UGhostExecutionComponent::Occupied(Character) &&
+		!IsStunned() && !(Chain && Chain->Pulling()) && (!Active || (!Active->bAir &&
+		!Active->bUninterruptible && Active->GuardCancel != EGhostGuardCancel::Locked &&
+		(Active->Action == EGhostAction::Strike || Active->Action == EGhostAction::Launcher ||
+		 Active->Action == EGhostAction::Shoot || Active->Action == EGhostAction::Charge)));
 	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
-		Recorder->Edge(TEXT("LB"),bEligible,false);
+		Recorder->Edge(TEXT("LB"),bEligible,bGuardDown,0.f,bEligible && !CanRaiseAt(Frame,true));
 	if (!bEligible) return;
-	if (Change.Requested())
-	{
-		CancelWeaponChange();
-		Pending = {};
-		Equipment->Present(SelectedSet());
-	}
-	// Raise first: a refused stance must never leave the held mark or the parry
-	// timestamp behind. Both are only meaningful while the guard is actually up.
-	Guard->Press();
-	if (!Guard->IsHolding()) return;
-	// A successful parry spends its edge, not the next distinct raise.
+
+	// Exactly one edge, measured on the pause-aware real clock, even when
+	// a committed swing delays raising the weapon until its recovery.
 	bGuardDown = true;
-	// Only the defense button may arm the instant clash window.
 	GuardPressedAt = GetWorld()->GetAudioTimeSeconds();
 	GuardInputFrame = GFrameCounter;
-	GuardAttack = AttackSerial;
+	bCollectingAttack = false;
+	Pending = {};
+	bShootDown = bChase = bHeavyDown = bLaunchDown = false;
+	TryRaiseGuard(Frame);
 }
 
 void UGhostCombatComponent::ReleaseGuard()
@@ -341,7 +413,12 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 		Pending.OnSwap = {Command, Command == C::Launch ? LaunchPress + 1 : Request.Press, Direction};
 		TraceInput(TEXT("swap-candidate"),Command);
 	}
-	if (Change.Requested() && !bAutomatic && Command != C::Dodge && !bShoot)
+	if (Command == C::Heavy && CanCounter() && Set->FindSkill(T::Counter, Command, bAir))
+	{
+		if (Change.Requested()) CancelWeaponChange();
+		Request.Technique = T::Counter;
+	}
+	else if (Change.Requested() && !bAutomatic && Command != C::Dodge && !bShoot)
 	{
 		// A buffered manual edge belongs to the selected weapon's exit. Don't
 		// reject it against the outgoing grip or lose it during a long swing.
@@ -363,8 +440,6 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	else if (bFresh && Command == C::Light && !Request.bBreakLink && !bShootDown && !CanCounter() &&
 		!IsMotion(Gesture) && CanLandLight())
 		Request.bOnLanding = true;
-	else if (Command == C::Heavy && CanCounter() && Set->FindSkill(T::Counter, Command, bAir))
-		Request.Technique = T::Counter;
 	else if (Command == C::Dodge)
 	{
 		if (Active && !CanCounter() && Active->DodgeFrom < 0) return Reject(TEXT("dodge-locked"));
@@ -390,6 +465,12 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 				(Active->Action != EGhostAction::Dodge && (Active->Action != EGhostAction::Strike || Active->Hits.IsEmpty() ||
 					Active->Branches.ContainsByPredicate([Command](const auto& B) { return B.Command == Command && B.bRequireHit; })))) return Reject(TEXT("no-branch"));
 		}
+	}
+	if (!Active && !bAir && !Change.Requested() && !CanCounter() && !Request.bBreakLink &&
+		Request.Technique == T::Normal && (Command == C::Heavy || Command == C::Light))
+	{
+		Request.GuardExit = GuardBranch(Command,T::Pause);
+		if (Request.GuardExit.IsNone()) Request.GuardExit = GuardBranch(Command,T::Normal);
 	}
 	// A landing tap may be refreshed but always yields to a legal air action.
 	const bool bRepeat = bFresh && Command == C::Light && Pending.Input == C::Light &&
@@ -437,7 +518,9 @@ bool UGhostCombatComponent::Consume(float From)
 		return false;
 	}
 	ACharacter* Broken = Pending.bBreakLink ? BreakLinkTarget.Get() : nullptr;
-	if (Pending.Technique == T::Counter)
+	if (!Active && !bAir && !Pending.GuardExit.IsNone() && Set->Find(Pending.GuardExit))
+		Next = Pending.GuardExit;
+	else if (Pending.Technique == T::Counter)
 	{
 		if (!CanCounter())
 		{
@@ -543,7 +626,7 @@ bool UGhostCombatComponent::Consume(float From)
 	const bool bLock = Set->OrbitProfile && Pending.Input == C::Heavy;
 	const FVector Origin = Pending.PressLocation;
 	const bool bCounter = Pending.Technique == T::Counter;
-	const bool bRunIn = (Pending.Input == C::Launch || Pending.Input == C::Light) && Pending.Technique == T::Normal;
+	const bool bRunIn = Pending.GuardExit.IsNone() && (Pending.Input == C::Launch || Pending.Input == C::Light) && Pending.Technique == T::Normal;
 	TraceInput(TEXT("consume"),Pending.Input,Pending.bAutomatic,Next);
 	Pending = {};
 	if (bRunIn && Approach && Approach->Begin(*this,*Set,Next,Broken)) return true;

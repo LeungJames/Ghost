@@ -59,9 +59,7 @@ bool UGhostGuardComponent::IsGuarding(float Fraction) const
 {
 	if (!Combat || bBroken || Combat->IsStunned() || Combat->Movement->IsFalling() ||
 		UGhostExecutionComponent::Protected(GetOwner())) return false;
-	if (bPlayer)
-		// A held button is the whole stance. Contacts during hit stop are already resolved.
-		return bHolding && !Combat->IsFrozen() && !Combat->Active;
+	if (bPlayer) return bHolding && !Combat->Active;
 	if (Combat->CurrentMove()!=GuardMove) return false;
 	const auto& M = *Combat->Active;
 	const float Frame = Combat->SampleTick == GFrameCounter ?
@@ -78,7 +76,7 @@ bool UGhostGuardComponent::Faces(FVector Toward) const
 void UGhostGuardComponent::Raise()
 {
 	if (bHolding || bBroken || !Combat || !Combat->Movement) return;
-	if (Combat->IsStunned() || Combat->IsFrozen() || Combat->Active ||
+	if (Combat->IsStunned() || Combat->Active ||
 		Combat->Movement->IsFalling() || UGhostExecutionComponent::Occupied(GetOwner())) return;
 	bHolding = true;
 	++StanceId;
@@ -136,7 +134,7 @@ void UGhostGuardComponent::Release()
 	Lower();
 }
 
-void UGhostGuardComponent::SuspendForParry()
+void UGhostGuardComponent::Suspend()
 {
 	Lower(true);
 }
@@ -146,7 +144,6 @@ void UGhostGuardComponent::ResumeAfterParry()
 	if (!bPlayer || bHolding || !Combat || !Combat->IsGuardHeld() || Combat->IsFrozen()) return;
 	// Only SubmitGuard may timestamp a new parry. A held press just blocks.
 	if (Combat->Character && Combat->Character->IsPlayerControlled() && !Combat->IsBusy()) Raise();
-	if (!bHolding) Combat->ReleaseGuard();
 }
 
 void UGhostGuardComponent::Absorb(float Amount,bool bLeft)
@@ -294,10 +291,12 @@ void UGhostGuardComponent::TickComponent(float Delta,ELevelTick Type,FActorCompo
 	Super::TickComponent(Delta,Type,Tick);
 	if (!Combat) return;
 	// A swap, a stun or an interrupted action cannot keep the raised pose.
-	if (bHolding && (Combat->IsStunned() || Combat->IsFrozen() || Combat->Active ||
+	if (bPlayer && Combat->IsGuardHeld() && (!GetOwner<ACharacter>()->IsPlayerControlled() ||
+		Combat->Movement->IsFalling())) Lower();
+	if (bHolding && (Combat->IsStunned() || Combat->Active ||
 		Combat->Movement->IsFalling() || StanceSet.Get() != Combat->CurrentSet())) Lower();
 	if (bHolding && (UGhostExecutionComponent::Occupied(GetOwner()) || Combat->Health->IsDead())) Lower();
-	if (bHolding) UpdateSlide();
+	if (bHolding && !Combat->IsFrozen()) UpdateSlide();
 	if (bBreakDrawn && (Combat->Active || Combat->Health->IsDead() || !Combat->IsStunned())) EndBreakPose();
 	if (Posture>=100.f || Combat->IsStunned() || Combat->IsFrozen() || Combat->Movement->IsFalling() ||
 		UGhostExecutionComponent::Occupied(GetOwner())) return;

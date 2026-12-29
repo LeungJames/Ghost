@@ -32,11 +32,11 @@ void UGhostCombatRecorder::ResetInputs()
 	ResetAt = GetWorld()->GetAudioTimeSeconds();
 }
 
-void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldown)
+void UGhostCombatRecorder::Edge(FName Key,bool bEligible,bool bHeld,float Cooldown,bool bWaiting)
 {
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	if (Edges.Num()>=512) Edges.RemoveAt(0,1,EAllowShrinking::No);
-	Edges.Add({Key,Now,GFrameCounter,bEligible,bHeld,Cooldown});
+	Edges.Add({Key,Now,GFrameCounter,bEligible,bHeld,Cooldown,bWaiting});
 	// Only annotate an already settled, unanswered contact. Never submit a command here.
 	if (Exchanges.IsEmpty() || (Key!="E" && Key!="LB")) return;
 	auto& E = Exchanges.Last();
@@ -214,6 +214,7 @@ void UGhostCombatRecorder::Record(FAttack& Attack,int32 Window,float Fraction,EG
 	else if (Press->bHeld) E.Reason = TEXT("持续按住 · 缺少新输入");
 	else if (!bBolt && E.Facing>60.f+.01f) E.Reason = FString::Printf(TEXT("朝向偏差 %.0f° · 上限 60°"),E.Facing);
 	else if (!Press->bEligible) E.Reason = TEXT("当前动作不可迎击");
+	else if (Press->bWaiting) E.Reason = TEXT("防御已预按 · 发力段尚未结束");
 	else if (E.LeadMs>E.LimitMs)
 	{
 		E.ErrorMs = E.LimitMs-E.LeadMs;

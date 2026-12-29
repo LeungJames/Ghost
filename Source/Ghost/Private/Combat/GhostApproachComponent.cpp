@@ -73,6 +73,7 @@ bool UGhostApproachComponent::Begin(UGhostCombatComponent& C, UGhostMoveSetDataA
 	if (Gap < 125.f || (C.Active && C.bConfirmed && Gap < 300.f)) return false;
 	const auto* Def = Set.Find(Move);
 	if (!Def || Def->bAir != bAir) return false;
+	C.LeaveStanceForAction();
 	// The run-in owns this one opener until it starts or is cancelled. The
 	// outgoing move no longer has a cancel available during the approach.
 	const uint32 ResetAtGrant = C.BreakLinkReset;
@@ -185,14 +186,11 @@ void UGhostApproachComponent::Advance(UGhostCombatComponent& C,float Delta)
 	// The committed swing still owns this grip. A wheel change stays queued.
 	Cancel(false);
 	C.AttackDirection = Heading;
-	// Carry the original edge across a short approach without extending its deadline.
-	const uint32 Before = C.AttackSerial;
 	if (!C.StartMove(Set,Next,false,true,Enemy))
 	{
 		if (C.Equipment) C.Equipment->Present(C.SelectedSet());
 	}
-	else if (C.AttackSerial==Before+1 && C.GuardPressedAt>=0. && C.GuardAttack==Before)
-		C.GuardAttack = C.AttackSerial;
+
 }
 
 void UGhostApproachComponent::Align(UGhostCombatComponent& C,float Delta)

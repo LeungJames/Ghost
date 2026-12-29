@@ -55,6 +55,7 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 {
 	if (!Equipment || !Movement || !Direction || Equipment->SlotCount() < 2 || IsStunned() ||
 		UGhostExecutionComponent::Occupied(Character)) return;
+	if (bGuardDown && GuardInputFrame == GFrameCounter && !CanCounter()) return;
 	if (bGuardDown) ReleaseGuard();
 	auto* Original = Change.Requested() ? Change.From.Get() : SelectedSet();
 	const bool bPreview = Change.Preview.IsValid();
@@ -63,7 +64,7 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 	CancelWeaponChange();
 	Equipment->Cycle(Direction);
 	auto* Set = SelectedSet();
-	if (!Set || Set == Original || (Movement->IsFalling() ? Set->AirSwap : Set->GroundSwap).IsNone())
+	if (CanCounter() || !Set || Set == Original || (Movement->IsFalling() ? Set->AirSwap : Set->GroundSwap).IsNone())
 	{
 		if (bPreview && Active) FinishMove(false);
 		if (!Active && !Brace) Equipment->Present(Set);

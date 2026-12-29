@@ -60,6 +60,10 @@ struct GHOST_API FGhostSkillEntry
 UENUM(BlueprintType)
 enum class EGhostAction : uint8 { Strike, Launcher, Rise, AirStrike, DiveStart, DiveLoop, DiveLand, Dodge, Reaction, Charge, Shoot };
 
+/** Automatic follows the attack type. Locked actions must finish first. */
+UENUM(BlueprintType)
+enum class EGhostGuardCancel : uint8 { Automatic, Immediate, AfterStrike, Locked };
+
 UENUM(BlueprintType)
 enum class EGhostAxeSlam : uint8 { None, Light, Heavy, Special };
 
@@ -163,6 +167,7 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) EGhostAxeSlam AxeSlam = EGhostAxeSlam::None;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) bool bAir = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Action) bool bUninterruptible = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Defense) EGhostGuardCancel GuardCancel = EGhostGuardCancel::Automatic;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) TObjectPtr<UAnimSequence> Animation;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) int32 StartFrame = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Animation) int32 EndFrame = 30;
