@@ -4,12 +4,19 @@
 
 class AGhostRivalCharacter;
 class UGhostRivalProfile;
+struct FGhostQuickTrainingSettings;
+struct FGhostResolvedHit;
+struct FGhostRivalChoice;
 
 /** A short history of visible manoeuvres. No access to pending commands or player input. */
 class GHOST_API FGhostRivalBrain
 {
 public:
 	void Observe(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,double Now);
+	void RegisterHit(const AGhostRivalCharacter& Rival,const FGhostResolvedHit& Hit,double Now);
+	void RegisterDeflection(const AGhostRivalCharacter& Rival,double Now);
+	FName Variant(const FGhostRivalChoice& Choice,const FGhostQuickTrainingSettings* Settings) const;
+	bool CanAnswer(const FGhostRivalChoice& Choice,double Now) const;
 	FName Choose(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,const APawn& Target,double Now) const;
 	void Commit(AGhostRivalCharacter& Rival,FName ID,double Now);
 	void Reset();
@@ -34,6 +41,22 @@ private:
 		EHint Response = EHint::None;
 		float Anticipation = 0.f;
 	};
+	struct FContact
+	{
+		uint32 Attack;
+		int32 Window;
+	};
+	struct FPressure
+	{
+		float Score = 0.f;
+		double LastHit = 0., Updated = 0.;
+		TArray<FContact> Contacts;
+		TArray<double> Shots;
+		void Fade(const UGhostRivalProfile& Profile,double Now);
+	};
+	FPressure Pressure;
+	FName Escape(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,
+		const APawn& Target,double Now) const;
 	FDecision Evaluate(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,
 		const APawn& Target,double Now) const;
 	TWeakObjectPtr<APawn> Focus;
@@ -41,6 +64,9 @@ private:
 	TArray<FSight> Sight;
 	TMap<FName,double> Used;
 	double NextSample = 0., EvadeReady = 0., SpecialReady = 0.;
+	double FlurryReady = 0., WaveReady = 0., EscapeReady = 0., FinaleReady = 0.;
+	bool bLastLongString = false;
+	bool bNextSlow = false;
 	FVector DodgeOrigin = FVector::ZeroVector;
 	FName PreviousAction, LastChoice;
 	double LastExchange = -10.;

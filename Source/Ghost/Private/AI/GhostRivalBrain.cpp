@@ -6,6 +6,7 @@
 #include "Combat/GhostHealthComponent.h"
 #include "Combat/GhostThreat.h"
 #include "Engine/World.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Training/GhostQuickTraining.h"
@@ -14,22 +15,141 @@ namespace GhostDuelAI
 {
 	static bool Evasive(FName ID)
 	{
-		return ID == TEXT("Rival.StepL") || ID == TEXT("Rival.StepR") || ID == TEXT("Rival.Retreat");
+		return ID == TEXT("Rival.StepL") || ID == TEXT("Rival.StepR") || ID == TEXT("Rival.Retreat") ||
+			ID == TEXT("Rival.EscapeBack") || ID == TEXT("Rival.EscapeLeft") || ID == TEXT("Rival.EscapeRight");
 	}
 
 	static bool Special(FName ID)
 	{
 		return ID == TEXT("Rival.Mirror") || ID == TEXT("Rival.Fall");
 	}
+
+	static bool PressureEnabled(const AGhostRivalCharacter& Rival)
+	{
+		const auto* S = GhostQuick::Active(Rival.GetWorld());
+		return !Rival.IsPassive() && (!S || (S->Behavior == EGhostBehavior::Duel && S->Escape != EGhostEscape::Off));
+	}
+
+	static float Weight(EGhostIntensity Intensity)
+	{
+		switch (Intensity)
+		{
+		case EGhostIntensity::Off: return 0.f;
+		case EGhostIntensity::Low: return .45f;
+		case EGhostIntensity::High: return 1.65f;
+		default: return 1.f;
+		}
+	}
+
+	static bool LongString(FName ID)
+	{
+		return ID == TEXT("Rival.Stream") || ID == TEXT("Rival.Eclipse");
+	}
 }
 
 void FGhostRivalBrain::Reset()
 {
 	*this = FGhostRivalBrain();
+	bNextSlow = FMath::RandBool();
+}
+
+void FGhostRivalBrain::FPressure::Fade(const UGhostRivalProfile& Profile,double Now)
+{
+	const double Since = FMath::Max(Updated, LastHit + Profile.RelaxAfter);
+	Score = FMath::Max(0.f, Score - float(FMath::Max(0., Now - Since)) * Profile.ReliefPerSecond);
+	Updated = Now;
+}
+
+void FGhostRivalBrain::RegisterHit(const AGhostRivalCharacter& Rival,const FGhostResolvedHit& Hit,double Now)
+{
+	if (Hit.Contact.Victim.Get() != &Rival || Hit.bKilled || !GhostDuelAI::PressureEnabled(Rival)) return;
+	const auto* Profile = Cast<UGhostRivalProfile>(Rival.Combat->MoveSet.Get());
+	if (!Profile) return;
+
+	// Count resolved contacts, including actual hits at the practice health floor.
+	// Guard chip, whiffs and queued actions never enter this delegate.
+	int32 Prior = 0;
+	for (const auto& Seen : Pressure.Contacts)
+	{
+		if (Seen.Attack != Hit.AttackSerial) continue;
+		if (Seen.Window == Hit.Contact.HitIndex) return;
+		++Prior;
+	}
+	if (Pressure.Contacts.Num() >= 48) Pressure.Contacts.RemoveAt(0,1,EAllowShrinking::No);
+	Pressure.Contacts.Add({Hit.AttackSerial,Hit.Contact.HitIndex});
+	Pressure.Fade(*Profile,Now);
+	const auto& Cue = Hit.Cue;
+	const bool bShot = Hit.bRanged || Cue.Weapon == EGhostWeaponFeel::Gun;
+	float Amount = 1.f;
+	if (Cue.bCharged || Cue.bCounter) Amount = 3.f;
+	else if (Cue.bLaunch || Cue.bSlam) Amount = 2.f;
+	else if (bShot)
+	{
+		Pressure.Shots.RemoveAll([Now](double At) { return At <= Now - 1.; });
+		if (Pressure.Shots.Num() >= 6) return;
+		Pressure.Shots.Add(Now);
+		Amount = .25f;
+	}
+	else if (Cue.bRapid || Prior > 0)
+	{
+		if (Prior >= 5) return;
+		Amount = .4f;
+	}
+	else if (Cue.bHeavy) Amount = 2.f;
+	Pressure.Score += Amount;
+	Pressure.LastHit = Now;
+}
+
+void FGhostRivalBrain::RegisterDeflection(const AGhostRivalCharacter& Rival,double Now)
+{
+	const auto* Profile = Cast<UGhostRivalProfile>(Rival.Combat->MoveSet.Get());
+	if (!Profile || !GhostDuelAI::PressureEnabled(Rival)) return;
+	Pressure.Fade(*Profile,Now);
+	Pressure.Score += 2.f;
+	Pressure.LastHit = Now;
+}
+
+FName FGhostRivalBrain::Escape(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,
+	const APawn& Target,double Now) const
+{
+	// StateTree only asks for a fresh action when the previous one has
+	// finished. Never cancel an ongoing reaction, launch, or knockdown.
+	if (Now < EscapeReady || Now < EvadeReady || Rival.Combat->IsBusy() || Rival.Guard->IsBroken() ||
+		!Rival.GetCharacterMovement()->IsMovingOnGround() || !GhostDuelAI::PressureEnabled(Rival))
+		return NAME_None;
+	const auto& Step = Rival.IsSecondPhase() ? Profile.SecondEscape : Profile.FirstEscape;
+	const auto* S = GhostQuick::Active(Rival.GetWorld());
+	const bool bHigh = S && S->Escape == EGhostEscape::Aggressive;
+	if (Pressure.Score + UE_KINDA_SMALL_NUMBER < Step.Pressure * (bHigh ? .7f : 1.f)) return NAME_None;
+	FRandomStream Random(1817 + Sequence*71);
+	if (!bHigh && Random.FRand() >= Step.Chance) return NAME_None;
+
+	// Probe the capsule before committing. The step itself also checks the floor
+	// every frame, so a moving obstruction cannot push the duelist off a ledge.
+	const FVector Here = Rival.GetActorLocation();
+	const FVector Back = (Here - Target.GetActorLocation()).GetSafeNormal2D();
+	const FVector Side = FVector::CrossProduct(Back,FVector::UpVector);
+	const FVector FirstSide = Side * (Random.FRand() < .5f ? -1. : 1.);
+	auto Clear = [&](FVector Axis)
+	{
+		const auto Shape = FCollisionShape::MakeCapsule(Rival.GetSimpleCollisionRadius()-1.f,
+			Rival.GetSimpleCollisionHalfHeight()-2.f);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostEscapeSpace),false,&Rival);
+		return !Rival.GetWorld()->SweepTestByChannel(Here,Here+Axis*Step.ShortStep,FQuat::Identity,ECC_Pawn,Shape,Params);
+	};
+	const bool bBack = Clear(Back);
+	if (bBack && Random.FRand() < .48f) return TEXT("Rival.EscapeBack");
+	for (const FVector& Axis : {FirstSide,-FirstSide})
+	{
+		if (Clear(Axis)) return Axis.Dot(Side) > 0. ? TEXT("Rival.EscapeRight") : TEXT("Rival.EscapeLeft");
+	}
+	return bBack ? FName(TEXT("Rival.EscapeBack")) : NAME_None;
 }
 
 void FGhostRivalBrain::Observe(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,double Now)
 {
+	if (!GhostDuelAI::PressureEnabled(Rival)) Pressure = {};
+	else Pressure.Fade(Profile,Now);
 	if (Now < NextSample) return;
 	NextSample = Now+.045;
 	const double Oldest = Now-Profile.Memory;
@@ -122,15 +242,22 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 	const bool bLate = Rival.IsSecondPhase();
 	const auto* Settings = GhostQuick::Active(Rival.GetWorld());
 	const float GuardBias = Settings ? Settings->GuardWeight() : 1.f;
+	using E = EGhostRivalSequence;
+	auto FamilyBias = [Settings](EGhostRivalSequence Family)
+	{
+		if (!Settings) return 1.f;
+		if (Family == E::Flurry || Family == E::Finale) return GhostDuelAI::Weight(Settings->Flurries);
+		if (Family == E::Barrage || Family == E::Hybrid) return GhostDuelAI::Weight(Settings->Waves);
+		return 1.f;
+	};
 	auto Eligible = [&](const FGhostRivalChoice& Choice)
 	{
+		if (FamilyBias(Choice.Sequence) <= 0.f || !CanAnswer(Choice,Now)) return false;
+		if (bLastLongString && LongString(Choice.ID)) return false;
 		if (Choice.ID == TEXT("Rival.Guard") && GuardBias <= 0.f) return false;
 		if (Settings && Settings->Behavior == EGhostBehavior::Offense &&
 			(Evasive(Choice.ID) || Choice.ID == TEXT("Rival.Feint"))) return false;
-		if ((Choice.bLate && !bLate) || Gap < Choice.NearRange || Gap > Choice.FarRange ||
-			(Evasive(Choice.ID) && Now<EvadeReady) || (Special(Choice.ID) && Now<SpecialReady)) return false;
-		const double* Time = Used.Find(Choice.ID);
-		return !Time || Now-*Time >= Choice.Cooldown;
+		return (!Choice.bLate || bLate) && Gap >= Choice.NearRange && Gap <= Choice.FarRange;
 	};
 
 	// Seed only by completed commitments. StateTree conditions and tasks can query
@@ -159,7 +286,9 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 		}
 		Match(EHint::EarlyDodge,2,TEXT("Rival.Feint"));
 		Match(EHint::EarlyDodge,2,TEXT("Rival.Delay"));
+		Match(EHint::EarlyDodge,2,TEXT("Rival.Mirage"));
 		Match(EHint::Charge,2,TEXT("Rival.Rush"));
+		Match(EHint::Charge,2,TEXT("Rival.Twins"));
 		Match(EHint::Charge,2,TEXT("Rival.StepR"));
 		Match(EHint::DodgeR,2,TEXT("Rival.Double"),20.f);
 		Match(EHint::DodgeL,2,TEXT("Rival.Double"),-20.f);
@@ -170,7 +299,9 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 		Match(EHint::Rush,2,TEXT("Rival.Retreat"));
 		Match(EHint::Light,2,TEXT("Rival.Guard"));
 		Match(EHint::Air,2,TEXT("Rival.Rise"));
+		Match(EHint::Ranged,3,TEXT("Rival.Tempest"));
 		Match(EHint::Ranged,3,TEXT("Rival.Rush"));
+		Match(EHint::Ranged,3,TEXT("Rival.Crescent"));
 		Match(EHint::Ranged,3,TEXT("Rival.StepL"));
 		if (!Read.Move.IsNone()) return Read;
 	}
@@ -185,25 +316,52 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 		const bool bPressure = Seen && Seen->At >= LastExchange && Now - LastExchange < 1.25 &&
 			FVector::Dist2D(Seen->Position,Rival.GetActorLocation()) < 205.;
 		const float Bias = Choice.ID == TEXT("Rival.Guard") ? GuardBias * (bPressure ? 2.4f : 1.f) : 1.f;
-		const float Score = Choice.Weight * Factor * Bias;
+		const float Score = Choice.Weight * Factor * Bias * FamilyBias(Choice.Sequence);
 		Weight += Score;
 		if (Random.FRand()*Weight < Score) Pick = Choice.ID;
 	}
 	return {Pick};
 }
 
+bool FGhostRivalBrain::CanAnswer(const FGhostRivalChoice& Choice,double Now) const
+{
+	using E = EGhostRivalSequence;
+	if ((GhostDuelAI::Evasive(Choice.ID) && Now < EvadeReady) ||
+		(GhostDuelAI::Special(Choice.ID) && Now < SpecialReady)) return false;
+	if (Choice.Sequence == E::Finale && (Now < FinaleReady || Now < SpecialReady)) return false;
+	if ((Choice.Sequence == E::Finale || Choice.Sequence == E::Flurry) && Now < FlurryReady) return false;
+	if ((Choice.Sequence == E::Barrage || Choice.Sequence == E::Hybrid) && Now < WaveReady) return false;
+	const double* Time = Used.Find(Choice.ID);
+	return !Time || Now-*Time >= Choice.Cooldown;
+}
+
+FName FGhostRivalBrain::Variant(const FGhostRivalChoice& Choice,const FGhostQuickTrainingSettings* Settings) const
+{
+	if (Choice.Slow.IsNone()) return Choice.ID;
+	if (Settings && Settings->Behavior == EGhostBehavior::Fixed && Settings->Tail != EGhostTail::Random)
+		return Settings->Tail == EGhostTail::Slow ? Choice.Slow : Choice.ID;
+	// Repeated condition queries cannot flip the result while turning.
+	return bNextSlow ? Choice.Slow : Choice.ID;
+}
+
 FName FGhostRivalBrain::Choose(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,
 	const APawn& Target,double Now) const
 {
-	return Evaluate(Rival,Profile,Target,Now).Move;
+	const FName Evade = Escape(Rival,Profile,Target,Now);
+	if (!Evade.IsNone() && Profile.Find(Evade)) return Evade;
+	const auto* Choice = Profile.Choice(Evaluate(Rival,Profile,Target,Now).Move);
+	return Choice ? Variant(*Choice, nullptr) : NAME_None;
 }
 
 void FGhostRivalBrain::Commit(AGhostRivalCharacter& Rival,FName ID,double Now)
 {
 	const auto* Profile = Cast<UGhostRivalProfile>(Rival.Combat->MoveSet.Get());
+	if (!Profile) return;
+	const auto* Choice = Profile->Choice(ID);
+	if (Choice) ID = Choice->ID;
 	const auto* Player = UGameplayStatics::GetPlayerPawn(&Rival,0);
 	FDecision Decision;
-	if (Profile && Player) Decision = Evaluate(Rival,*Profile,*Player,Now);
+	if (Player && Choice) Decision = Evaluate(Rival,*Profile,*Player,Now);
 	const EHint Read = Decision.Move==ID ? Decision.Response : EHint::None;
 	Rival.WindupTurnRate = 160.f;
 	float YawDelta = Read!=EHint::None ? Decision.Anticipation : 0.f;
@@ -228,9 +386,30 @@ void FGhostRivalBrain::Commit(AGhostRivalCharacter& Rival,FName ID,double Now)
 	}
 	LastChoice = ID;
 	Used.Add(ID,Now);
+	if (Choice)
+	{
+		using E = EGhostRivalSequence;
+		bLastLongString = GhostDuelAI::LongString(ID);
+		if (Choice->Sequence == E::Finale || Choice->Sequence == E::Flurry)
+			FlurryReady = Now + (Rival.IsSecondPhase() ? Profile->SecondFlurryCooldown : Profile->FirstFlurryCooldown);
+		if (Choice->Sequence == E::Barrage || Choice->Sequence == E::Hybrid)
+			WaveReady = Now + Profile->WaveCooldown;
+		if (Choice->Sequence == E::Finale)
+		{
+			FinaleReady = Now + Profile->FinaleCooldown;
+			SpecialReady = Now + FGhostThreat::BossCooldown;
+		}
+	}
+	if (ID == TEXT("Rival.EscapeBack") || ID == TEXT("Rival.EscapeLeft") || ID == TEXT("Rival.EscapeRight"))
+	{
+		Pressure = {};
+		const auto& Step = Rival.IsSecondPhase() ? Profile->SecondEscape : Profile->FirstEscape;
+		EscapeReady = Now + Step.Cooldown;
+	}
 	if (GhostDuelAI::Evasive(ID)) EvadeReady = Now+2.5;
 	if (GhostDuelAI::Special(ID)) SpecialReady = Now+FGhostThreat::BossCooldown;
 	RepeatCount = Read==LastRead ? FMath::Min(RepeatCount+1,2) : 1;
 	LastRead = Read;
+	bNextSlow = FMath::RandBool();
 	++Sequence;
 }

@@ -8,6 +8,7 @@ UGhostRivalProfile::UGhostRivalProfile()
 	PursuitOpeners = {TEXT("Rival.Probe"), TEXT("Rival.Quick"), TEXT("Rival.Rush"), TEXT("Rival.Chase")};
 	FirstPursuit = {420.f, 125.f, 900.f, .55f, 100.f, .75f};
 	SecondPursuit = {480.f, 120.f, 1050.f, .60f, 110.f, .90f};
+	SecondEscape = {5.f, 3.5f, .95f, 220.f, 320.f};
 
 	// Use root-locked clips so the capsule owns the entire recoil, even at a wall.
 	static ConstructorHelpers::FObjectFinder<UAnimSequence> Light(TEXT("/Game/Combat/Animations/AS_Hit_F_Seq_Locked"));

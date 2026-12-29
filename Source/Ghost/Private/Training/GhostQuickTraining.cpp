@@ -24,10 +24,27 @@ TConstArrayView<FGhostPattern> GhostQuick::Patterns(EGhostPartner Partner)
 		{ TEXT("Rival.Triple"), TEXT("月蚀三连"), true },
 		{ TEXT("Rival.Mirror"), TEXT("蓝光·镜返"), true },
 		{ TEXT("Rival.Fall"), TEXT("红光·落月"), true },
-		{ TEXT("Rival.Chase"), TEXT("断月追击"), true }
+		{ TEXT("Rival.Chase"), TEXT("断月追击"), true },
+		{ TEXT("Rival.Shards"), TEXT("碎月四连"), false, {}, EGhostPatternType::Flurry },
+		{ TEXT("Rival.Tide"), TEXT("回潮五连"), false, {}, EGhostPatternType::Flurry },
+		{ TEXT("Rival.Rain"), TEXT("夜雨七连"), true, {}, EGhostPatternType::Flurry },
+		{ TEXT("Rival.Mirage"), TEXT("镜花六连"), true, {}, EGhostPatternType::Flurry },
+		{ TEXT("Rival.Stream"), TEXT("流光九连"), true, {}, EGhostPatternType::Flurry },
+		{ TEXT("Rival.Eclipse"), TEXT("月蚀终式"), true, {}, EGhostPatternType::Eclipse },
+		{ TEXT("Rival.Crescent"), TEXT("弦月") },
+		{ TEXT("Rival.Twins"), TEXT("双弦") },
+		{ TEXT("Rival.Surge"), TEXT("月潮"), true },
+		{ TEXT("Rival.Tempest"), TEXT("踏月追风"), true, {}, EGhostPatternType::Mixed }
 	};
 	if (Partner == EGhostPartner::Rival) return Moon;
 	return Boxer;
+}
+
+bool GhostQuick::SupportsTailVariant(FName Move)
+{
+	for (const auto& Pattern : Patterns(EGhostPartner::Rival))
+		if (Pattern.Move == Move) return Pattern.Type == EGhostPatternType::Flurry;
+	return false;
 }
 
 bool FGhostQuickTrainingSettings::IsDefault() const
@@ -72,11 +89,22 @@ FName FGhostQuickTrainingSettings::FixedPunch(int32 Completed) const
 	return Links.IsValidIndex(Completed-1) ? Links[Completed-1] : NAME_None;
 }
 
-const FGhostQuickTrainingSettings* GhostQuick::Active(const UWorld* World)
+static const UGhostTrainingComponent* GetTrainingSession(const UWorld* World)
 {
 	const auto* PC = World ? World->GetFirstPlayerController() : nullptr;
 	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
-	const auto* Lab = Pawn ? Pawn->FindComponentByClass<UGhostTrainingComponent>() : nullptr;
+	return Pawn ? Pawn->FindComponentByClass<UGhostTrainingComponent>() : nullptr;
+}
+
+bool GhostQuick::Drilling(const UWorld* World)
+{
+	const auto* Lab = GetTrainingSession(World);
+	return Lab && Lab->IsDrilling();
+}
+
+const FGhostQuickTrainingSettings* GhostQuick::Active(const UWorld* World)
+{
+	const auto* Lab = GetTrainingSession(World);
 	return Lab && Lab->SupportsQuick() && !Lab->IsActive() ? &Lab->QuickSettings() : nullptr;
 }
 

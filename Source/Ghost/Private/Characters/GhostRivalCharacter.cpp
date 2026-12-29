@@ -8,12 +8,15 @@
 #include "Animation/AnimSequence.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCombatProjectile.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Feedback/GhostRivalVisualComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -48,7 +51,7 @@ void AGhostRivalCharacter::BeginPlay()
 	if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
 	Guard->OnBlocked.AddUObject(this,&AGhostRivalCharacter::OnBlock);
 	Combat->OnMoveStarted.AddUniqueDynamic(this,&AGhostRivalCharacter::BeginAction);
-	Combat->OnHit.AddUniqueDynamic(this,&AGhostRivalCharacter::Struck);
+	Combat->OnResolvedHit.AddUObject(this,&AGhostRivalCharacter::OnHitResolved);
 }
 
 bool AGhostRivalCharacter::IsDrawing() const
@@ -67,8 +70,8 @@ bool AGhostRivalCharacter::IsSecondPhase() const
 FName AGhostRivalCharacter::SelectAttack(const APawn& Target, bool bPursuing) const
 {
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
-	if (!Profile || IsDrawing() || Guard->IsBroken() || IsPassive() || Combat->IsStunned() ||
-		Combat->IsFrozen() || GetCharacterMovement()->IsFalling()) return NAME_None;
+	if (!Profile || IsDrawing() || Guard->IsBroken() || IsPassive() || Combat->IsBusy() ||
+		!GetCharacterMovement()->IsMovingOnGround()) return NAME_None;
 	if (const auto* S = GhostQuick::Active(GetWorld()); S && S->IsRival())
 	{
 		if (S->Behavior == EGhostBehavior::Defense || S->Behavior == EGhostBehavior::Dummy) return NAME_None;
@@ -77,7 +80,7 @@ FName AGhostRivalCharacter::SelectAttack(const APawn& Target, bool bPursuing) co
 			const auto* Choice = Profile->Choice(S->FixedMove());
 			const float Gap = GetHorizontalDistanceTo(&Target);
 			return Choice && (!Choice->bLate || IsSecondPhase()) && Gap >= Choice->NearRange && Gap <= Choice->FarRange
-				? Choice->ID : NAME_None;
+				? Brain.Variant(*Choice,S) : NAME_None;
 		}
 	}
 	return Brain.Choose(*this,*Profile,Target,GetWorld()->GetTimeSeconds());
@@ -89,6 +92,9 @@ void AGhostRivalCharacter::AttackStarted(FName MoveID)
 	const auto* Choice = Profile ? Profile->Choice(MoveID) : nullptr;
 	Recovery = Choice ? Choice->Recovery : .5f;
 	if (!IsPassive()) Brain.Commit(*this,MoveID,GetWorld()->GetTimeSeconds());
+	// Each cast owns its own short aiming interval, including the first.
+	if (Choice && (Choice->Sequence == EGhostRivalSequence::Barrage || Choice->Sequence == EGhostRivalSequence::Hybrid))
+		WindupTurnRate = 0.f;
 }
 
 void AGhostRivalCharacter::BeginAction(FName Move)
@@ -97,6 +103,38 @@ void AGhostRivalCharacter::BeginAction(FName Move)
 	SideAxis = GetActorRightVector();
 	Riposte = NAME_None;
 	bPursueHit = false;
+	LastMotionFrame = 0.f;
+	Step = {};
+	Reply = Ending = NAME_None;
+	EscapeTravel = FVector::ZeroVector;
+	if (Move == TEXT("Rival.Eclipse"))
+	{
+		const auto* S = GhostQuick::Active(GetWorld());
+		const auto Mode = S && S->Behavior == EGhostBehavior::Fixed ? S->Finale : EGhostFinale::Random;
+		const bool bBlue = Mode == EGhostFinale::Random ? FMath::RandBool() : Mode == EGhostFinale::Blue;
+		Ending = bBlue ? TEXT("Rival.EclipseBlue") : TEXT("Rival.EclipseRed");
+	}
+	else if (Move == TEXT("Rival.Tempest")) Ending = TEXT("Rival.TempestRush");
+	else if (Move == TEXT("Rival.EscapeBack") || Move == TEXT("Rival.EscapeLeft") || Move == TEXT("Rival.EscapeRight"))
+		PrepareEscape(Move);
+}
+
+void AGhostRivalCharacter::OnHitResolved(const FGhostResolvedHit& Hit)
+{
+	// A wave from a previous cast may connect while Chase is in flight.
+	// Only its own blade contact can confirm the follow-up.
+	if (Hit.Contact.Attacker.Get() == this && Hit.Contact.MoveID == TEXT("Rival.Chase") &&
+		Hit.Contact.MoveID == Combat->CurrentMove() && !Hit.bRanged && !Hit.bKilled)
+		bPursueHit = true;
+	Brain.RegisterHit(*this,Hit,GetWorld()->GetTimeSeconds());
+}
+
+FName AGhostRivalCharacter::PendingFinisher() const
+{
+	const FName Current = Combat->CurrentMove();
+	if (!Combat->CanFollowUp() || (Current != TEXT("Rival.Eclipse") && Current != TEXT("Rival.Tempest")))
+		return NAME_None;
+	return Ending;
 }
 
 void AGhostRivalCharacter::OnBlock(bool bLeft)
@@ -125,6 +163,7 @@ bool AGhostRivalCharacter::Deflected(FName MoveID, int32 Window, ACharacter& Def
 	// An intercepted chase or riposte cannot carry its next cut into the opening.
 	Riposte = NAME_None;
 	bPursueHit = false;
+	Brain.RegisterDeflection(*this,GetWorld()->GetTimeSeconds());
 	if (Guard->Strain(Reaction->PostureCost, Away)) return true;
 	Combat->PlayDeflection(Reaction->Clip.Get(), Reaction->StartSeconds, Reaction->StunSeconds,
 		Away, Reaction->Distance, Reaction->TravelSeconds);
@@ -133,9 +172,174 @@ bool AGhostRivalCharacter::Deflected(FName MoveID, int32 Window, ACharacter& Def
 	return false;
 }
 
-void AGhostRivalCharacter::Struck(AActor*,float Damage)
+void AGhostRivalCharacter::PrepareEscape(FName Move)
 {
-	if (Damage > 0 && Combat->CurrentMove() == TEXT("Rival.Chase")) bPursueHit = true;
+	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
+	if (!Profile) return;
+	const auto* S = GhostQuick::Active(GetWorld());
+	const bool bLate = IsSecondPhase();
+	const auto& Motion = bLate ? Profile->SecondEscape : Profile->FirstEscape;
+	const double Now = GetWorld()->GetTimeSeconds();
+	auto Available = [&](FName ID)
+	{
+		const auto* Attack = Profile->Choice(ID);
+		return Attack && (!Attack->bLate || bLate) && Brain.CanAnswer(*Attack,Now);
+	};
+	const bool bWave = !S || S->Waves != EGhostIntensity::Off;
+	const bool bGuard = (!S || S->GuardWeight() > 0.f) && Available(TEXT("Rival.Guard"));
+	const FVector Back = -GetActorForwardVector();
+	FVector Direction;
+	if (Move == TEXT("Rival.EscapeBack"))
+	{
+		Direction = Back;
+		if (bWave && Available(TEXT("Rival.Crescent")) && (!bGuard || FMath::FRand() < .66f))
+			Reply = TEXT("Rival.Crescent");
+		else if (bGuard) Reply = TEXT("Rival.Guard");
+	}
+	else
+	{
+		Direction = Move == TEXT("Rival.EscapeLeft") ? -SideAxis : SideAxis;
+		if (bLate && bWave && Available(TEXT("Rival.Tempest")) && FMath::RandBool())
+		{
+			Direction = (Back + Direction).GetSafeNormal2D();
+			Reply = TEXT("Rival.Tempest");
+		}
+		else if (Available(TEXT("Rival.Quick"))) Reply = TEXT("Rival.Quick");
+		else if (bGuard) Reply = TEXT("Rival.Guard");
+	}
+	double Distance = FMath::FRandRange(Motion.ShortStep,FMath::Max(Motion.ShortStep,Motion.LongStep));
+	// Keep a short lateral retreat within reach of the returning draw cut.
+	if (Reply == TEXT("Rival.Quick"))
+		Distance = FMath::Min(Distance,FMath::Max(225.,double(Motion.ShortStep)));
+	EscapeTravel = Direction * Distance;
+}
+
+void AGhostRivalCharacter::AdvanceEscape(const ACharacter& Player,float Frame)
+{
+	const auto* S = GhostQuick::Active(GetWorld());
+	if (S && (S->Behavior != EGhostBehavior::Duel || S->Escape == EGhostEscape::Off)) return;
+	const float Stride = FMath::SmoothStep(2.f,18.f,Frame) - FMath::SmoothStep(2.f,18.f,LastMotionFrame);
+	if (Stride > 0.f && !UGhostApproachComponent::SafeStep(*this,EscapeTravel*Stride,true))
+	{
+		// No blind counter after backing into a newly occupied lane.
+		Reply = NAME_None;
+		EscapeTravel = FVector::ZeroVector;
+		return;
+	}
+	const FVector ToPlayer = Player.GetActorLocation()-GetActorLocation();
+	const double Turn = 6. * FMath::Max(Frame-LastMotionFrame,0.f);
+	const double Yaw = FMath::FixedTurn(GetActorRotation().Yaw,ToPlayer.Rotation().Yaw,Turn);
+	SetActorRotation(FRotator(0.,Yaw,0.));
+	if (Reply.IsNone() || Frame < 20.f || FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw,ToPlayer.Rotation().Yaw)) > 20.)
+		return;
+	const FName Next = Reply;
+	Reply = NAME_None;
+	if ((Next == TEXT("Rival.Guard") && S && S->GuardWeight() == 0.f) ||
+		(Next == TEXT("Rival.Quick") && ToPlayer.Size2D() > 330.) ||
+		((Next == TEXT("Rival.Crescent") || Next == TEXT("Rival.Tempest")) &&
+			((S && S->Waves == EGhostIntensity::Off) || ToPlayer.Size2D() < 240.))) return;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostRivalAnswer),false,this);
+	Query.AddIgnoredActor(&Player);
+	if (!GetWorld()->LineTraceTestByChannel(GetActorLocation(),Player.GetActorLocation(),ECC_Visibility,Query) &&
+		Combat->TryStartMove(Next)) AttackStarted(Next);
+}
+
+void AGhostRivalCharacter::AdvanceString(const FGhostMoveDefinition& Move,const ACharacter& Player,float Frame)
+{
+	if (Move.Hits[0].IsSwordWave())
+	{
+		for (int32 I=0; I<Move.Hits.Num(); ++I)
+		{
+			const float Start = I ? Move.Hits[I-1].End+1.f : Move.StartFrame;
+			const float Lock = Move.Hits[I].Start-6.f;
+			if (Frame <= Start || LastMotionFrame >= Lock) continue;
+			if (Step.Group != I)
+			{
+				Step = {};
+				Step.Group = I;
+			}
+			const double Seconds = (FMath::Min(Frame,Lock)-FMath::Max(LastMotionFrame,Start)) / Move.FPS();
+			const double Yaw = GetActorRotation().Yaw;
+			const double Desired = (Player.GetActorLocation()-GetActorLocation()).Rotation().Yaw;
+			const double Limit = FMath::Min(160.*Seconds,55.-Step.Progress);
+			const double Turn = FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw,Desired),-Limit,Limit);
+			SetActorRotation(FRotator(0.,Yaw+Turn,0.));
+			Step.Progress += FMath::Abs(Turn);
+			return;
+		}
+		return;
+	}
+	for (int32 I=1; I<Move.Hits.Num(); ++I)
+	{
+		const auto& Last = Move.Hits[I-1];
+		if (Last.Cut != EGhostCutRole::Accent) continue;
+		const float Begin = Last.End+1.f;
+		const float Lock = FMath::Min(Begin+12.f,Move.Hits[I].Start-12.f);
+		if (Lock <= Begin || Frame <= Begin || LastMotionFrame >= Lock) continue;
+		if (Step.Group != I)
+		{
+			Step = {};
+			Step.Group = I;
+			const FVector Toward = Player.GetActorLocation()-GetActorLocation();
+			const FVector Aim = Toward.GetSafeNormal2D();
+			if (FMath::Abs(Toward.Z) > 108. || Toward.Size2D() > 360. ||
+				Aim.Dot(GetActorForwardVector()) < .42) continue;
+			const bool bTide = I == 2 && (Move.ID == TEXT("Rival.Tide") || Move.ID == TEXT("Rival.TideSlow"));
+			const double Travel = FMath::Clamp(Toward.Size2D()-112.,0.,6.*(Lock-Begin));
+			Step.Translation = Aim*Travel;
+			if (bTide) Step.Translation += FVector::CrossProduct(FVector::UpVector,Aim)*92.;
+			const double Target = (Toward-Step.Translation).Rotation().Yaw;
+			Step.Turn = FMath::Clamp(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw,Target),-46.,46.);
+		}
+		const double Progress = FMath::SmoothStep(Begin,Lock,Frame);
+		const double Delta = Progress-Step.Progress;
+		Step.Progress = Progress;
+		if (!Step.Translation.IsNearlyZero() && !UGhostApproachComponent::SafeStep(*this,Step.Translation*Delta,true))
+		{
+			Step.Translation = FVector::ZeroVector;
+			Step.Turn = 0.;
+		}
+		SetActorRotation(FRotator(0.,GetActorRotation().Yaw+Delta*Step.Turn,0.));
+		return;
+	}
+}
+
+void AGhostRivalCharacter::AdvanceFinisher(const FGhostMoveDefinition& Move,const ACharacter& Player,float Frame)
+{
+	if (Move.Hits.IsEmpty()) return;
+	const bool bRush = Move.ID == TEXT("Rival.Tempest");
+	const float Release = Move.Hits.Last().End+1.f;
+	if (Frame < Release + (bRush ? 8.f : 3.f)) return;
+	const FVector Toward = Player.GetActorLocation()-GetActorLocation();
+	const FVector Aim = Toward.GetSafeNormal2D();
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostRivalEnding),false,this);
+	Query.AddIgnoredActor(&Player);
+	if (FMath::Abs(Toward.Z)>145. || Aim.Dot(GetActorForwardVector()) < .18 ||
+		GetWorld()->LineTraceTestByChannel(GetActorLocation(),Player.GetActorLocation(),ECC_Visibility,Query))
+	{
+		Ending = NAME_None;
+		return;
+	}
+	if (bRush)
+	{
+		// Close only during the visible run, before committing the dash.
+		const double Travel = FMath::Clamp(Toward.Size2D()-428.,0.,14.*FMath::Max(0.f,Frame-LastMotionFrame));
+		if (Travel > 0.)
+		{
+			if (!UGhostApproachComponent::SafeStep(*this,Aim*Travel,true)) Ending = NAME_None;
+			return;
+		}
+		// The rush takes another 32 frames to reach its first contact. Wait
+		// for every outbound wave to pass before starting those frames.
+		for (TActorIterator<AGhostCombatProjectile> It(GetWorld()); It; ++It)
+			if (It->GetOwner()==this && It->IsSwordWave() && It->IsEnemyBoltInFlight() &&
+				It->TimeUntilPassed(Player)>0.f) return;
+	}
+	const FName Next = Ending;
+	Ending = NAME_None;
+	const double Turn = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw,Aim.Rotation().Yaw);
+	SetActorRotation(FRotator(0.,GetActorRotation().Yaw+FMath::Clamp(Turn,-30.,30.),0.));
+	if (Combat->TryStartMove(Next)) WindupTurnRate = 0.f;
 }
 
 void AGhostRivalCharacter::Footwork()
@@ -143,6 +347,9 @@ void AGhostRivalCharacter::Footwork()
 	if (Combat->IsChasingMiss()) return;
 	const FName Move = Combat->CurrentMove();
 	const float Frame = Combat->GetFrame();
+	const auto* Settings = GhostQuick::Active(GetWorld());
+	if (!Combat->CanFollowUp() || (Settings && Settings->Behavior == EGhostBehavior::Defense))
+		Riposte = NAME_None;
 	if (Move == TEXT("Rival.Guard") && !IsPassive() && Combat->CanFollowUp() && !Riposte.IsNone() && Frame >= RiposteFrame)
 	{
 		const FName Next = Riposte;
@@ -154,6 +361,29 @@ void AGhostRivalCharacter::Footwork()
 		// The follow-up is a new attack and travels on the already committed line.
 		const FName Next(TEXT("Rival.Follow"));
 		if (Combat->TryStartMove(Next)) AttackStarted(Next);
+		return;
+	}
+	const auto* Current = Combat->CurrentSet() ? Combat->CurrentSet()->Find(Move) : nullptr;
+	if (Current && (!EscapeTravel.IsNearlyZero() || !Ending.IsNone() ||
+		(!Current->Hits.IsEmpty() && (Current->Hits[0].IsFlurryCut() || Current->Hits[0].IsSwordWave()))))
+	{
+		// These are authored parts of the move, including a manually started
+		// string on a passive practice target. Only an escape is discretionary.
+		if (!Combat->CanFollowUp() || (IsPassive() && !EscapeTravel.IsNearlyZero())) return;
+		const auto* Hero = UGameplayStatics::GetPlayerCharacter(this,0);
+		const auto* HP = Hero ? Hero->FindComponentByClass<UGhostHealthComponent>() : nullptr;
+		if (!HP || HP->IsDead() || UGhostExecutionComponent::Protected(Hero))
+		{
+			Reply = Ending = NAME_None;
+			return;
+		}
+		if (!EscapeTravel.IsNearlyZero()) AdvanceEscape(*Hero, Frame);
+		else
+		{
+			AdvanceString(*Current,*Hero,Frame);
+			if (!Ending.IsNone()) AdvanceFinisher(*Current,*Hero,Frame);
+		}
+		if (Combat->CurrentMove() == Move) LastMotionFrame = Frame;
 		return;
 	}
 	const bool bFeint = Move == TEXT("Rival.Feint");
@@ -187,7 +417,10 @@ void AGhostRivalCharacter::Tick(float DeltaSeconds)
 	{
 		const double Now = GetWorld()->GetTimeSeconds();
 		const auto* Player = UGameplayStatics::GetPlayerPawn(this,0);
+		// Reacquire between guards. Without this turn a boxer circling behind
+		// a continuously guarding rival would leave him facing away forever.
 		if (Now >= PracticeGuardReady && Player && !UGhostExecutionComponent::Protected(Player)
+			&& GetActorForwardVector().Dot((Player->GetActorLocation()-GetActorLocation()).GetSafeNormal2D()) > .94
 			&& Combat->TryStartMove(TEXT("Rival.Guard")))
 		{
 			PracticeGuardReady = Now + 2. / S->GuardWeight();
@@ -251,6 +484,10 @@ void AGhostRivalCharacter::UpdateGait()
 void AGhostRivalCharacter::ResetAI()
 {
 	Brain.Reset();
+	Step = {};
+	Reply = Ending = NAME_None;
+	EscapeTravel = FVector::ZeroVector;
+	LastMotionFrame = 0.f;
 	PracticeGuardReady = 0.;
 	bCloseStep = false;
 	WalkSector = 0;
