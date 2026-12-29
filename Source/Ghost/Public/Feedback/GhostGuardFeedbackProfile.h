@@ -5,6 +5,7 @@
 #include "GhostGuardFeedbackProfile.generated.h"
 
 struct FGhostHitWindow;
+enum class EGhostCutRole : uint8;
 class UGhostMoveSetDataAsset;
 
 enum class EGhostGuardOutcome : uint8 { None, Block, Break, Parry, Lethal };
@@ -53,6 +54,8 @@ struct GHOST_API FGhostGuardResult
 	EGhostGuardStyle Style = EGhostGuardStyle::Katana;
 	FVector PushDirection = FVector::ZeroVector;
 	bool bLeft = false, bShatter = false;
+	EGhostCutRole Cut{};
+	bool bIntermediate = false;
 	float PostureBefore = 0.f, PostureAfter = 0.f;
 	FGhostGuardTuning Tuning;
 	bool IsHeavy() const { return Force == EGhostGuardForce::Heavy || Force == EGhostGuardForce::Massive || Force == EGhostGuardForce::Rush; }

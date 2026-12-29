@@ -31,6 +31,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category=Feedback) TObjectPtr<UGhostClashProfile> Profile;
 	FGhostClashRippleEvent OnRipple;
 	double LastParryTime() const { return LastParry; }
+	EGhostCutRole LastParryRole() const { return ParryRole; }
 	double LastBreakTime() const { return LastBreak; }
 	void Assist(const FGhostHitContext& Contact);
 	void Deflect(const FGhostHitContext& Contact, EGhostGuardStyle Style, bool bHeavy, float Side);
@@ -56,6 +57,7 @@ private:
 	TWeakObjectPtr<UGhostGuardComponent> Guard;
 	double LastBlockSound = -1., LastParry = -1., LastBreak = -1.;
 	double LastDeflect = -1.;
+	EGhostCutRole ParryRole{};
 	void GuardImpact(const FGhostGuardResult& Result);
 	void EmitSparks(const FGhostHitContext& Contact, EGhostGuardStyle Style, bool bHeavy, int32 Count,
 		const FGhostGuardResult* Defense = nullptr);

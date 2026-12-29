@@ -173,7 +173,7 @@ void UGhostCombatCameraModifier::GuardImpact(const FGhostGuardResult& Result)
 {
 	if (!Hero.IsValid() || !IsValid(CameraOwner) || UGhostExecutionComponent::Occupied(Hero.Get())) return;
 	if (Result.Outcome == EGhostGuardOutcome::None || Result.Outcome == EGhostGuardOutcome::Lethal) return;
-	const bool bParry = Result.Outcome == EGhostGuardOutcome::Parry;
+	const bool bParry = Result.Outcome == EGhostGuardOutcome::Parry && !Result.bIntermediate;
 	const bool bBroken = Result.Outcome == EGhostGuardOutcome::Break;
 	const bool bHeavy = Result.IsHeavy();
 	const auto& Cue = Result.Tuning;

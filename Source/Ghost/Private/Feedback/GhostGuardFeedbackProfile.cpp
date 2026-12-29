@@ -37,7 +37,11 @@ void UGhostGuardFeedbackProfile::Configure(FGhostGuardResult& Result, const FGho
 	using S = EGhostGuardStyle;
 	const auto& C = Result.Contact;
 	const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
-	if (const auto* Force = MoveOverrides.Find(C.MoveID)) Result.Force = *Force;
+	Result.Cut = Hit.Cut;
+	Result.bIntermediate = Hit.IsFlurryCut() && !Result.bShatter && Result.Outcome != EGhostGuardOutcome::Break;
+	if (Hit.IsDecisive() || Hit.Cut == EGhostCutRole::HeavyWave || Result.bShatter) Result.Force = F::Heavy;
+	else if (Hit.IsSwordWave()) Result.Force = F::Projectile;
+	else if (const auto* Force = MoveOverrides.Find(C.MoveID)) Result.Force = *Force;
 	else if (Hit.GuardCostOverride >= 0.f) Result.Force = Hit.bMeleeFinisher ? F::Heavy : F::Rapid;
 	else if (Hit.Shape == EGhostHitShape::Shot || Hit.Shape == EGhostHitShape::Spell) Result.Force = F::Projectile;
 	else if (Cue.bRapid && !Cue.bHeavy) Result.Force = F::Rapid;
@@ -65,4 +69,17 @@ void UGhostGuardFeedbackProfile::Configure(FGhostGuardResult& Result, const FGho
 	else if (Result.Outcome == EGhostGuardOutcome::Break) Result.Tuning = Break;
 	else if (const auto* Tuning = Blocks.Find(Result.Force)) Result.Tuning = *Tuning;
 	else Result.Tuning = GetDefault<UGhostGuardFeedbackProfile>()->Blocks.FindChecked(Result.Force);
+	if (Result.bIntermediate)
+	{
+		const bool bParry = Result.Outcome == EGhostGuardOutcome::Parry;
+		Result.Tuning = {{bParry ? 3.f : 5.f,.036f,.071f,.105f},.085f,bParry ? -1.25f : .45f,
+			bParry ? 4.f : -2.f, .5f,.23f,bParry ? 14 : 7,.78f,.32f};
+	}
+	else if (Hit.IsDecisive() && Result.Outcome == EGhostGuardOutcome::Parry)
+	{
+		Result.Tuning.Seconds = .4f;
+		Result.Tuning.Sparks = 52;
+		Result.Tuning.FOV = -11.f;
+		Result.Tuning.Shake = 1.08f;
+	}
 }

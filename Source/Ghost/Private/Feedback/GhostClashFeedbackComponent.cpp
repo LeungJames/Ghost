@@ -191,6 +191,14 @@ void UGhostClashFeedbackComponent::GuardImpact(const FGhostGuardResult& Result)
 	{
 		CueAt = -1.;
 		LastParry = Now;
+		ParryRole = Result.bShatter ? EGhostCutRole::Normal : Result.Cut;
+		if (Result.bIntermediate)
+		{
+			Play(Profile->Metal,P,.41f,Result.bLeft ? 1.21f : 1.35f);
+			Rumble(.32f,.042f,false,Result.bLeft ? -1.f : 1.f);
+			EmitSparks(Contact,Result.Style,false,Result.Tuning.Sparks,&Result);
+			return;
+		}
 		if (GhostFeedback::Ground())
 			OnRipple.Broadcast(Hero->GetActorLocation(),Profile->RippleRadius,Profile->RippleSeconds);
 	}

@@ -219,13 +219,28 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	FVector Point)
 {
 	ResetDirection();
-	// A successful parry ends the held stance. The pose below replaces it for the hit stop.
-	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Suspend();
 	const FGhostHitWindow Incoming = Enemy.Active->Hits[Contact.HitIndex];
 	const bool bBlue = Incoming.Threat == EGhostThreatType::Blue;
 	const auto Settings = CurrentSet()->PerfectClash;
 	GuardPressedAt = -1.;
 	Enemy.Trace->MarkResolved(Contact.HitIndex, Character);
+	bool bGuardBroken = false;
+	if (Incoming.IsFlurryCut())
+	{
+		// Spend this edge, not the held stance. Only a real posture break
+		// upgrades an intermediate contact into a full counter opportunity.
+		auto* Stance = Enemy.Character->FindComponentByClass<UGhostGuardComponent>();
+		const FVector Away = Enemy.Character->GetActorLocation()-Character->GetActorLocation();
+		bGuardBroken = Stance && Stance->Strain(Incoming.Cut == EGhostCutRole::Rapid ? 4.f : 7.f,Away.GetSafeNormal2D());
+		if (!bGuardBroken)
+		{
+			Enemy.Freeze(UGhostCombatTime::Parry(*this,Incoming.Cut,false));
+			if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
+				Guard->Parry(Contact,Incoming,(Point-Character->GetActorLocation()).Dot(Character->GetActorRightVector())<0.,false);
+			return;
+		}
+	}
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Suspend();
 	FinishMove(false);
 	Pending = {};
 	bShootDown = bChase = bHeavyDown = false;
@@ -236,10 +251,9 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	CounterTarget = Enemy.Character;
 	CounterReset = Enemy.ResetSerial;
 	const bool bHadArmor = Enemy.Poise && !Enemy.Poise->IsBroken();
-	bool bGuardBroken = false;
 	if (auto* Rival = Cast<AGhostRivalCharacter>(Enemy.Character.Get()))
 	{
-		bGuardBroken = Rival->Deflected(Enemy.Active->ID, Contact.HitIndex, *Character);
+		if (!bGuardBroken) bGuardBroken = Rival->Deflected(Enemy.Active->ID, Contact.HitIndex, *Character);
 		if (bGuardBroken) GrantBreakLink(Rival);
 	}
 	else if (bBlue) Enemy.DefeatThreat();

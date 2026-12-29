@@ -927,7 +927,16 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		OnReceivedHit.Broadcast(Attacker,DamageTaken);
 		return true;
 	}
-	if ((Poise && !UsesMeleePoise()) || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger ||
+	// Only the moving edge and the interval inside a pair resist light hits.
+	// A new group has its own exposed wind-up, even on the nine-cut sequence.
+	const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
+	const bool bLight = !Cue.bHeavy && !Cue.bCharged && !Cue.bSlam && !Cue.bCounter &&
+		Hit.LaunchSpeed <= 0.f && Hit.Reaction.Type != EGhostReactionType::Heavy && Hit.Damage < 28.f;
+	const bool bInBurst = Active && bLight && Active->Hits.ContainsByPredicate([this](const FGhostHitWindow& Cut)
+	{
+		return Cut.IsFlurryCut() && Frame >= Cut.Start-2 && Frame < Cut.End+1+(Cut.Cut == EGhostCutRole::Rapid ? 7 : 0);
+	});
+	if (bInBurst || (Poise && !UsesMeleePoise()) || Hit.Shape == EGhostHitShape::Shot || Hit.bLowStagger ||
 		(Active && FGhostThreat::IsSpecialAttack(Character)))
 	{
 		if (!UsesMeleePoise()) ApplyPoise(Hit);
@@ -940,7 +949,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		InterruptMove();
 		StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
 		ResolveReaction(Attacker, Hit, Contact, Previous);
-		bFastPunchReaction = Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher;
+		bFastPunchReaction = Hit.IsFlurryCut() || (Hit.Cut == EGhostCutRole::Normal && Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher);
 	}
 	OnReceivedHit.Broadcast(Attacker, DamageTaken);
 	Freeze(Hit.HitStop);
@@ -1033,6 +1042,11 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	auto& Cue = Resolved.Cue;
 	if (Hit.Presentation) Cue = Hit.Presentation->Cue;
 	else Cue.Stop = Hit.HitStop;
+	if (Hit.Cut != EGhostCutRole::Normal)
+	{
+		Cue.Stop = Hit.HitStop;
+		Cue.bRapid = Hit.IsFlurryCut();
+	}
 	if (Hit.Ignition>0)
 	{
 		Cue.Weapon = EGhostWeaponFeel::Ember;
