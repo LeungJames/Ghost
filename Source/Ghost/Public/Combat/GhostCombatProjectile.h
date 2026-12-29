@@ -21,8 +21,14 @@ public:
 	static void Clear(UWorld& World, AActor* Owner = nullptr);
 	virtual void Tick(float Delta) override;
 	float TimeToContact(const ACharacter& Hero) const;
+	float TimeUntilPassed(const ACharacter& Hero) const;
+	static bool EvadeWaves(UGhostCombatComponent& Hero, float Seconds);
+	bool IsSwordWave() const { return Hit.Shape == EGhostHitShape::Wave; }
+	int32 HitIndex() const { return Window; }
+	uint32 CastId() const { return Serial; }
+	FVector Incoming() const { return Velocity.GetSafeNormal(); }
 	bool WouldBlast(const ACharacter& Defender) const;
-	bool IsEnemyBoltInFlight() const { return !bPlayer && State == EState::Flying; }
+	bool IsEnemyBoltInFlight() const { return !bPlayer && State == EState::Flying && !bEvaded; }
 	FVector WarningCenter() const { return Center; }
 
 private:
@@ -47,6 +53,9 @@ private:
 	FName ID;
 	int32 Window = 0;
 	bool bPlayer = false, bFirst = true, bReflected = false, bImpactPending = false;
+	bool bEvaded = false;
+	float ReturnStrain = 0.f;
+	FLinearColor ReturnTint = FLinearColor::White;
 	float Age = 0.f, Duration = 0.f, Radius = 0.f;
 	static AGhostCombatProjectile* Create(UGhostCombatComponent& Owner, int32 Index);
 	bool LineClear(FVector A, FVector B, const AActor* Ignore) const;
@@ -55,6 +64,11 @@ private:
 	void ResolveImpact(ACharacter* Other, FVector Point, float Fraction);
 	void Area();
 	void Fly(float Delta);
+	bool SweepFlight(FVector End, FHitResult& First) const;
+	void LaunchWave();
+	void FinishWave(ACharacter* Other, FVector Point, float Fraction);
+	void ReflectWave(UGhostCombatComponent& Hero, FVector Point, bool bAssist);
+	void DrawWave() const;
 	void Draw() const;
 	void Burst() const;
 };

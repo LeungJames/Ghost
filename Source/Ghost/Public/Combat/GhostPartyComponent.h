@@ -33,7 +33,8 @@ public:
 	UFUNCTION(BlueprintCallable) void ResetParty();
 	void ModifyCamera(FMinimalViewInfo& View) const;
 	/** Called by melee or bolt collision resolution, with the actual fraction of this frame. */
-	bool TryAssist(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, bool bProjectile, float ContactTime);
+	bool TryAssist(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact, bool bProjectile, float ContactTime,
+		bool bSwordWave = false);
 
 protected:
 	virtual void BeginPlay() override;

@@ -141,7 +141,7 @@ float UGhostPartyComponent::PredictArrival() const
 }
 
 bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact,
-	bool bProjectile, float ContactTime)
+	bool bProjectile, float ContactTime, bool bSwordWave)
 {
 	if (bChanging || SwitchedAt < 0. || AssistedAt >= SwitchedAt || !Profile || !Combat || Combat->IsStunned() ||
 		!Hero->IsPlayerControlled() || Contact.Victim != Hero || !IsValid(Enemy.Character) ||
@@ -198,6 +198,17 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 	if (!bProjectile) UGhostCombatRecorder::Resolve(Enemy,Enemy.AttackSerial,Contact.HitIndex,ContactTime,EGhostRead::Assist);
 	AssistedAt = Now;
 	ReadyAt = SwitchedAt + Profile->AssistCooldown;
+	if (bSwordWave)
+	{
+		// The returning edge *is* the ranged assist. Keep the entrance pose but
+		// never spawn a second remote attack or stagger the caster on reflection.
+		Combat->Playing.Hits.Reset();
+		Combat->Playing.bUninterruptible = false;
+		Combat->Playing.GuardCancel = EGhostGuardCancel::Immediate;
+		Combat->Playing.DodgeFrom = Combat->Playing.StartFrame;
+		if (auto* Warning = Combat->Telegraph.Get()) Warning->Destroy();
+		Combat->Telegraph.Reset();
+	}
 	if (!bProjectile) Enemy.Trace->MarkResolved(Contact.HitIndex, Hero);
 	if (bMage && GhostAssist::StepsBack(ID))
 		StartRetreat(-Toward, float(Offset.Size2D()));
@@ -206,22 +217,22 @@ bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostH
 		const double Gap = Offset.Size2D() - Hero->GetSimpleCollisionRadius() - Enemy.Character->GetSimpleCollisionRadius();
 		Combat->Dash(Toward, FMath::Clamp(float(Gap) - 14.f, 0.f, Row->Approach), .11f, nullptr);
 	}
-	if (bBlue)
+	if (!bSwordWave && bBlue)
 		Enemy.DefeatThreat();
-	else if (Enemy.Poise)
+	else if (!bSwordWave && Enemy.Poise)
 	{
 		FGhostHitWindow Cost;
 		Cost.PoiseDamage = Profile->PoiseDamage;
 		Enemy.ApplyPoise(Cost);
 	}
-	else
+	else if (!bSwordWave)
 	{
 		Enemy.InterruptMove();
 		Enemy.Movement->StopMovementImmediately();
 		Enemy.StunRemaining = FMath::Max(Enemy.StunRemaining, Profile->Stun);
 	}
 	if (Combat->ResetSerial != Serial || Enemy.ResetSerial != EnemySerial) return true;
-	Enemy.Freeze(Profile->HitStop);
+	if (!bSwordWave) Enemy.Freeze(Profile->HitStop);
 	Combat->Freeze(Profile->HitStop);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>())
 		Time->Assist(*Combat, Enemy.Poise && Enemy.Poise->IsBroken());

@@ -198,7 +198,7 @@ bool UGhostCombatComponent::EvadeIncomingAttacks(const FGhostPerfectDodgeSetting
 	if (!Character->IsPlayerControlled() || Settings.WindowSeconds <= 0.f) return false;
 
 	// Query live moves only on dodge start. A cancelled montage can never leave a stale threat.
-	bool bEvaded = false;
+	bool bEvaded = AGhostCombatProjectile::EvadeWaves(*this,Settings.WindowSeconds);
 	for (TActorIterator<AGhostEnemyCharacter> It(GetWorld()); It; ++It)
 	{
 		auto* Source = It->Combat.Get();
@@ -949,7 +949,8 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		InterruptMove();
 		StunRemaining = FMath::Max(StunRemaining, Hit.Stun);
 		ResolveReaction(Attacker, Hit, Contact, Previous);
-		bFastPunchReaction = Hit.IsFlurryCut() || (Hit.Cut == EGhostCutRole::Normal && Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher);
+		bFastPunchReaction = Hit.IsFlurryCut() || Hit.IsSwordWave() ||
+			(Hit.Cut == EGhostCutRole::Normal && Hit.GuardCostOverride >= 0.f && !Hit.bMeleeFinisher);
 	}
 	OnReceivedHit.Broadcast(Attacker, DamageTaken);
 	Freeze(Hit.HitStop);
@@ -1032,6 +1033,8 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	const bool bArmored = Victim->HasAttackArmor();
 	FGhostResolvedHit Resolved;
 	Resolved.Contact = Contact;
+	Resolved.bRanged = Hit.Shape == EGhostHitShape::Shot || Hit.Shape == EGhostHitShape::Wave ||
+		(Hit.Shape == EGhostHitShape::Spell && Hit.Spell == EGhostSpell::Bolt);
 	Resolved.Profile = Hit.Presentation;
 	Resolved.Ignition = Hit.Ignition;
 	Resolved.AttackSerial = CastSerial ? CastSerial : AttackSerial;
@@ -1191,6 +1194,13 @@ void UGhostCombatComponent::TickMove(float Delta)
 	{
 		const auto& Hit = M.Hits[I];
 		if (Frame < Hit.Start || CastWindows.Contains(I)) continue;
+		if (Hit.IsSwordWave())
+		{
+			CastWindows.Add(I);
+			AGhostCombatProjectile::Release(*this,I);
+			if (!Active || IsFrozen()) return;
+			continue;
+		}
 		if (Hit.Shape == EGhostHitShape::Wave && BladeHeat)
 		{
 			CastWindows.Add(I);

@@ -116,7 +116,8 @@ bool UGhostHitDetectionComponent::WouldHit(const UGhostMoveSetDataAsset& Set, co
 	}
 
 	const auto& Hit = Move.Hits[HitIndex];
-	if (Hit.Shape == EGhostHitShape::OrbitBlade || Hit.Shape == EGhostHitShape::Shot || Hit.Shape == EGhostHitShape::Spell) return false;
+	if (Hit.Shape == EGhostHitShape::OrbitBlade || Hit.Shape == EGhostHitShape::Shot ||
+		Hit.Shape == EGhostHitShape::Spell || Hit.Shape == EGhostHitShape::Wave) return false;
 	const float FPS = Move.FPS();
 	if (FPS <= 0.f || Hit.Radius <= 0.f || Hit.Start < Move.StartFrame || Hit.Start > Hit.End
 		|| Hit.End > Move.EndFrame || Hit.End >= Move.Animation->GetNumberOfSampledKeys()) return false;

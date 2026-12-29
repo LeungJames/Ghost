@@ -30,6 +30,9 @@ struct GHOST_API FGhostExchange
 	float ActiveBeginMs = 0.f, PlayerBeginMs = 0.f, PlayerActiveMs = 0.f;
 	bool bHasEdge = false;
 	bool bAcceptLatePress = false, bProjectile = false;
+	uint32 Serial = 0;
+	bool bWave = false, bReturnResolved = false;
+	float ReturnedStrain = 0.f;
 	FName Response;
 };
 struct FGhostPracticeInput
@@ -52,14 +55,17 @@ public:
 	const TArray<FGhostExchange>& Recent() const { return Exchanges; }
 	const TArray<FGhostPracticeInput>& Inputs() const { return Edges; }
 	FGhostExchangeEvent OnExchange;
+	FGhostExchangeEvent OnWaveReturn;
 	void Edge(FName Key, bool bEligible=true, bool bHeld=false, float Cooldown=0.f, bool bWaiting=false);
 	void ResetInputs();
 	static void BeginAttack(UGhostCombatComponent& Enemy);
 	static void EndAttack(UGhostCombatComponent& Enemy);
 	static void Contact(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
-		bool bApplied,const FGhostGuardResult& Guard);
+		bool bApplied,const FGhostGuardResult& Guard,FVector Velocity=FVector::ZeroVector);
 	static void Resolve(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Fraction,
-		EGhostRead Outcome,float ForecastSeconds=0.f,float DodgeLimit=0.f,float PostureSpent=0.f);
+		EGhostRead Outcome,float ForecastSeconds=0.f,float DodgeLimit=0.f,float PostureSpent=0.f,
+		FVector Velocity=FVector::ZeroVector);
+	static void WaveReturned(UGhostCombatComponent& Enemy,uint32 Serial,int32 Window,float Strain);
 protected:
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
 private:
@@ -80,5 +86,6 @@ private:
 	static UGhostCombatRecorder* Find(UGhostCombatComponent& Enemy);
 	void Publish(const FGhostExchange& Exchange);
 	void FinishEvades(FAttack& Attack, bool bForce);
-	void Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit,float PostureSpent);
+	void Record(FAttack& Attack,int32 Window,float Fraction,EGhostRead Outcome,float ForecastSeconds,float DodgeLimit,float PostureSpent,
+		FVector Velocity=FVector::ZeroVector);
 };

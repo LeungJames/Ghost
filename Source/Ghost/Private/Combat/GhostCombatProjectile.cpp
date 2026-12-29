@@ -74,6 +74,7 @@ AGhostCombatProjectile* AGhostCombatProjectile::Create(UGhostCombatComponent& Ow
 	P->ID = M.ID;
 	P->Window = Index;
 	if (M.Hits.IsValidIndex(Index)) P->Hit = M.Hits[Index];
+	if (P->IsSwordWave()) return P;
 	P->Radius = P->Hit.BlastRadius;
 	P->Origin = GhostSpell::Emitter(*Source, *Owner.ActiveSet, P->Hit);
 	P->Center = GhostSpell::Alive(P->Target.Get()) ? GhostSpell::Aim(*P->Target)
@@ -104,6 +105,11 @@ void AGhostCombatProjectile::Release(UGhostCombatComponent& Owner, int32 Index)
 {
 	auto* P = Create(Owner,Index);
 	if (!P) return;
+	if (P->IsSwordWave())
+	{
+		P->LaunchWave();
+		return;
+	}
 	auto* Source = Owner.Character.Get();
 	if (auto* Warning = Owner.Telegraph.Get())
 	{
@@ -284,7 +290,15 @@ void AGhostCombatProjectile::Area()
 
 float AGhostCombatProjectile::TimeToContact(const ACharacter& Hero) const
 {
-	if (State != EState::Flying || bPlayer || !Hit.bCanBeClashed) return BIG_NUMBER;
+	if (!IsEnemyBoltInFlight() || !Hit.bCanBeClashed || bImpactPending) return BIG_NUMBER;
+	if (IsSwordWave())
+	{
+		const float Remaining = Duration - Age;
+		FHitResult First;
+		if (Remaining > 0.f && SweepFlight(Center + Velocity * Remaining, First) && First.GetActor() == &Hero)
+			return First.Time * Remaining;
+		return BIG_NUMBER;
+	}
 	const FVector Aim = GhostSpell::Aim(Hero);
 	const float Speed = float(Velocity.Size());
 	if (Speed <= 1.f) return BIG_NUMBER;
@@ -295,18 +309,36 @@ float AGhostCombatProjectile::TimeToContact(const ACharacter& Hero) const
 	return FMath::Max(0.f, (Distance - RadiusSum) / Speed);
 }
 
+bool AGhostCombatProjectile::SweepFlight(FVector End, FHitResult& First) const
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostMagicBolt),false,GetOwner());
+	if (bEvaded && Target.IsValid()) Params.AddIgnoredActor(Target.Get());
+	FHitResult Body, Block;
+	// The prediction and flight use exactly the same volume and obstruction order.
+	const auto Shape = IsSwordWave() ? FCollisionShape::MakeBox(FVector(8., Hit.Radius, 17.))
+		: FCollisionShape::MakeSphere(FMath::Max(1.f,Hit.Radius));
+	const FQuat Facing = IsSwordWave() ? Velocity.Rotation().Quaternion() : FQuat::Identity;
+	const bool bWall = GetWorld()->SweepSingleByChannel(Block,Center,End,Facing,ECC_Visibility,Shape,Params);
+	const bool bBody = GetWorld()->SweepSingleByObjectType(Body,Center,End,Facing,
+		FCollisionObjectQueryParams(ECC_Pawn),Shape,Params);
+	if (!bWall && !bBody) return false;
+	First = bBody && (!bWall || Body.Time <= Block.Time) ? Body : Block;
+	return true;
+}
+
 void AGhostCombatProjectile::Fly(float Delta)
 {
-	const FVector Next = Center + Velocity*Delta;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(GhostMagicBolt),false,GetOwner());
-	FHitResult Body, Block;
-	const auto Sphere = FCollisionShape::MakeSphere(FMath::Max(1.f,Hit.Radius));
-	const bool bWall = GetWorld()->SweepSingleByChannel(Block,Center,Next,FQuat::Identity,ECC_Visibility,Sphere,Params);
-	const bool bBody = GetWorld()->SweepSingleByObjectType(Body,Center,Next,FQuat::Identity,
-		FCollisionObjectQueryParams(ECC_Pawn),Sphere,Params);
+	const float Travel = IsSwordWave() ? FMath::Clamp(Duration-Age+Delta,0.f,Delta) : Delta;
+	const FVector Next = Center + Velocity*Travel;
+	FHitResult First;
 	Last = Center;
-	if (!bWall && !bBody) { Center = Next; return; }
-	const auto& First = bBody && (!bWall || Body.Time <= Block.Time) ? Body : Block;
+	if (!SweepFlight(Next,First))
+	{
+		Center = Next;
+		if (Age >= Duration) ResolveImpact(nullptr, Center, 1.f);
+		return;
+	}
+	if (Delta > 0.f) First.Time *= Travel / Delta;
 	Center = First.Location;
 	auto* Other = Cast<ACharacter>(First.GetActor());
 	if (Other && bPlayer != Other->IsA<AGhostCharacter>())
@@ -327,6 +359,11 @@ void AGhostCombatProjectile::Fly(float Delta)
 void AGhostCombatProjectile::ResolveImpact(ACharacter* Other, FVector Point, float Fraction)
 {
 	bImpactPending = false;
+	if (IsSwordWave())
+	{
+		FinishWave(Other, Point, Fraction);
+		return;
+	}
 	if (Other) Strike(Other,Point,Fraction);
 	if (!IsValid(this)) return;
 	if (bReflected) { bReflected = false; return; }
@@ -343,7 +380,12 @@ void AGhostCombatProjectile::ResolveImpact(ACharacter* Other, FVector Point, flo
 void AGhostCombatProjectile::Tick(float Delta)
 {
 	Super::Tick(Delta);
-	if (!Caster.IsValid() || !IsValid(GetOwner())) { Destroy(); return; }
+	if (!Caster.IsValid() || !IsValid(GetOwner()) || (IsSwordWave() &&
+		(!GhostSpell::Alive(Caster->Character) || !GhostSpell::Alive(Cast<ACharacter>(GetOwner())))))
+	{
+		Destroy();
+		return;
+	}
 	if (bImpactPending) return;
 	Age += Delta;
 	if (State == EState::Charging)
@@ -351,7 +393,7 @@ void AGhostCombatProjectile::Tick(float Delta)
 		if (!Caster->Active || Caster->AttackSerial != Serial) { Destroy(); return; }
 		Origin = GhostSpell::Emitter(*Caster->Character, *Caster->ActiveSet, Hit);
 	}
-	else if (Age >= Duration)
+	else if (Age >= Duration && !IsSwordWave())
 	{
 		if (!bPlayer && State==EState::Flying && Contacts.IsEmpty())
 			UGhostCombatRecorder::Resolve(*Caster,Serial,Window,1.f,EGhostRead::Miss);
@@ -375,7 +417,11 @@ void AGhostCombatProjectile::Tick(float Delta)
 			Entry.Remaining -= Step;
 		}
 	}
-	if (!IsActorBeingDestroyed() && FApp::CanEverRender()) Draw();
+	if (!IsActorBeingDestroyed() && FApp::CanEverRender())
+	{
+		if (IsSwordWave()) DrawWave();
+		else Draw();
+	}
 }
 
 void AGhostCombatProjectile::Burst() const
@@ -388,5 +434,9 @@ void AGhostCombatProjectile::Burst() const
 void AGhostCombatProjectile::Clear(UWorld& World, AActor* Owner)
 {
 	for (TActorIterator<AGhostCombatProjectile> It(&World); It; ++It)
-		if (Owner ? It->GetOwner() == Owner : !It->bPlayer) It->Destroy();
+	{
+		// A reflected sword wave belongs to both combatants for reset purposes.
+		const bool bCaster = It->IsSwordWave() && It->Caster.IsValid() && It->Caster->GetOwner() == Owner;
+		if (Owner ? (It->GetOwner() == Owner || bCaster) : (!It->bPlayer || It->IsSwordWave())) It->Destroy();
+	}
 }
