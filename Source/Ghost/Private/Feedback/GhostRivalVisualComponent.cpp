@@ -68,7 +68,6 @@ void UGhostRivalVisualComponent::BeginPlay()
 	Rival->Combat->OnResolvedHit.AddUObject(this,&UGhostRivalVisualComponent::Resolved);
 	if (Guard)
 	{
-		Guard->OnBlocked.AddUObject(this,&UGhostRivalVisualComponent::Blocked);
 		Guard->OnBroken.AddUObject(this,&UGhostRivalVisualComponent::Broken);
 	}
 	if (!FApp::CanEverRender() || GetNetMode()==NM_DedicatedServer) return;
@@ -109,7 +108,6 @@ void UGhostRivalVisualComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (IsValid(Guard))
 	{
-		Guard->OnBlocked.RemoveAll(this);
 		Guard->OnBroken.RemoveAll(this);
 	}
 	if (IsValid(Rival) && IsValid(Rival->Combat))
@@ -180,14 +178,14 @@ void UGhostRivalVisualComponent::Accent(int32 Index, FVector At, float Level, fl
 		FX->Play(Cues[Index],Level*(GhostFeedback::Full() ? 1.f : .65f),Pitch,&At);
 }
 
-void UGhostRivalVisualComponent::Blocked(bool bLeft)
+void UGhostRivalVisualComponent::Blocked(FVector At, bool bHeavy, bool bDirect)
 {
-	const FVector At = Rival->GetActorLocation()+Rival->GetActorForwardVector()*42
-		+ Rival->GetActorRightVector()*(bLeft ? -14 : 14)+FVector::UpVector*36.;
-	Scatter(At,Rival->GetActorRightVector()*(bLeft ? 1. : -1.),.83f);
-	Accent(GhostRivalArt::Clash,At,.66f,bLeft ? .91f : 1.06f);
-	Accent(GhostRivalArt::Ring,At,.28f,1.31f);
-	if (auto* Feedback = GhostRivalArt::Feedback(this)) Feedback->PulseFOV(-1.45f,.135f,.18f);
+	const bool bLeft = (At-Rival->GetActorLocation()).Dot(Rival->GetActorRightVector()) < 0.;
+	Scatter(At,Rival->GetActorRightVector()*(bLeft ? 1. : -1.), bHeavy ? 1.5f : .95f);
+	Accent(GhostRivalArt::Clash,At,bHeavy ? .84f : .66f,bHeavy ? .78f : bLeft ? .97f : 1.06f);
+	Accent(GhostRivalArt::Ring,At,.28f,bHeavy ? 1.03f : 1.31f);
+	if (!bDirect)
+		if (auto* Feedback = GhostRivalArt::Feedback(this)) Feedback->PulseFOV(-1.45f,.135f,.18f);
 }
 
 void UGhostRivalVisualComponent::Broken()

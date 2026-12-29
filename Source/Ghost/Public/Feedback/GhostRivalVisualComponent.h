@@ -26,6 +26,7 @@ public:
 	bool IsDrawing() const { return Opening < 1.8f; }
 	void ExecutionBeat(bool bFinal, bool bMagic, FVector At);
 	void Disarm(bool bHidden);
+	void Blocked(FVector At, bool bHeavy, bool bDirect);
 
 protected:
 	virtual void BeginPlay() override;
@@ -71,7 +72,6 @@ private:
 	void Grip(bool bDraw);
 	void EndOpening();
 	void Accent(int32 Index, FVector At, float Level, float Pitch);
-	void Blocked(bool bLeft);
 	void Broken();
 	void Resolved(const FGhostResolvedHit& Hit);
 	void Scatter(FVector At, FVector Direction, float Size, bool bMagic = false);

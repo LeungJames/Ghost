@@ -24,6 +24,7 @@
 #include "Characters/GhostHordeFighter.h"
 #include "Characters/GhostBossCharacter.h"
 #include "Characters/GhostRivalCharacter.h"
+#include "Feedback/GhostRivalVisualComponent.h"
 #include "AI/GhostHordeDirector.h"
 #include "Training/GhostGymGameMode.h"
 #include "Combat/GhostHealthComponent.h"
@@ -962,6 +963,23 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 	}
 	if (auto* Guard = Other->FindComponentByClass<UGhostGuardComponent>(); Guard && Guard->Block(Contact,Hit,Fraction,GuardResult))
 	{
+		if (auto* Rival = Cast<AGhostRivalCharacter>(Other); Rival && !Guard->IsBroken() && !Victim->Health->IsDead())
+		{
+			const bool bDirect = !CastSerial && !bSecondary &&
+				(Hit.Shape == EGhostHitShape::Fist || Hit.Shape == EGhostHitShape::Blade);
+			const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
+			const bool bHeavy = Cue.bHeavy || Cue.bCharged || Cue.bCounter || Cue.bSlam || Cue.bLaunch || Hit.LaunchSpeed > 0.f;
+			Rival->Visual->Blocked(Contact.ImpactPoint,bHeavy,bDirect);
+			if (bDirect)
+			{
+				Victim->BeginRecoil(Other->GetActorLocation()-Character->GetActorLocation(),bHeavy ? 20.f : 10.f,.14f);
+				const float Stop = bHeavy ? .08f : .05f;
+				Freeze(Stop);
+				Victim->Freeze(Stop);
+				if (auto* Feedback = Character->FindComponentByClass<UGhostCombatFeedbackComponent>())
+					Feedback->StrikeBlocked(Contact,Hit,bHeavy);
+			}
+		}
 		// A stance can break without taking damage. The defender already gets
 		// OnGuardImpact, while the attacker's view needs the distinct break cue.
 		if (Guard->IsBroken())

@@ -21,7 +21,7 @@ class GHOST_API AGhostEnemyCharacter : public ACharacter
 public:
 	AGhostEnemyCharacter();
 	virtual void Tick(float DeltaSeconds) override;
-	bool SampleBoxerStance(FGhostGuardPose& Out) const;
+	virtual bool SampleCombatStance(FGhostGuardPose& Out) const;
 
 	UFUNCTION(BlueprintCallable, Category="Combat|AI")
 	void SetPassive(bool bNewPassive);

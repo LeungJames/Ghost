@@ -1,4 +1,5 @@
 #include "Feedback/GhostCombatFeedbackComponent.h"
+#include "Characters/GhostRivalCharacter.h"
 
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -157,7 +158,8 @@ void UGhostCombatFeedbackComponent::StrikeBlocked(const FGhostHitContext& Contac
 	if (auto* Bones = Hero->FindComponentByClass<UGhostBoneImpactComponent>())
 	{
 		FGhostBoneImpactSettings Pulse;
-		Pulse.RecoilDegrees = bHeavy ? 5.7f : Cue.bRapid ? 3.f : 4.4f;
+		const bool bSword = Contact.Victim && Contact.Victim->IsA<AGhostRivalCharacter>();
+		Pulse.RecoilDegrees = bHeavy ? (bSword ? 8.f : 5.7f) : Cue.bRapid ? 3.f : bSword ? 5.f : 4.4f;
 		Pulse.Duration = bHeavy ? .145f : Cue.bRapid ? .075f : .11f;
 		Pulse.ReboundRatio = .42f;
 		Bones->PlayImpact(Contact, Pulse, true);

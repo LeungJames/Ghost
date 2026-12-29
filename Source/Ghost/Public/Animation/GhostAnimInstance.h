@@ -46,6 +46,7 @@ public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	bool SampleRunCarry(FGhostGuardPose& Out) const;
+	static UAnimSequence* GuardWalk(int32 Sector);
 
 private:
 	/** Guard clips use the same directional keys as the unarmed walk graph. */

@@ -61,6 +61,11 @@ UGhostAnimInstance::UGhostAnimInstance(const FObjectInitializer& ObjectInitializ
 		TEXT("/Game/Katana/Animations/08_Hit/08_Block/AS_Block_Loop_Seq")).Object);
 }
 
+UAnimSequence* UGhostAnimInstance::GuardWalk(int32 Sector)
+{
+	return GetDefault<UGhostAnimInstance>()->GuardClips.FindRef(GroundClip(true, TEXT("Loop"), Sector));
+}
+
 void UGhostAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();

@@ -43,6 +43,8 @@ private:
 	double NextSample = 0., EvadeReady = 0., SpecialReady = 0.;
 	FVector DodgeOrigin = FVector::ZeroVector;
 	FName PreviousAction, LastChoice;
+	double LastExchange = -10.;
+	bool bWasTrading = false;
 	int32 Sequence = 0, RepeatCount = 0;
 	EHint LastRead = EHint::None;
 	float PreviousFrame = 0.f;

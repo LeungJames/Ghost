@@ -1,4 +1,5 @@
 #include "Feedback/GhostClashFeedbackComponent.h"
+#include "Characters/GhostRivalCharacter.h"
 
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -238,14 +239,16 @@ void UGhostClashFeedbackComponent::Deflect(const FGhostHitContext& Contact, EGho
 	if (!Hero || !Profile) return;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
 	// Keep every visible contact, but let simultaneous swings share one thud.
-	EmitSparks(Contact, Style, bHeavy, bHeavy ? 17 : 11);
+	// A sword guard already emits its own silver shards and metal ring.
+	const bool bSword = Contact.Victim && Contact.Victim->IsA<AGhostRivalCharacter>();
+	if (!bSword) EmitSparks(Contact, Style, bHeavy, bHeavy ? 17 : 11);
 	if (Now - LastDeflect < .045) return;
 	const float Gain = .55f + .45f * FMath::SmoothStep(.045f, .15f, float(Now - LastDeflect));
 	LastDeflect = Now;
 	if (GhostFeedback::Audio())
 	{
 		Play(Profile->Thump, Contact.ImpactPoint, Gain * (bHeavy ? .56f : .41f), bHeavy ? .76f : .9f);
-		if (Style != EGhostGuardStyle::Fist)
+		if (!bSword && Style != EGhostGuardStyle::Fist)
 			Play(Profile->Metal, Contact.ImpactPoint, Gain * .18f, Style == EGhostGuardStyle::Axe ? .68f : .84f);
 	}
 	if (Now - LastParry > .115 && Now - LastBreak > .16 && Now - LastBlockSound > .055)

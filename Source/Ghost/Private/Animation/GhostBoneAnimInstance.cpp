@@ -79,7 +79,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			{
 				const auto* Stance = Enemy->FindComponentByClass<UGhostSparringComponent>();
 				bGuarded = Stance && Stance->Sample(Guard);
-				if (!bGuarded) bCarrying = Enemy->SampleBoxerStance(Guard);
+				if (!bGuarded) bCarrying = Enemy->SampleCombatStance(Guard);
 			}
 		Flight.Sample(Cast<ACharacter>(InInstance->GetOwningActor()), GetDeltaSeconds());
 		Limbs.Reset();

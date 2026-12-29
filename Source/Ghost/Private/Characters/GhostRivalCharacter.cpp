@@ -1,6 +1,8 @@
 #include "Characters/GhostRivalCharacter.h"
 
 #include "AI/GhostRivalProfile.h"
+#include "Animation/GhostAnimInstance.h"
+#include "Animation/GhostGuardReactionComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -14,6 +16,7 @@
 #include "Engine/World.h"
 #include "Feedback/GhostRivalVisualComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 AGhostRivalCharacter::AGhostRivalCharacter()
 {
@@ -40,6 +43,8 @@ void AGhostRivalCharacter::OnConstruction(const FTransform& Transform)
 void AGhostRivalCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+	if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
 	Guard->OnBlocked.AddUObject(this,&AGhostRivalCharacter::OnBlock);
 	Combat->OnMoveStarted.AddUniqueDynamic(this,&AGhostRivalCharacter::BeginAction);
 	Combat->OnHit.AddUniqueDynamic(this,&AGhostRivalCharacter::Struck);
@@ -119,6 +124,7 @@ void AGhostRivalCharacter::Struck(AActor*,float Damage)
 
 void AGhostRivalCharacter::Footwork()
 {
+	if (Combat->IsChasingMiss()) return;
 	const FName Move = Combat->CurrentMove();
 	const float Frame = Combat->GetFrame();
 	if (Move == TEXT("Rival.Guard") && !IsPassive() && !Riposte.IsNone() && Frame >= RiposteFrame)
@@ -127,7 +133,7 @@ void AGhostRivalCharacter::Footwork()
 		if (Combat->TryStartMove(Next)) AttackStarted(Next);
 		return;
 	}
-	if (Move == TEXT("Rival.Chase") && bPursueHit && Frame >= 26.f)
+	if (Move == TEXT("Rival.Chase") && !IsPassive() && bPursueHit && Frame >= 26.f)
 	{
 		// The follow-up is a new attack and travels on the already committed line.
 		const FName Next(TEXT("Rival.Follow"));
@@ -157,15 +163,43 @@ void AGhostRivalCharacter::Tick(float DeltaSeconds)
 	else UpdateGait();
 }
 
+bool AGhostRivalCharacter::SampleCombatStance(FGhostGuardPose& Out) const
+{
+	if (!bCloseStep || Combat->IsBusy() || IsDrawing() || !GetCharacterMovement()->IsMovingOnGround()) return false;
+	Out = {};
+	// Hold a lower line while circling. The high cross-body block is reserved for Rival.Guard.
+	const bool bStill = GetVelocity().SizeSquared2D() < 225.;
+	Out.Stance = bStill ? UGhostAnimInstance::GuardWalk(0) : Combat->MoveSet->Idle.Get();
+	Out.StanceWeight = bStill ? .46f : .54f;
+	Out.StanceTime = .14f;
+	return Out.Stance != nullptr;
+}
+
 void AGhostRivalCharacter::UpdateGait()
 {
 	const auto* Profile = Combat->MoveSet.Get();
 	auto* Anim = GetMesh()->GetAnimInstance();
 	if (!Profile || !Anim) return;
+	const auto* Hero = UGameplayStatics::GetPlayerPawn(this,0);
 	const float Speed = GetVelocity().Size2D();
-	UAnimSequence* Clip = Speed > 15.f && !Profile->Run.IsEmpty() ? Profile->Run[0].Get() : Profile->Idle.Get();
+	const float Gap = Hero ? GetHorizontalDistanceTo(Hero) : BIG_NUMBER;
+	bCloseStep = Gap < (bCloseStep ? 325.f : 275.f) && Speed < 248.f;
+	GetCharacterMovement()->MaxWalkSpeed = Gap < 285.f ? 182.f : 395.f;
+	if (Hero && !IsPassive())
+	{
+		const double Aim = (Hero->GetActorLocation()-GetActorLocation()).Rotation().Yaw;
+		const double Yaw = FMath::FixedTurn(GetActorRotation().Yaw,Aim,420.*GetWorld()->GetDeltaSeconds());
+		SetActorRotation(FRotator(0.,Yaw,0.));
+	}
+	const double Angle = FRotator::ClampAxis(GetVelocity().Rotation().Yaw - GetActorRotation().Yaw);
+	if (Speed > 15.f && FMath::Abs(FMath::FindDeltaAngleDegrees(WalkSector*45.,Angle)) > 28.)
+		WalkSector = FMath::RoundToInt(Angle/45.)%8;
+	const bool bWalk = bCloseStep || (Speed > 15.f && WalkSector != 0);
+	UAnimSequence* Clip = bWalk ? UGhostAnimInstance::GuardWalk(Speed > 15.f ? WalkSector : 0) : nullptr;
+	if (Speed <= 15.f) Clip = Profile->Idle;
+	if (!Clip && !Profile->Run.IsEmpty()) Clip = Profile->Run[0];
 	if (!Clip) return;
-	const float Rate = Clip == Profile->Idle ? 1.f : FMath::Clamp(Speed/360.f,.55f,1.25f);
+	const float Rate = Clip == Profile->Idle ? 1.f : FMath::Clamp(Speed/(bWalk ? 155.f : 360.f),.55f,1.65f);
 	if (Gait && GaitClip == Clip && Anim->Montage_IsPlaying(Gait))
 	{
 		Anim->Montage_SetPlayRate(Gait,Rate);
@@ -183,6 +217,9 @@ void AGhostRivalCharacter::UpdateGait()
 void AGhostRivalCharacter::ResetAI()
 {
 	Brain.Reset();
+	bCloseStep = false;
+	WalkSector = 0;
+	GetCharacterMovement()->MaxWalkSpeed = 395.f;
 	WindupTurnRate = 160.f;
 	Riposte = NAME_None;
 	bPursueHit = false;

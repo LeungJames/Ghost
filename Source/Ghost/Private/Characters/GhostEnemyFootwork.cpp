@@ -10,7 +10,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 
-bool AGhostEnemyCharacter::SampleBoxerStance(FGhostGuardPose& Out) const
+bool AGhostEnemyCharacter::SampleCombatStance(FGhostGuardPose& Out) const
 {
 	const auto* Set = Combat ? Combat->MoveSet.Get() : nullptr;
 	if (!Set || Set->GroundLight != TEXT("Enemy.Punch") || !Set->ParryPose ||

@@ -61,6 +61,9 @@ void FGhostRivalBrain::Observe(const AGhostRivalCharacter& Rival,const UGhostRiv
 	const auto* Set = C->CurrentSet();
 	const auto* Move = Set ? Set->Find(C->CurrentMove()) : nullptr;
 	const auto* Own = Profile.Find(Rival.Combat->CurrentMove());
+	const bool bTrading = Own && (!Own->Hits.IsEmpty() || Own->Action == EGhostAction::Reaction);
+	if (bWasTrading && !bTrading) LastExchange = Now;
+	bWasTrading = bTrading;
 	const FVector Speed = Hero->GetVelocity();
 	const bool bAir = Hero->GetCharacterMovement()->IsFalling();
 	const FVector Away = Delta.GetSafeNormal2D();
@@ -86,7 +89,7 @@ void FGhostRivalBrain::Observe(const AGhostRivalCharacter& Rival,const UGhostRiv
 	if (!Move) return;
 	if (bNew)
 	{
-		if (Move->ID == Set->GroundLight) Register(EHint::Light);
+		if (Move->GroundBeat || Move->ID == Set->GroundLight) Register(EHint::Light);
 		if (Move->Action == EGhostAction::Launcher && !bAir) Register(EHint::Air);
 		if (Move->Action == EGhostAction::Charge) Register(EHint::Charge);
 		if (Move->Action == EGhostAction::Shoot || (!Move->Hits.IsEmpty() &&
@@ -157,6 +160,7 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 		Match(EHint::DodgeR,2,TEXT("Rival.Mirror"),16.f);
 		Match(EHint::DodgeL,2,TEXT("Rival.Mirror"),-16.f);
 		Match(EHint::Circle,6,TEXT("Rival.Retreat"));
+		Match(EHint::Rush,2,TEXT("Rival.Guard"));
 		Match(EHint::Rush,2,TEXT("Rival.Retreat"));
 		Match(EHint::Light,2,TEXT("Rival.Guard"));
 		Match(EHint::Air,2,TEXT("Rival.Rise"));
@@ -171,7 +175,10 @@ FGhostRivalBrain::FDecision FGhostRivalBrain::Evaluate(const AGhostRivalCharacte
 	{
 		if (!Eligible(Choice)) continue;
 		const float Factor = Choice.ID == LastChoice ? .12f : Special(Choice.ID) ? 2.25f : 1.f;
-		const float Score = Choice.Weight * Factor;
+		// An observed close exchange biases the next decision, never a live strike.
+		const bool bPressure = Seen && Seen->At >= LastExchange && Now - LastExchange < 1.25 &&
+			FVector::Dist2D(Seen->Position,Rival.GetActorLocation()) < 205.;
+		const float Score = Choice.Weight * Factor * (Choice.ID == TEXT("Rival.Guard") && bPressure ? 2.4f : 1.f);
 		Weight += Score;
 		if (Random.FRand()*Weight < Score) Pick = Choice.ID;
 	}

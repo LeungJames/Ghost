@@ -24,6 +24,7 @@ public:
 	virtual void AttackStarted(FName MoveID) override;
 	virtual float AttackRecovery() const override { return Recovery; }
 	virtual void ResetAI() override;
+	virtual bool SampleCombatStance(FGhostGuardPose& Out) const override;
 	UFUNCTION(BlueprintPure, Category=Combat) bool IsSecondPhase() const;
 	bool IsDrawing() const;
 	/** Consume a parried cut. Returns true if this contact broke the rival's stance. */
@@ -40,6 +41,8 @@ private:
 	void UpdateGait();
 	UPROPERTY(Transient) TObjectPtr<UAnimMontage> Gait;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> GaitClip;
+	int32 WalkSector = 0;
+	bool bCloseStep = false;
 	FVector SideAxis = FVector::ZeroVector;
 	double LastOffset = 0.;
 	FName Riposte;
