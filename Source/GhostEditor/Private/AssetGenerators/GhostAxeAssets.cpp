@@ -382,8 +382,7 @@ static void Dives(FTree& Tree)
 			H.Wound = bCounter ? W::None : W::Detonate;
 			H.OriginOffset = FVector(88.,0.,14.);
 			H.Knockback = 0;
-			H.Reaction.PushDistance = bFlip ? 146.f : 107.f;
-			H.Reaction.PushSeconds = .18f;
+			H.Rebound = FGhostReboundSettings::DefaultFor(Land);
 			M->DrawFrame = M->StartFrame;
 			M->Effects.Start = M->StartFrame;
 			M->Effects.End = Strike+3;
@@ -426,6 +425,13 @@ bool Upgrade(UGhostMoveSetDataAsset& Set, bool& bDirty)
 	Dives(Tree);
 	for (auto& M : Set.Moves)
 	{
+		// Only seed the four smash windows. Preserve explicit zeroes and manual tuning.
+		const auto Rebound = FGhostReboundSettings::DefaultFor(M.ID);
+		if (Rebound.Height > 0.f && M.Hits.Num() == 1 && M.Hits[0].Rebound.Height < 0.f)
+		{
+			M.Hits[0].Rebound = Rebound;
+			bDirty = true;
+		}
 		if (M.Action != E::DiveStart && M.Action != E::DiveLoop && M.Action != E::DiveLand) continue;
 		using S = EGhostAxeSlam;
 		const bool bLight = M.ID == TEXT("Axe.Drop") || M.ID == TEXT("Axe.DropLoop") || M.ID == TEXT("Axe.DropLand");
@@ -436,7 +442,7 @@ bool Upgrade(UGhostMoveSetDataAsset& Set, bool& bDirty)
 		if (M.Hits.Num() != 1) return false;
 		auto& Hit = M.Hits[0];
 		Assign(Hit.bMeleeImpact,true);
-		// A radial displacement is assigned only to secondary heavy victims.
+		// Rebound handles both axes. Never stack the old grounded slide on top.
 		Assign(Hit.Reaction.PushDistance,0.f);
 		Assign(Hit.Knockback,0.f);
 		const int32 Link = Hit.End + (bLight ? 6 : 9);

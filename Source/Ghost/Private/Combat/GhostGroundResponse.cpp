@@ -89,8 +89,12 @@ void UGhostCombatComponent::ResolveReaction(AActor* Attacker, const FGhostHitWin
 {
 	const FVector Back = -Character->GetActorForwardVector();
 	const FVector Away = Attacker ? (Character->GetActorLocation() - Attacker->GetActorLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Back) : Back;
-	const auto Type = GhostGround::Direction(*Character, Away, Hit, Contact);
-	if (Hit.LaunchSpeed > 0.f)
+	auto Type = GhostGround::Direction(*Character, Away, Hit, Contact);
+	if (Hit.Rebound.Height > 0.f && TryRebound(Attacker, Hit, Contact))
+	{
+		Type = EGhostReactionType::Launch;
+	}
+	else if (Hit.LaunchSpeed > 0.f)
 	{
 		Movement->SetMovementMode(MOVE_Falling);
 		Movement->Velocity = FVector(0, 0, Hit.LaunchSpeed);

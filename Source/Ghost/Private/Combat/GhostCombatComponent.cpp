@@ -598,6 +598,7 @@ void UGhostCombatComponent::InterruptMove()
 void UGhostCombatComponent::ResetCombat()
 {
 	++ResetSerial;
+	ReboundGroundTime = -1.f;
 	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>()) Recorder->ResetInputs();
 	GuardInputFrame = MAX_uint64;
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->Reset();
@@ -792,12 +793,14 @@ bool UGhostCombatComponent::ApplyPoise(const FGhostHitWindow& Hit, ACharacter* S
 	if (!Poise || !Poise->Apply(Hit)) return false;
 	InterruptMove();
 	Movement->StopMovementImmediately();
-	if (!TryStartMove(Poise->BreakMove) && UsesMeleePoise()) TryStartMove(MoveSet->GroundHit);
+	// A breaking smash owns the reaction. Keep the poise reward and skip the grounded recoil.
+	const bool bBounce = UsesMeleePoise() && Hit.Rebound.Height > 0.f;
+	if (!bBounce && !TryStartMove(Poise->BreakMove) && UsesMeleePoise()) TryStartMove(MoveSet->GroundHit);
 	if (UsesMeleePoise())
 	{
 		bTookOpeningHit = true;
 		if (Source) Away = Character->GetActorLocation() - Source->GetActorLocation();
-		BeginRecoil(Away, 80.f, .23f);
+		if (!bBounce) BeginRecoil(Away, 80.f, .23f);
 		if (Source && Source->IsPlayerControlled())
 			if (auto* Hero = Source->FindComponentByClass<UGhostCombatComponent>()) Hero->GrantBreakLink(Character);
 		if (auto* Gym = GetWorld()->GetAuthGameMode<AGhostGymGameMode>(); Gym && Gym->Director)
@@ -820,7 +823,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 	ResetDirection();
 	ClearCounter();
 	LastPush = 0.f;
-	if (Hit.bMeleeImpact)
+	if (Hit.bMeleeImpact || Hit.Rebound.Height > 0.f)
 		if (auto* Fighter = Cast<AGhostHordeFighter>(Character)) Fighter->ReserveSlamImpact();
 	float DamageTaken = Hit.Damage;
 	if (const auto* Lab = GhostPractice::Active(GetWorld()); Lab && Lab->Health!=0)
@@ -855,7 +858,7 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 		const bool bNewBreak = !bWasBroken && !Poise->IsRecovering() &&
 			ApplyPoise(Cost, bMelee && !bDetached ? Cast<ACharacter>(Attacker) : nullptr,
 				Attacker ? Character->GetActorLocation()-Attacker->GetActorLocation() : FVector::ZeroVector);
-		// Initial break consumes this reaction. Keep the target nearby even on a combo finisher.
+		// Only an authored rebound can replace the first break's grounded reaction.
 		if (bOpening && !bWasBroken && !bNewBreak && !Poise->IsRecovering())
 		{
 			bTookOpeningHit = true;
@@ -869,7 +872,8 @@ bool UGhostCombatComponent::ResolveDamage(AActor* Attacker, const FGhostHitWindo
 			bShortReaction = true;
 			Freeze(Hit.HitStop);
 		}
-		else if (bWasBroken && !Hit.bLowStagger && Hit.Shape != EGhostHitShape::Shot)
+		else if ((bWasBroken || (bNewBreak && Hit.Rebound.Height > 0.f)) &&
+			!Hit.bLowStagger && Hit.Shape != EGhostHitShape::Shot)
 		{
 			InterruptMove();
 			StunRemaining = FMath::Min(Hit.Stun,Poise->TimeLeft());
@@ -960,7 +964,7 @@ bool UGhostCombatComponent::ApplyHit(const FGhostHitContext& Contact, const FGho
 		Cue.Strength *= 1.25f;
 	}
 	FGhostHitWindow Damage = Hit;
-	if (!bDetached && Active && Active->AxeSlam != EGhostAxeSlam::None && Hit.bMeleeImpact)
+	if (!bDetached && Active && (Hit.bMeleeImpact || Hit.Rebound.Height > 0.f || Hit.Wound == EGhostWoundAction::Detonate))
 		ApplyAxeImpact(*Victim, Damage);
 	Damage.HitStop = Cue.Stop;
 	if (Hit.Ignition && Damage.PoiseDamage<0.f && Victim->Poise)
@@ -1214,6 +1218,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 		if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ResumeAfterParry();
 		Delta = 0.f;
 	}
+	if (ReboundGroundTime >= 0.f) TickRebound(Delta);
 	if (bGuardDown && !Active && !(Approach && Approach->Running())) TryRaiseGuard(Frame);
 	if (Chain) Chain->Advance(*this,Delta);
 	if (Change.Preview.IsValid()) Change.Age += Delta;

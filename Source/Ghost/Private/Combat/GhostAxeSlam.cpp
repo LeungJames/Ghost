@@ -6,6 +6,16 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
+FGhostReboundSettings FGhostReboundSettings::DefaultFor(FName Move)
+{
+	// Shared by the editor and existing move sets saved before rebound data existed.
+	if (Move == TEXT("Axe.Land"))        return {210.f,  85.f, 180.f};
+	if (Move == TEXT("Axe.MeteorLand"))  return {240.f, 115.f, 240.f};
+	if (Move == TEXT("Axe.CounterLand")) return {225.f, 100.f, 215.f};
+	if (Move == TEXT("Axe.Breaker"))     return {200.f, 105.f, 200.f};
+	return {0.f, 0.f, 0.f};
+}
+
 void UGhostCombatComponent::PrepareAxeSlam()
 {
 	if (Playing.AxeSlam != EGhostAxeSlam::Heavy) return;
@@ -57,6 +67,9 @@ void UGhostCombatComponent::DropAxeTarget(UGhostCombatComponent& Victim)
 
 void UGhostCombatComponent::ApplyAxeImpact(UGhostCombatComponent& Victim, FGhostHitWindow& Damage)
 {
+	if (Damage.Rebound.Height < 0.f)
+		Damage.Rebound = FGhostReboundSettings::DefaultFor(Active->ID);
+	if (Damage.Rebound.Height <= 0.f && Active->AxeSlam == EGhostAxeSlam::None) return;
 	if (Active->AxeSlam == EGhostAxeSlam::Light && AxeCutTarget.Get() == Victim.Character.Get())
 	{
 		const auto* Cut = ActiveSet->Find(ActiveSet->AirLight);
@@ -68,10 +81,57 @@ void UGhostCombatComponent::ApplyAxeImpact(UGhostCombatComponent& Victim, FGhost
 	}
 	// The first valid contact becomes the primary on a blind, vertical drop.
 	if (!Target.IsValid()) Target = Victim.Character.Get();
-	if (Active->AxeSlam == EGhostAxeSlam::Heavy && Target.Get() != Victim.Character.Get() &&
-		!Victim.ResistsControl() && !Victim.HasAttackArmor() && !FGhostThreat::IsSpecialAttack(Victim.Character))
+	if (Damage.Rebound.Height > 0.f && Victim.ReboundGroundTime >= 0.f)
 	{
-		Damage.Reaction.PushDistance = 66.f;
-		Damage.Reaction.PushSeconds = .16f;
+		// A second smash still owns its damage, wound detonation and knockdown.
+		Damage.Rebound.Height = 0.f;
+		Damage.Reaction.Type = EGhostReactionType::Slam;
+		Damage.Reaction.PushDistance = 0.f;
+		Damage.Knockback = 0.f;
 	}
+}
+
+void UGhostCombatComponent::TickRebound(float Delta)
+{
+	// The victim can touch down before the attacker's landing window opens.
+	// A single walking frame between two dives is still the same juggle.
+	if (!Movement->IsMovingOnGround()) ReboundGroundTime = 0.f;
+	else if ((ReboundGroundTime += Delta) >= .20f) ReboundGroundTime = -1.f;
+}
+
+bool UGhostCombatComponent::TryRebound(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact)
+{
+	// ResolveDamage has already applied poise. A fresh break qualifies just like
+	// an existing one, while an armored opening tap never launches its victim.
+	if (!Attacker || ReboundGroundTime >= 0.f || ResistsControl() || (UsesMeleePoise() && !IsMeleeBroken()) ||
+		Health->IsDead() || UGhostExecutionComponent::Protected(Character) || FGhostThreat::IsSpecialAttack(Character))
+		return false;
+	auto* Source = Attacker->FindComponentByClass<UGhostCombatComponent>();
+	const bool bPrimary = !Source || !Source->Target.IsValid() || Source->Target.Get() == Character.Get();
+	const auto& Arc = Hit.Rebound;
+	const double Height = Arc.Height * (bPrimary ? 1. : .60);
+	const double Travel = FMath::Max(0.f, bPrimary ? Arc.Distance : Arc.ScatterDistance);
+	FVector Origin = Attacker->GetActorLocation();
+	if (!bPrimary)
+	{
+		// Impact traces share their floor center. The charged axe is swept along
+		// its edge, so use one point under the blade instead of each struck bone.
+		Origin = Contact && Hit.Shape == EGhostHitShape::Impact
+			? Contact->ImpactPoint : Origin + Attacker->GetActorForwardVector() * 88.;
+	}
+	const FVector Away = (Character->GetActorLocation() - Origin).GetSafeNormal2D(
+		UE_SMALL_NUMBER, Attacker->GetActorForwardVector().GetSafeNormal2D());
+	EndAirMotion();
+	StopStep();
+	const double Gravity = -double(Movement->GetGravityZ());
+	if (Gravity <= UE_SMALL_NUMBER) return false;
+	const double Lift = FMath::Sqrt(2. * Gravity * Height);
+	const double FlightTime = 2. * Lift / Gravity;
+	Character->ConsumeMovementInputVector();
+	Movement->SetMovementMode(MOVE_Falling);
+	Movement->Velocity = Away * (Travel / FlightTime) + FVector::UpVector * Lift;
+	ReboundGroundTime = 0.f;
+	if (bPrimary && Source && Source->Active && Contact && Source->Active->ID == Contact->MoveID)
+		Source->OfferDelayedRise(*this);
+	return true;
 }

@@ -93,6 +93,19 @@ struct GHOST_API FGhostWeaponPart
 UENUM(BlueprintType)
 enum class EGhostWoundAction : uint8 { None, Apply, Detonate };
 
+/** Ballistic distances in cm. Negative height migrates pre-rebound windows, zero explicitly opts out. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostReboundSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="-1", Units="cm")) float Height = -1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="cm")) float Distance = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0", Units="cm")) float ScatterDistance = 0.f;
+
+	static FGhostReboundSettings DefaultFor(FName Move);
+};
+
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostHitWindow
 {
@@ -128,6 +141,7 @@ struct GHOST_API FGhostHitWindow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Stun = .42f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float Knockback = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float LaunchSpeed = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Reaction) FGhostReboundSettings Rebound;
 	/** A close-range impact can earn the same pressure and break link as the blade. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bMeleeImpact = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float HitStop = .04f;

@@ -283,6 +283,9 @@ private:
 	void PrepareAxeSlam();
 	void StartAxeSlam(bool bCarry);
 	void ApplyAxeImpact(UGhostCombatComponent& Victim, FGhostHitWindow& Damage);
+	float ReboundGroundTime = -1.f;
+	void TickRebound(float Delta);
+	bool TryRebound(AActor* Attacker, const FGhostHitWindow& Hit, const FGhostHitContext* Contact);
 	void DropAxeTarget(UGhostCombatComponent& Victim);
 	void AdvanceAirRelease(float Delta);
 	void EndAirMotion();
