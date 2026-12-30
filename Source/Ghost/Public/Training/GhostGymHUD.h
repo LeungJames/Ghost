@@ -29,6 +29,8 @@ protected:
 	/** The only display mode of the overlay. Both training HUDs read the same row. */
 	EMode Mode = EMode::Full;
 	EMode LastVisibleMode = EMode::Full;
+	double ShiftSeenAt = -1.;
+	bool bRedShift = false;
 };
 
 UCLASS()

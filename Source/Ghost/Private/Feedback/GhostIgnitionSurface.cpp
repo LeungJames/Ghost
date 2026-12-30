@@ -10,7 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 
-namespace GhostIgnitionFX
+namespace GhostKatanaWaveFX
 {
 using GhostWeaponVisuals::FView;
 using GhostSlash::FBatch;
@@ -18,25 +18,14 @@ using GhostSlash::FBatch;
 struct FPalette
 {
 	FLinearColor Shadow, Edge, Barb, Heart;
-	bool bWarm;
 };
-static const FPalette Sun{{.048f,.001f,.013f},{1.f,.039f,.004f},{1.f,.39f,.017f},{1.f,.91f,.48f},true};
-static const FPalette Frost{{.002f,.015f,.145f},{.014f,.29f,1.f},{.042f,.88f,1.f},{.85f,1.f,1.f},false};
+static const FPalette Frost{{.002f,.015f,.145f},{.014f,.29f,1.f},{.042f,.88f,1.f},{.85f,1.f,1.f}};
 static const FVector Z = FVector::UpVector;
 
-static void Temper(const FView& V, const FPalette& P, FVector A, FVector B, float Age, float Charge)
+static void DrawCharge(const FView& V, const FPalette& P, FVector A, FVector B, float Time, float Charge)
 {
 	const FVector Axis = (B-A).GetSafeNormal(UE_SMALL_NUMBER,Z);
 	const FVector Normal = Axis.Cross(V.ToEye).GetSafeNormal(UE_SMALL_NUMBER,V.Right);
-	const float Flash = 1.f-FMath::SmoothStep(.022f,.21f,Age);
-	const float Pulse = FMath::Max(Flash,Charge);
-	if (Flash > 0.f)
-	{
-		const FVector Core = FMath::Lerp(A,B,FMath::SmoothStep(0.f,.105f,Age));
-		V.Light.Star(Core,Normal*90,Axis*9,P.Barb,Flash*.73f);
-		V.Light.Star(Core,Axis*38,Normal*3,P.Heart,Flash);
-		V.Light.Halo(Core,V.Right*41,V.Up*41,P.Edge,Flash*.48f);
-	}
 	// Filaments crawl up the actual blade, tightening while charge is held.
 	for (int32 Side : {-1,1})
 	{
@@ -44,12 +33,12 @@ static void Temper(const FView& V, const FPalette& P, FVector A, FVector B, floa
 		{
 			const float U = I/32.f;
 			const float T = FMath::Sin(U*UE_PI);
-			const float Phase = U*8.f-Age*22.f;
+			const float Phase = U*8.f-Time*22.f;
 			const FVector R = Normal.RotateAngleAxis(Phase*57.3f,Axis)*Side;
-			const FVector At = FMath::Lerp(A,B,U)+R*((4+11*T)*Pulse);
-			const float W = (1.f+2.f*T)*Pulse;
+			const FVector At = FMath::Lerp(A,B,U)+R*((4+11*T)*Charge);
+			const float W = (1.f+2.f*T)*Charge;
 			V.Light.Point(At-Normal*W,P.Edge,0);
-			V.Light.Point(At,P.Barb,Pulse*T*.74f);
+			V.Light.Point(At,P.Barb,Charge*T*.74f);
 			V.Light.Point(At+Normal*W,P.Heart,0);
 			if (I) V.Light.Bridge(3);
 		}
@@ -60,33 +49,29 @@ static void Temper(const FView& V, const FPalette& P, FVector A, FVector B, floa
 	{
 		const float U = RNG.FRand(), Speed = RNG.FRandRange(.65f,1.24f);
 		const FVector Out = Normal.RotateAngleAxis(I*137.5f,Axis);
-		const bool bIgnite = Age<.35f && (Charge<=0.f || I%2);
-		const float T = bIgnite ? FMath::Min(1.f,Age*Speed*3.7f) : FMath::Frac(Age*2.4f+I*.382f);
-		const float Weight = bIgnite ? 1.f-T : Charge*FMath::Sin(UE_PI*T);
+		const float T = FMath::Frac(Time*2.4f+I*.382f);
+		const float Weight = Charge*FMath::Sin(UE_PI*T);
 		if (Weight <= .001f) continue;
-		const float R = bIgnite ? (1.f-FMath::Square(1.f-T))*64.f : FMath::Square(1.f-T)*148.f;
-		const FVector At = FMath::Lerp(A,B,U)+Out*(R*Speed)+Z*(bIgnite ? T*T*46.f : 0.f);
+		const float R = FMath::Square(1.f-T)*148.f;
+		const FVector At = FMath::Lerp(A,B,U)+Out*(R*Speed);
 		V.Fragment(At,Out*(5+9*Weight),1.37f,I%3 ? P.Barb : P.Heart,Weight*.8f,true);
-		if (bIgnite && I%4 == 0) V.Flame(At,(Out+Z)*(36*Weight),6,Age*19+I,Weight*.68f);
 	}
 }
 
-// Each feather has a raised rachis and two uneven vanes. Cold wings fracture
-// along the ridge, while the trailing edges of the sun wings curl in flight.
+// Each feather has a raised rachis and two uneven vanes.
 static void Feather(const FView& V, const FPalette& P, FVector Root, FVector Tip, FVector Bend,
 	FVector Normal, float Width, float Phase, float Opacity)
 {
 	const FVector Along = (Tip-Root).GetSafeNormal();
 	const FVector Span = Normal.Cross(Along).GetSafeNormal();
-	const int32 Steps = P.bWarm ? 14 : 5;
-	FBatch& Body = P.bWarm ? V.Ink : V.Glass;
+	constexpr int32 Steps = 5;
+	FBatch& Body = V.Glass;
 	const float Glint = .5f+.5f*FMath::Cos(Phase);
 	for (int32 I=0; I<=Steps; ++I)
 	{
 		const float U = I/float(Steps);
 		const float Arch = 4.f*U*(1.f-U);
-		const float Curl = P.bWarm ? FMath::Sin(U*9-Phase)*U*U*Width*.43f : 0.f;
-		const FVector At = FMath::Lerp(Root,Tip,U) + Bend*Arch + Span*Curl;
+		const FVector At = FMath::Lerp(Root,Tip,U) + Bend*Arch;
 		const float W = Width*(.15f*(1.f-U) + Arch*(1.29f-.71f*U));
 		const float Shine = Arch*(.28f+.57f*Glint)+U*.13f;
 		const FVector Edge = At+Span*(W*.61f);
@@ -133,10 +118,7 @@ static void Crescent(const FView& V, const FPalette& P, FVector At, FVector X, F
 		V.Light.Point(Tip-Back*8,P.Edge,0);
 		if (I) { V.Ink.Bridge(4); V.Light.Bridge(5); }
 		if (I%4==0 && V.Scale>.35f)
-		{
-			if (P.bWarm) V.Flame(Tip+Back*5,Back*(Depth*1.8f),11,Time*21+I,.47f*A);
-			else V.Fragment(Tip+Back*Depth,X*Depth*.4,3.7f,P.Barb,.73f*A,true);
-		}
+			V.Fragment(Tip+Back*Depth,X*Depth*.4,3.7f,P.Barb,.73f*A,true);
 	}
 }
 
@@ -171,8 +153,6 @@ static void Wings(const FView& V, const FPalette& P, FVector Center, FVector X, 
 			const FVector Bend = (R*13-Z*22+X*18)*Scale;
 			Feather(V,P,Root+Breakaway,Tip+Breakaway,Bend,Normal*Side,
 				(14.f+5.f*Arc)*Scale,Phase,Fade);
-			if (V.Scale>.4f && I%3==0 && P.bWarm)
-				V.Flame(Tip+Breakaway,(R*46+Z*(22+U*56)-X*87)*Scale,10*Scale,Phase,Fade*.55f);
 		}
 		for (int32 I=0; I<12; ++I)
 		{
@@ -198,19 +178,19 @@ static void Wings(const FView& V, const FPalette& P, FVector Center, FVector X, 
 	V.Light.Star(Origin+Z*(30*Scale),Y*(12*Scale),Z*(27*Scale),P.Heart,Fade*.88f);
 }
 
-static float WingScale(float Travel, int32 Heat)
+static float WingScale(float Travel)
 {
 	// Spread the long primaries after they clear the near shoulder. Keep
 	// the independent damaging edge at its authored width throughout.
 	const float Rise = FMath::SmoothStep(8.f,375.f,Travel);
 	const float Spread = FMath::SmoothStep(285.f,1280.f,Travel);
-	return (.73f+.09f*Heat)*(.28f+.48f*Rise+.55f*Spread);
+	return .73f*(.28f+.48f*Rise+.55f*Spread);
 }
 
-// Sample each ember from its release point along the path. Its position
+// Sample each fragment from its release point along the path. Its position
 // remains continuous on the exact frame the sweep terminates at a wall.
 static void Wake(const FView& V, const FPalette& P, FVector At, FVector X, FVector Y,
-	float Width, float Travel, float Age, int32 Heat, bool bFull)
+	float Width, float Travel, float Age, bool bFull)
 {
 	FRandomStream RNG(159);
 	const int32 Count = V.Count(bFull ? 215.f : 74.f);
@@ -226,10 +206,10 @@ static void Wake(const FView& V, const FPalette& P, FVector At, FVector X, FVect
 		const float T = Path/765.f+Age*2.8f;
 		if (T>1.f) continue;
 		const bool bPlume = bFull && I%3;
-		const float Size = WingScale(Travel-Path,Heat);
+		const float Size = WingScale(Travel-Path);
 		const float Spread = bPlume ? Size*(83+243*Span) : Width*Span;
 		const float Height = bPlume ? Size*(54+115*Lift) : Lift*68-49;
-		const float H = Height+T*(P.bWarm ? 105.f : 63.f)-T*T*(P.bWarm ? 33.f : 125.f);
+		const float H = Height+T*63.f-T*T*125.f;
 		const FVector Pos = At-X*Path+Y*(Side*(Spread+T*Order*136))+Z*H;
 		const float Alpha = FMath::Sin(T*UE_PI)*(.41f+.52f*Order);
 		const float W = 1.f+Order*1.3f;
@@ -244,14 +224,14 @@ static void Wake(const FView& V, const FPalette& P, FVector At, FVector X, FVect
 }
 
 static void Flight(const FView& V, FVector At, FVector Dir, float Travel, float Width,
-	int32 Heat, bool bFull, float Age)
+	bool bFull, float Age)
 {
-	const FPalette& P = Heat ? Sun : Frost;
+	const FPalette& P = Frost;
 	const FVector Side = Z.Cross(Dir);
 	const float Time = Travel*.0004f+Age;
 	const float Fade = 1.f-FMath::SmoothStep(.0f,.205f,Age);
 	const float Rise = FMath::SmoothStep(8.f,271.f,Travel);
-	const float Size = WingScale(Travel,Heat);
+	const float Size = WingScale(Travel);
 	if (Fade>.001f)
 	{
 		Crescent(V,P,At,Dir,Side,Width,Time,1.f-FMath::SmoothStep(0.f,.095f,Age));
@@ -279,20 +259,18 @@ static void Flight(const FView& V, FVector At, FVector Dir, float Travel, float 
 			}
 		}
 	}
-	if (GhostFeedback::Trails()) Wake(V,P,At,Dir,Side,Width,Travel,Age,Heat,bFull);
+	if (GhostFeedback::Trails()) Wake(V,P,At,Dir,Side,Width,Travel,Age,bFull);
 }
 }
 
 bool UGhostBladeHeatComponent::Draw(const UGhostCombatComponent& Combat)
 {
-	using namespace GhostIgnitionFX;
+	using namespace GhostKatanaWaveFX;
 	const double Now = GetWorld()->GetAudioTimeSeconds();
-	const float Age = float(Now-IgnitedAt);
 	Afterglows.RemoveAll([Now](const FAfterglow& A){ return Now-A.Start >= .36; });
 	const auto* Set = Combat.CurrentSet();
 	const bool bCharge = Set && !Set->WaveCharge.IsNone() && Combat.CurrentMove()==Set->WaveCharge;
-	const bool bBlade = bCharge || Age<.35f;
-	if (!bBlade && Waves.IsEmpty() && Afterglows.IsEmpty())
+	if (!bCharge && Waves.IsEmpty() && Afterglows.IsEmpty())
 	{
 		if (Surface) Surface->ClearAllMeshSections();
 		if (Radiance) Radiance->SetVisibility(false);
@@ -319,30 +297,28 @@ bool UGhostBladeHeatComponent::Draw(const UGhostCombatComponent& Combat)
 	const FQuat View = Cam ? Cam->GetCameraRotation().Quaternion() : GetOwner()->GetActorQuat();
 	const GhostWeaponVisuals::FView V{Ink,Light,Glass,-View.GetForwardVector(),View.GetRightVector(),View.GetUpVector(),GhostFeedback::ParticleScale()};
 	FVector Location = FVector::ZeroVector;
-	FLinearColor Tint = Sun.Barb;
+	FLinearColor Tint = Frost.Barb;
 	float Power = 0.f;
 	const auto* Hero = Cast<AGhostCharacter>(GetOwner());
-	if (bBlade && Set && !Set->WaveCharge.IsNone() && Hero && Hero->GetSword() &&
+	if (bCharge && Hero && Hero->GetSword() &&
 		Hero->GetSword()->IsVisible() && GhostFeedback::Attached())
 	{
 		const auto& Pose = Hero->GetSword()->GetComponentTransform();
 		const FVector A = Pose.TransformPosition(Set->BladeBase);
 		const FVector B = Pose.TransformPosition(Set->BladeTip);
-		const auto& Palette = Energy || Level ? Sun : Frost;
-		const float Charge = bCharge ? FMath::Clamp(Combat.GetFrame()/FMath::Max(1,Combat.Active->EndFrame),0.f,1.f) : 0.f;
-		Temper(V,Palette,A,B,Age,Charge);
+		const float Charge = FMath::Clamp(Combat.GetFrame()/FMath::Max(1,Combat.Active->EndFrame),0.f,1.f);
+		DrawCharge(V,Frost,A,B,float(Now),Charge);
 		Location = FMath::Lerp(A,B,.65);
-		Tint = Palette.Barb;
-		Power = 7.f*Pulse()+Charge*3.f;
+		Power = Charge*3.f;
 	}
 	for (const auto& Echo : Afterglows)
-		Flight(V,Echo.At,Echo.Direction,Echo.Travel,Echo.Width,Echo.Heat,Echo.bFull,float(Now-Echo.Start));
+		Flight(V,Echo.At,Echo.Direction,Echo.Travel,Echo.Width,Echo.bFull,float(Now-Echo.Start));
 	for (const auto& Wave : Waves)
 	{
 		const bool bFull = Wave.ID == TEXT("Katana.FullWave");
-		Flight(V,Wave.Pos,Wave.Direction,Wave.Travel,Wave.Width,Wave.Payload.Ignition,bFull,0.f);
+		Flight(V,Wave.Pos,Wave.Direction,Wave.Travel,Wave.Width,bFull,0.f);
 		Location = Wave.Pos;
-		Tint = Wave.Payload.Ignition ? Sun.Barb : Frost.Edge;
+		Tint = Frost.Edge;
 		Power = bFull ? 14.f : 7.f;
 	}
 	Ink.Apply(Surface,0);

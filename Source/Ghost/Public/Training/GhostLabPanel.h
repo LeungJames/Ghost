@@ -35,6 +35,7 @@ private:
 	TWeakObjectPtr<AGhostGymGameMode> Gym;
 	bool bOpen = false, bOwnPause = false;
 	double ViewDown = -1.;
+	static constexpr int32 OptionCount = 15;
 	int32 Page = 0, Cursor = 0;
 	FString Error;
 	FGhostQuickTrainingSettings Draft;

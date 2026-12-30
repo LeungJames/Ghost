@@ -1,0 +1,249 @@
+#include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostExecutionComponent.h"
+#include "Combat/GhostEquipmentComponent.h"
+#include "Combat/GhostGuardComponent.h"
+#include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostTargetingComponent.h"
+#include "Feedback/GhostCombatTime.h"
+#include "../Feedback/GhostCounterShiftFX.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+
+namespace GhostShift
+{
+	// Real seconds, including the original contact stop. The second half
+	// releases world time before the queued strike takes the slot.
+	constexpr float Seconds = .26f;
+	constexpr float Cross = .46f;
+
+	// Sweep against the same obstacles as the player, except for the opponent
+	// we pass through. At the destination the opponent blocks like any pawn.
+	static bool Clear(const ACharacter& Hero, const ACharacter& Foe, const FVector& End)
+	{
+		auto* World = Hero.GetWorld();
+		const auto* Capsule = Hero.GetCapsuleComponent();
+		const float Radius = Capsule->GetScaledCapsuleRadius();
+		const float Half = Capsule->GetScaledCapsuleHalfHeight();
+		const auto Channel = Capsule->GetCollisionObjectType();
+		const FCollisionResponseParams Response(Capsule->GetCollisionResponseToChannels());
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShiftClear), false, &Hero);
+		if (World->OverlapBlockingTestByChannel(End, FQuat::Identity, Channel,
+			FCollisionShape::MakeCapsule(Radius, Half), Query, Response)) return false;
+		Query.AddIgnoredActor(&Foe);
+		return !World->SweepTestByChannel(Hero.GetActorLocation(), End, FQuat::Identity, Channel,
+			FCollisionShape::MakeCapsule(Radius - 1.f, Half - 3.f), Query, Response);
+	}
+
+	static bool FindLanding(const ACharacter& Hero, const ACharacter& Foe, float Side, FVector& End)
+	{
+		const auto* Movement = Hero.GetCharacterMovement();
+		const FVector Center = Foe.GetActorLocation();
+		const FVector Back = -Foe.GetActorForwardVector().GetSafeNormal2D();
+		const double Half = Hero.GetSimpleCollisionHalfHeight();
+		const double Distance = Foe.GetSimpleCollisionRadius() + Hero.GetSimpleCollisionRadius() + 25.;
+		const double FloorZ = Center.Z - Foe.GetSimpleCollisionHalfHeight();
+		const double MaxStep = Movement->MaxStepHeight;
+		const bool bAir = Movement->IsFalling();
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShiftFloor), false, &Hero);
+		Query.AddIgnoredActor(&Foe);
+		// Try the rear centre first, then either rear quarter. A wall, another
+		// fighter or the edge of the arena may rule out all five positions.
+		for (const float Angle : {0.f, 38.f, -38.f, 68.f, -68.f})
+		{
+			FVector At = Center + Back.RotateAngleAxis(Angle * Side, FVector::UpVector) * Distance;
+			At.Z = FloorZ;
+			FHitResult Ground;
+			const FVector Extent = FVector::UpVector * MaxStep;
+			if (!Hero.GetWorld()->LineTraceSingleByChannel(Ground, At + Extent, At - Extent,
+				ECC_Visibility, Query) || !Movement->IsWalkable(Ground) || Cast<APawn>(Ground.GetActor())) continue;
+			At.Z = Ground.ImpactPoint.Z + Half + 2.;
+			if (!bAir && FMath::Abs(At.Z - Hero.GetActorLocation().Z) > MaxStep) continue;
+			if (!Clear(Hero, Foe, At)) continue;
+			End = At;
+			return true;
+		}
+		return false;
+	}
+}
+
+float UGhostCombatComponent::CounterShiftAlpha() const
+{
+	if (!IsCounterShifting()) return 0.f;
+	return FMath::Clamp(float(GetWorld()->GetAudioTimeSeconds() - Shift.StartTime) / GhostShift::Seconds, 0.f, 1.f);
+}
+
+ACharacter* UGhostCombatComponent::CounterShiftTarget() const
+{
+	return IsCounterShifting() ? CounterTarget.Get() : nullptr;
+}
+
+ACharacter* UGhostCombatComponent::ShiftOpeningTarget() const
+{
+	if (!bShiftOpening || (!IsCounterShifting() && !CanCounter())) return nullptr;
+	auto* Foe = CounterTarget.Get();
+	const auto* Enemy = Foe ? Foe->FindComponentByClass<UGhostCombatComponent>() : nullptr;
+	if (!Enemy || Enemy->ResetSerial != CounterReset || !Enemy->Health || Enemy->Health->IsDead() ||
+		UGhostExecutionComponent::Protected(Foe)) return nullptr;
+	if (!IsCounterShifting())
+	{
+		// A new lock after arrival is an explicit decision to aim elsewhere.
+		if (auto* Lock = Targeting ? Targeting->GetLockedTarget() : nullptr; Lock && Lock != Foe) return nullptr;
+		if (Character->GetHorizontalDistanceTo(Foe) > 320.f) return nullptr;
+	}
+	return Foe;
+}
+
+bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool bRed)
+{
+	auto* Foe = Enemy.Character.Get();
+	if (IsCounterShifting() || !Character->IsPlayerControlled() || Character->IsHidden() ||
+		!Foe || !SelectedSet() || !Enemy.Health || Enemy.Health->IsDead() || IsStunned() ||
+		UGhostExecutionComponent::Protected(Foe) || UGhostExecutionComponent::Occupied(Character)) return false;
+
+	const float Side = bRed ? (AttackDirection.Dot(Character->GetActorRightVector()) < 0. ? -1.f : 1.f)
+		: (bCounterLeft ? -1.f : 1.f);
+	// Award the counter even if there is no safe rear position.
+	CounterTarget = Foe;
+	CounterReset = Enemy.ResetSerial;
+	CounterRemaining = SelectedSet()->PerfectClash.CounterSeconds;
+	bCounterLeft = Side < 0.f;
+	FVector End;
+	if (!Enemy.Movement->IsMovingOnGround() || !GhostShift::FindLanding(*Character, *Foe, Side, End)) return false;
+
+	Shift.Start = Character->GetActorLocation();
+	Shift.End = End;
+	Shift.StartTime = GetWorld()->GetAudioTimeSeconds();
+	Shift.bRed = bRed;
+	bShiftOpening = true;
+	if (Targeting) Targeting->FocusCounter(Foe);
+	ResumeLight = 0;
+	ResetDirection();
+	// Keep the enemy's stagger, but do not slide it into the new landing spot.
+	Enemy.StopStep();
+	StopStep();
+	Character->ConsumeMovementInputVector();
+	Movement->StopMovementImmediately();
+	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ClearResistance();
+	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->CounterShift(*this, GhostShift::Seconds);
+	const FVector Across = (End - Shift.Start).GetSafeNormal2D();
+	const FVector Control = Foe->GetActorLocation() + FVector::UpVector * 54. +
+		FVector::UpVector.Cross(Across) * (Side * (Foe->GetSimpleCollisionRadius() + 63.) * 2.);
+	GhostCounterShiftFX::Play(*Character, Shift.Start, End, Control, bRed, GhostShift::Seconds);
+	return true;
+}
+
+void UGhostCombatComponent::PrepareShiftPose()
+{
+	// Reveal the windup of the buffered attack without running any gameplay
+	// windows, contacts or movement before control returns.
+	const auto* Set = SelectedSet();
+	auto* Anim = Character->GetMesh()->GetAnimInstance();
+	if (!Set || !Anim) return;
+	FName Next;
+	const bool bAir = Movement->IsFalling();
+	if (Pending.Technique != EGhostTechnique::Normal)
+	{
+		if (const auto* Skill = Set->FindSkill(Pending.Technique, Pending.Input, bAir))
+			Next = Pending.Technique == EGhostTechnique::Counter && !CounterFromLeft() && !Skill->Alternate.IsNone()
+				? Skill->Alternate : Skill->Move;
+	}
+	else if (Pending.Input == EGhostCommand::Light) Next = bAir ? Set->AirLight : Set->GroundLight;
+	else if (Pending.Input == EGhostCommand::Launch && !bAir) Next = Set->Launcher;
+	const auto* Move = Next.IsNone() ? nullptr : Set->Find(Next);
+	auto* Clip = Move ? Move->Animation.Get() : Set->ParryPose.Get();
+	if (!Clip) return;
+	const int32 Key = Move ? Move->StartFrame : Set->ParryFrame;
+	const float Time = Key / Clip->GetSamplingFrameRate().AsDecimal();
+	Shift.Pose = Anim->PlaySlotAnimationAsDynamicMontage(Clip,TEXT("DefaultSlot"),0.f,.08f,1.f,1,0.f,Time);
+	if (auto* Pose = Shift.Pose.Get())
+	{
+		Anim->Montage_SetPlayRate(Pose,0.f);
+		SetDrawn(Move ? Move->DrawFrame >= 0 && Move->DrawFrame <= Key : Set == MoveSet);
+	}
+}
+
+void UGhostCombatComponent::ReleaseShiftPose()
+{
+	if (auto* Pose = Shift.Pose.Get())
+	{
+		if (auto* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(.08f,Pose);
+		Shift.Pose.Reset();
+		SetDrawn(false);
+	}
+}
+
+void UGhostCombatComponent::AdvanceCounterShift()
+{
+	auto* Foe = ShiftOpeningTarget();
+	if (!Foe || !Character->IsPlayerControlled() || UGhostExecutionComponent::Occupied(Character))
+	{
+		InterruptMove();
+		return;
+	}
+	const float Alpha = CounterShiftAlpha();
+	if (!Shift.bHidden && Alpha >= .20f && Alpha < .70f)
+	{
+		Shift.bHidden = true;
+		Character->SetActorHiddenInGame(true);
+	}
+	if (!Shift.bArrived && Alpha >= GhostShift::Cross)
+	{
+		// The original dodge isn't a second source of travel or recovery.
+		// Finish as a link, so its cleanup cannot erase a buffered button.
+		if (Shift.bRed && Active && Active->Action == EGhostAction::Dodge)
+		{
+			if (auto* Anim = Character->GetMesh()->GetAnimInstance(); Anim && Montage)
+				Anim->Montage_Stop(.06f, Montage);
+			FinishMove(true);
+			if (!IsCounterShifting()) return; // A move-end listener reset the gym.
+			if (!ShiftOpeningTarget()) { InterruptMove(); return; }
+			if (Equipment) Equipment->Present(SelectedSet());
+		}
+		const auto Facing = (Foe->GetActorLocation() - Shift.End).GetSafeNormal2D();
+		if (!GhostShift::Clear(*Character, *Foe, Shift.End) ||
+			!Character->SetActorLocationAndRotation(Shift.End, Facing.Rotation(), false, nullptr, ETeleportType::TeleportPhysics))
+		{
+			CancelCounterShift();
+			return;
+		}
+		Shift.bArrived = true;
+		Movement->StopMovementImmediately();
+		if (Movement->IsFalling()) Movement->SetMovementMode(MOVE_Walking);
+		Movement->bForceNextFloorCheck = true;
+	}
+	if (Shift.bArrived && !IsFrozen() && Alpha >= .55f && Alpha < 1.f && !Shift.Pose.IsValid())
+		PrepareShiftPose();
+	if (Shift.bHidden && Alpha >= .70f)
+	{
+		Character->SetActorHiddenInGame(false);
+		Shift.bHidden = false;
+	}
+	if (Alpha < 1.f) return;
+	ReleaseShiftPose();
+	Shift = {};
+	// Consume on the first controllable frame. If the player chose to wait,
+	// the ordinary counter window starts here, not at the original contact.
+	if (Pending.Input != EGhostCommand::None)
+	{
+		Pending.PressLocation = Character->GetActorLocation();
+		if (!bCollectingAttack) Consume(Frame);
+	}
+}
+
+void UGhostCombatComponent::CancelCounterShift()
+{
+	if (!Character || (!Character->IsPlayerControlled() && !IsCounterShifting() && !bShiftOpening)) return;
+	GhostCounterShiftFX::Cancel(*Character);
+	ReleaseShiftPose();
+	if (Shift.bHidden) Character->SetActorHiddenInGame(false);
+	if (IsCounterShifting())
+		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Cancel(Character);
+	Shift = {};
+	bShiftOpening = false;
+}

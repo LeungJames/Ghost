@@ -1,6 +1,5 @@
 #include "Combat/GhostCombatProjectile.h"
 #include "Characters/GhostCharacter.h"
-#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostGuardComponent.h"
@@ -30,8 +29,7 @@ namespace GhostMoonWave
 		if (Set->GroundLight == TEXT("Mage.Light1")) return {.49f,.16f,1.f};
 		if (Set->GroundLight == TEXT("Fist.JabL")) return {1.f,.25f,.04f};
 		if (Set->GroundLight == TEXT("Axe.Light1")) return {1.f,.018f,.07f};
-		const auto* Heat = Hero.GetOwner()->FindComponentByClass<UGhostBladeHeatComponent>();
-		return Heat && Heat->Cells() > 0 ? FLinearColor(1.f,.12f,.02f) : FLinearColor(.23f,.68f,1.f);
+		return {.23f,.68f,1.f};
 	}
 }
 

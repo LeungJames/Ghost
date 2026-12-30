@@ -46,7 +46,7 @@ static const FRoute Routes[] = {
 };
 
 // All markers are absolute keys in the source clip. The runtime uses the same
-// clock for the montage, the limb sweeps, the input windows and ignition.
+// clock for the montage, the limb sweeps and the input windows.
 struct FSlice
 {
 	int32 Start, End, Link;
@@ -161,13 +161,6 @@ struct FGraph
 		if (!FX.Sound) return false;
 		FX.SoundFrame = FMath::Max(Slice.Start, M.Hits[0].Start-2);
 		FX.Pitch = bPower ? .9f : 1.07f;
-		if (Route.Grip == EGrip::Katana)
-		{
-			M.CommitFrame = FMath::Max(Slice.Start, M.Hits[0].Start-2);
-			M.BeatFrame = FMath::Clamp(M.Hits.Last().End+FMath::RoundToInt(.106f*M.Rate*M.FPS()),
-				M.Hits.Last().End, Slice.Link-1);
-			M.bSpendAll = bPower;
-		}
 		Set.Moves.Add(MoveTemp(M));
 		bDirty = true;
 		return true;

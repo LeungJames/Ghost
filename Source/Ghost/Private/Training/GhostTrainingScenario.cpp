@@ -29,9 +29,9 @@ UGhostTrainingScenario::UGhostTrainingScenario()
 	Define(Lesson::Blue, TEXT("蓝光 · 镜返"), Rival, TEXT("Rival.Mirror"), 370.f,
 		TEXT("蓝光突刺，用右 Shift / LB 格挡或完美换人"));
 	Define(Lesson::Red, TEXT("红光 · 落月"), Rival, TEXT("Rival.Fall"), 330.f,
-		TEXT("等到下劈前再完美闪避"));
+		TEXT("等到下劈前按左 Shift / RB 完美闪避"));
 	Define(Lesson::Sweep, TEXT("横扫接砸地"), AGhostBossCharacter::StaticClass(), TEXT("Boss.SwingAndSlam"), 225.f,
-		TEXT("先按右 Shift / LB 挡横扫，再闪避砸地"));
+		TEXT("右 Shift / LB 挡横扫，左 Shift / RB 闪避砸地"));
 	Define(Lesson::Reflect, TEXT("魔弹反射"), AGhostRangedEnemyCharacter::StaticClass(), TEXT("Enemy.Mage.Bolt"), 825.f,
 		TEXT("迎向魔弹，接触前 150 ms 换人"));
 	Define(Lesson::HoldTail, TEXT("碎月 · 守住再弹"), Rival, TEXT("Rival.Shards"), 130.f,

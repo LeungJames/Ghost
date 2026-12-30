@@ -10,7 +10,6 @@
 #include "Misc/PackageName.h"
 #include "Materials/MaterialInterface.h"
 #include "Combat/GhostCombatComponent.h"
-#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/Data/GhostPerfectDodgeSettings.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -254,7 +253,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 				+ OwnerCharacter->GetActorQuat().RotateVector(Offset);
 			Shock.Axis = Forward;
 			Shock.Normal = FVector::UpVector;
-			Shock.Weapon = H.Ignition ? EWeapon::Ember : H.Presentation ? H.Presentation->Cue.Weapon :
+			Shock.Weapon = H.Presentation ? H.Presentation->Cue.Weapon :
 				(Boss ? EWeapon::Boss : Drawn ? EWeapon::Katana : EWeapon::Fist);
 			Shock.Size = Boss ? 1.36f : 1.f;
 			Shock.Radius = H.Radius;
@@ -286,7 +285,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	const bool bLimb = Hit && Hit->Shape == EGhostHitShape::Fist;
 	if (!bLimb && !bLoop && (!Drawn || (!Boss && Swing.Start < 0))) { EndRibbon(); return; }
 	const auto* Cue = Hit && Hit->Presentation ? &Hit->Presentation->Cue : nullptr;
-	const EWeapon Weapon = Hit && Hit->Ignition ? EWeapon::Ember : Set.DisplayName == TEXT("AXE") ? EWeapon::Axe : Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
+	const EWeapon Weapon = Set.DisplayName == TEXT("AXE") ? EWeapon::Axe : Boss ? EWeapon::Boss : Cue ? Cue->Weapon : bLimb ? EWeapon::Fist : EWeapon::Katana;
 	if (Weapon == EWeapon::Enemy) return;
 	const bool bFoot = bLimb && (Hit->Bone == TEXT("foot_r") || Hit->Bone == TEXT("foot_l"));
 	const bool bHeavy = Boss || (Cue ? (Cue->bHeavy || Cue->bCounter || Cue->bCharged) : Hit && Hit->Damage >= 25.f);
@@ -329,7 +328,7 @@ void UGhostWeaponFXComponent::Sample(const FGhostMoveDefinition& Move, float Fro
 	// with a straight chord. Never bridge two limbs, different attacks or teleports.
 	if (!V.Path.IsEmpty() && FVector::DistSquared(V.Path.Last().Base, Base) > FMath::Square(150.)) ++V.Stroke;
 	if (!bLimb && (Boss || Weapon == EWeapon::Katana || Weapon == EWeapon::Ember || Weapon == EWeapon::Axe))
-		BladeSample(Base,Tip,V.Stroke,Cue && !Hit->Ignition ? Cue->Tint : Hue(Weapon),
+		BladeSample(Base,Tip,V.Stroke,Cue ? Cue->Tint : Hue(Weapon),
 			(Cue ? Cue->Strength : 1.f)*(bHeavy ? 1.28f : .92f));
 	else EndRibbon();
 	if (!V.Path.IsEmpty() && V.Path.Last().Stroke == V.Stroke)
@@ -462,7 +461,7 @@ void UGhostWeaponFXComponent::Impact(const FGhostResolvedHit& Hit, const UGhostI
 		const bool bDispersed = Hit.bKilled && C.Victim && C.Victim->IsHidden();
 		if (!bDispersed && !Hit.Cue.bSlam && (Hit.bBrokePoise || Hit.WoundStacks || Hit.bKilled))
 			GroundShock(C.ImpactPoint,C.AttackDirection,Hit.bBrokePoise ? 190.f : 156.f,Hit.Cue.Tint,Hit.Cue.Strength*1.3f);
-		if (!Hit.Ignition && C.MoveID == TEXT("Katana.Ground.Heavy"))
+		if (C.MoveID == TEXT("Katana.Ground.Heavy"))
 			IceFan(C.ImpactPoint, C.AttackDirection, true);
 		if (C.MoveID == TEXT("Fist.Breaker")) Burn(C.ImpactPoint, C.AttackDirection, true);
 	}

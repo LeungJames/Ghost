@@ -8,10 +8,18 @@ class UAnimMontage;
 class UAnimSequence;
 struct FGhostGuardPose;
 
+/** Cosmetic weight transfer, in world space. Never drives capsule movement. */
+struct FGhostTravelBalance
+{
+	FVector Lean = FVector::ZeroVector;
+	FVector Shift = FVector::ZeroVector;
+	float Twist = 0.f;
+};
+
 UENUM(BlueprintType)
 enum class EGhostLocomotionState : uint8
 {
-	Idle, Start, Loop, Stop, Turn, JumpStart, Airborne, Land
+	Idle, Start, Loop, Stop, Turn, JumpStart, Airborne, Land, Pivot
 };
 
 /** The graph supplies the idle pose. Movement clips blend over it on DefaultSlot. */
@@ -46,11 +54,13 @@ public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	bool SampleRunCarry(FGhostGuardPose& Out) const;
+	const FGhostTravelBalance& TravelBalance() const { return Balance; }
 	static UAnimSequence* GuardWalk(int32 Sector);
 
 private:
 	/** Guard clips use the same directional keys as the unarmed walk graph. */
 	UPROPERTY() TMap<FName, TObjectPtr<UAnimSequence>> GuardClips;
+	UPROPERTY() TObjectPtr<UAnimSequence> DodgeToRun;
 	bool bBladeGuard = false;
 	void PlayClip(EGhostLocomotionState State, FName Clip, float Duration = 0.f, float Phase = 0.f);
 	void ReturnToIdle();
@@ -70,4 +80,11 @@ private:
 	float LastTurnAngle = 0.f;
 	bool bLandingInMotion = false;
 	bool bAirStrikeRecovery = false;
+	bool bFastGait = false;
+	bool bFromDodge = false;
+	bool bPlantCarry = false;
+	float Bank = 0.f;
+	FVector LastVelocity = FVector::ZeroVector;
+	FGhostTravelBalance Balance;
+	void UpdateBalance(const FVector& Velocity, const FVector& Input, float Delta, bool bSprint);
 };

@@ -23,7 +23,6 @@ struct GHOST_API FGhostTrainingOptions
 	int32 Variation = 1; // quick, delayed, mix, mixed delay
 	int32 Drill = 0;
 	bool bFullCombo = false;
-	bool bHeat = false;
 	bool bParty = false;
 	bool bChain = false;
 	bool bFrames = false;

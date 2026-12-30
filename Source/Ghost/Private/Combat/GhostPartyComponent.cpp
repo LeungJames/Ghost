@@ -118,7 +118,7 @@ bool UGhostPartyComponent::TrySwitch()
 	if (auto* Recorder = GetOwner()->FindComponentByClass<UGhostCombatRecorder>())
 		Recorder->Edge(TEXT("E"),!IsSwitching() && Combat && !Combat->IsStunned(),false,Cooldown());
 	if (bChanging || UGhostExecutionComponent::Occupied(Hero) || !Profile || !Profile->Mage || !Combat || !Combat->MoveSet || !Combat->Equipment ||
-		!Hero->IsPlayerControlled() || Combat->IsStunned() || IsSwitching() || Cooldown() > 0.f) return false;
+		!Hero->IsPlayerControlled() || Combat->IsCounterShifting() || Combat->IsStunned() || IsSwitching() || Cooldown() > 0.f) return false;
 	auto* Orbit = Hero->FindComponentByClass<UGhostOrbitBladeComponent>();
 	if (const auto* M = Combat->Active)
 	{

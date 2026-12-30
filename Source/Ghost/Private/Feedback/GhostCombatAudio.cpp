@@ -308,8 +308,6 @@ void UGhostWeaponFXComponent::HitFoley(const FGhostResolvedHit& Hit)
 	}
 	else if (bBlade && !Hit.bArmored)
 		Mix.Play(bStrong ? Layer::Tear : Layer::Cut,At,.28f*Level);
-	if (Hit.Ignition>0 && Hit.bArmored)
-		Mix.Play(Layer::Tear,At,.35f*Level,1.15f);
 	if (Receiver && Receiver->Foley && Receiver->Foley->Active())
 	{
 		auto& Body = *Receiver->Foley;

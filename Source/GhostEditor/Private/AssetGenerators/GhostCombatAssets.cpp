@@ -6,6 +6,7 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputCoreTypes.h"
+#include "InputTriggers.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
 #include "UObject/SavePackage.h"
@@ -43,7 +44,13 @@ bool CreateInputs()
 	auto* Context = FPackageName::DoesPackageExist(Path) ? Load<UInputMappingContext>(Path) : Create<UInputMappingContext>(Path);
 	if (!Context) return false;
 	bool bChanged = false;
-	// Only remove the retired action/key pairs. Leave user-supplied bindings alone.
+	// Retire ignition entirely, including old Q, LB and RB variants. Keep unrelated custom bindings.
+	if (const auto* Ignite = Context->GetMappings().FindByPredicate([](const FEnhancedActionKeyMapping& Item)
+		{ return Item.Action && Item.Action->GetFName() == TEXT("IA_Ignite"); }))
+	{
+		Context->UnmapAllKeysFromAction(Ignite->Action);
+		bChanged = true;
+	}
 	auto Retire = [&](const TCHAR* Name, FKey Key)
 	{
 		const auto* Mapping = Context->GetMappings().FindByPredicate([&](const FEnhancedActionKeyMapping& Item)
@@ -59,20 +66,46 @@ bool CreateInputs()
 	Retire(TEXT("IA_ResetGym"), EKeys::Gamepad_DPad_Right);
 	Retire(TEXT("IA_ToggleEnemy"), EKeys::Gamepad_DPad_Left);
 	Retire(TEXT("IA_Dodge"), EKeys::LeftControl);
+	Retire(TEXT("IA_Dodge"), EKeys::Gamepad_FaceButton_Right);
+	Retire(TEXT("IA_Grapple"), EKeys::Gamepad_LeftThumbstick);
 	Retire(TEXT("IA_Execute"), EKeys::Gamepad_LeftTrigger);
-	// Defense moves to the left bumper, ignition to the right one. Switching leaves the combat face.
-	Retire(TEXT("IA_Ignite"), EKeys::Gamepad_LeftShoulder);
 	Retire(TEXT("IA_SwitchFighter"), EKeys::Gamepad_RightShoulder);
+	// Never leave two combat actions on a remapped button or erase an unrelated custom action.
+	for (const auto& Binding : Context->GetMappings())
+	{
+		if (!Binding.Action) continue;
+		const FName Name = Binding.Action->GetFName();
+		if ((Binding.Key == EKeys::Gamepad_RightShoulder && Name != TEXT("IA_Dodge")) ||
+			(Binding.Key == EKeys::Gamepad_FaceButton_Right && Name != TEXT("IA_Grapple")))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Cannot migrate IMC_Combat: %s is already bound to %s."),
+				*Binding.Key.ToString(), *Name.ToString());
+			return false;
+		}
+	}
+	// Started dodges immediately. The character needs the real release edge to stop sprinting.
+	auto Pressed = [](const TObjectPtr<UInputTrigger>& Trigger)
+	{
+		return Trigger && Trigger->IsA<UInputTriggerPressed>();
+	};
 	auto Map = [&](const TCHAR* Name, FKey Key, FKey Pad)
 	{
 		const FString ID = Root + Name;
 		const bool bExists = FPackageName::DoesPackageExist(ID);
 		auto* Action = bExists ? Load<UInputAction>(ID) : Create<UInputAction>(ID);
-		if (!Action || (!bExists && !Save(Action))) return false;
+		if (!Action) return false;
+		const bool bDodge = Action->GetFName() == TEXT("IA_Dodge");
+		const bool bTriggerRemoved = bDodge && Action->Triggers.RemoveAll(Pressed) > 0;
+		if ((!bExists || bTriggerRemoved) && !Save(Action)) return false;
 		for (FKey Binding : {Key, Pad})
 		{
-			if (Context->GetMappings().ContainsByPredicate([&](const FEnhancedActionKeyMapping& Mapping)
-				{ return Mapping.Action == Action && Mapping.Key == Binding; })) continue;
+			const int32 Index = Context->GetMappings().IndexOfByPredicate([&](const FEnhancedActionKeyMapping& Mapping)
+				{ return Mapping.Action == Action && Mapping.Key == Binding; });
+			if (Index != INDEX_NONE)
+			{
+				if (bDodge && Context->GetMapping(Index).Triggers.RemoveAll(Pressed)) bChanged = true;
+				continue;
+			}
 			Context->MapKey(Action, Binding);
 			bChanged = true;
 		}
@@ -80,7 +113,7 @@ bool CreateInputs()
 	};
 	return Map(TEXT("IA_Light"), EKeys::LeftMouseButton, EKeys::Gamepad_FaceButton_Left)
 		&& Map(TEXT("IA_Heavy"), EKeys::RightMouseButton, EKeys::Gamepad_FaceButton_Top)
-		&& Map(TEXT("IA_Dodge"), EKeys::LeftShift, EKeys::Gamepad_FaceButton_Right)
+		&& Map(TEXT("IA_Dodge"), EKeys::LeftShift, EKeys::Gamepad_RightShoulder)
 		&& Map(TEXT("IA_ToggleEnemy"), EKeys::T, EKeys::Gamepad_Special_Left)
 		&& Map(TEXT("IA_ResetGym"), EKeys::R, EKeys::Gamepad_Special_Right)
 		&& Map(TEXT("IA_Execute"), EKeys::C, EKeys::Gamepad_DPad_Down)
@@ -88,10 +121,9 @@ bool CreateInputs()
 		&& Map(TEXT("IA_CycleWeapon"), EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Right)
 		&& Map(TEXT("IA_PreviousWeapon"), EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Left)
 		&& Map(TEXT("IA_Guard"), EKeys::RightShift, EKeys::Gamepad_LeftShoulder)
-		&& Map(TEXT("IA_Ignite"), EKeys::Q, EKeys::Gamepad_RightShoulder)
 		&& Map(TEXT("IA_Launch"), EKeys::LeftControl, EKeys::Gamepad_LeftTrigger)
-		&& Map(TEXT("IA_Grapple"), EKeys::V, EKeys::Gamepad_LeftThumbstick)
-		&& Map(TEXT("IA_Grapple"), EKeys::ThumbMouseButton2, EKeys::Gamepad_LeftThumbstick)
+		&& Map(TEXT("IA_Grapple"), EKeys::V, EKeys::Gamepad_FaceButton_Right)
+		&& Map(TEXT("IA_Grapple"), EKeys::ThumbMouseButton2, EKeys::Gamepad_FaceButton_Right)
 		&& Map(TEXT("IA_Shoot"), EKeys::F, EKeys::Gamepad_RightTrigger)
 		&& Map(TEXT("IA_Shoot"), EKeys::ThumbMouseButton, EKeys::Gamepad_RightTrigger)
 		&& Map(TEXT("IA_WheelUp"), EKeys::MouseScrollUp, EKeys::MouseScrollUp)
@@ -279,6 +311,21 @@ bool BuildGhostCombatAssets()
 
 namespace GhostCombatAssets
 {
+static FAutoConsoleCommand UpgradeCombatInput(TEXT("Ghost.UpgradeCombatInput"),
+	TEXT("Migrate the combat input context without rebuilding moves or maps."),
+	FConsoleCommandDelegate::CreateLambda([]{
+		const bool bSuccess = CreateInputs();
+		UE_LOG(LogTemp, Display, TEXT("Ghost.UpgradeCombatInput %s"), bSuccess ? TEXT("PASS") : TEXT("FAIL"));
+	}));
+
+static FAutoConsoleCommand BuildSprintTransition(TEXT("Ghost.BuildSprintTransition"),
+	TEXT("Create the in-place dodge-to-sprint clip. CharacterMovement owns the entire translation."),
+	FConsoleCommandDelegate::CreateLambda([]{
+		const UAnimSequence* Clip = Locked(TEXT("/Game/Katana/Animations/06_Dodge/03_Dodge_to_Run/AS_Dodge_to_Run_Fast_F_0_Seq"));
+		const bool bSuccess = Clip && Clip->bForceRootLock && !Clip->bEnableRootMotion;
+		UE_LOG(LogTemp, Display, TEXT("Ghost.BuildSprintTransition %s"), bSuccess ? TEXT("PASS") : TEXT("FAIL"));
+	}));
+
 static bool UpgradeCommands()
 {
 	if (!CreateInputs()) return false;

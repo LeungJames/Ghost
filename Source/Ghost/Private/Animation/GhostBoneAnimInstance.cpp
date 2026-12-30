@@ -75,6 +75,14 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		const auto* Mesh = InInstance->GetSkelMeshComponent();
 		const auto* Locomotion = Mesh ? Cast<UGhostAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
 		bCarrying = !bGuarded && !bLanding && Locomotion && Locomotion->SampleRunCarry(Guard);
+		Travel = {};
+		if (Locomotion && !bGuarded && !bLanding)
+		{
+			const FTransform& World = Mesh->GetComponentTransform();
+			Travel = Locomotion->TravelBalance();
+			Travel.Shift = World.InverseTransformVector(Travel.Shift);
+			Travel.Lean = World.InverseTransformVectorNoScale(Travel.Lean);
+		}
 		if (!Locomotion && !bGuarded && !bLanding)
 			if (const auto* Enemy = Cast<AGhostEnemyCharacter>(InInstance->GetOwningActor()))
 			{
@@ -98,7 +106,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		return Result;
 	}
 
-	void GuardBody(FPoseContext& Output) const
+	void ApplyBodyPose(FPoseContext& Output) const
 	{
 		auto& Pose = Output.Pose;
 		const auto& Bones = Pose.GetBoneContainer();
@@ -129,9 +137,14 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 						Overlay.Pose[Bone].GetRotation(), Weight).GetNormalized());
 			}
 		};
-		Layer(Guard.Stance, Guard.StanceTime, Guard.StanceWeight);
-		Layer(Guard.Clip, Guard.ClipTime, Guard.ClipWeight);
-		if ((!bLanding && Guard.Step <= 0.f && Guard.Drop <= 0.f) || Guard.StepPhase >= 1.f) return;
+		if (bGuarded || bLanding || bCarrying)
+		{
+			Layer(Guard.Stance, Guard.StanceTime, Guard.StanceWeight);
+			Layer(Guard.Clip, Guard.ClipTime, Guard.ClipWeight);
+		}
+		const bool bTransfer = !Travel.Shift.IsNearlyZero(.01);
+		const bool bStep = (bLanding || (bGuarded && (Guard.Step > 0.f || Guard.Drop > 0.f))) && Guard.StepPhase < 1.f;
+		if (!bTransfer && !bStep) return;
 
 		// Lower the pelvis under load, then solve each foot from its original planted
 		// position. The leading foot lifts first, the rear leg catches the slide.
@@ -140,11 +153,11 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		if (!Pelvis.IsValid() || !Left.IsValid() || !Right.IsValid()) return;
 		const auto Root = Pose.GetParentBoneIndex(Pelvis);
 		if (!Root.IsValid()) return;
-		const FVector Shift = (Guard.Away * .38f - FVector::UpVector) * Guard.Drop;
+		const FVector Shift = bTransfer ? Travel.Shift : (Guard.Away * .38f - FVector::UpVector) * Guard.Drop;
 		Pose[Pelvis].AddToTranslation(ComponentSpace(Pose, Root).InverseTransformVector(Shift));
 		const auto Hips = ComponentSpace(Pose, Pelvis);
-		const FVector Stance = ComponentSpace(Pose, Left).GetLocation() - ComponentSpace(Pose, Right).GetLocation();
-		const bool bLeftBack = Stance.Dot(Guard.Away) > 0.;
+		const bool bLeftBack = bStep &&
+			(ComponentSpace(Pose, Left).GetLocation() - ComponentSpace(Pose, Right).GetLocation()).Dot(Guard.Away) > 0.;
 		auto Step = [&](FCompactPoseBoneIndex Foot, bool bBack)
 		{
 			const auto Knee = Pose.GetParentBoneIndex(Foot);
@@ -156,13 +169,18 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			auto Ankle = Pose[Foot] * Calf;
 			const FVector Limb = (Ankle.GetLocation() - Thigh.GetLocation()).GetSafeNormal();
 			const FVector Bend = FVector::VectorPlaneProject(Calf.GetLocation() - Thigh.GetLocation(), Limb);
-			const FVector Pole = Thigh.GetLocation() + Bend.GetSafeNormal(.01, bLanding ? FVector::RightVector : -Guard.Away) * 100.;
-			const float T = bBack != Guard.bPlantRearFoot ? FMath::SmoothStep(.22f, .97f, Guard.StepPhase)
-				: FMath::SmoothStep(0.f, .65f, Guard.StepPhase);
-			const float Reach = Guard.bPlantRearFoot ? (bBack ? .62f : -.65f) * FMath::Sin(PI * T)
-				: bBack ? -FMath::Sin(2.f * PI * T) : -.48f * FMath::Sin(PI * T);
-			const float Lift = (bBack ? .65f : .4f) * FMath::Sin(PI * T);
-			const FVector Goal = Ankle.GetLocation() - Shift + (Guard.Away * Reach + FVector::UpVector * Lift) * Guard.Step;
+			const FVector Pole = Thigh.GetLocation() + Bend.GetSafeNormal(.01, bLanding || bTransfer ? FVector::RightVector : -Guard.Away) * 100.;
+			// Changing gait must preserve both authored ankle targets, including the swinging foot.
+			FVector Goal = Ankle.GetLocation() - Shift;
+			if (bStep)
+			{
+				const float T = bBack != Guard.bPlantRearFoot ? FMath::SmoothStep(.22f, .97f, Guard.StepPhase)
+					: FMath::SmoothStep(0.f, .65f, Guard.StepPhase);
+				const float Reach = Guard.bPlantRearFoot ? (bBack ? .62f : -.65f) * FMath::Sin(PI * T)
+					: bBack ? -FMath::Sin(2.f * PI * T) : -.48f * FMath::Sin(PI * T);
+				const float Lift = (bBack ? .65f : .4f) * FMath::Sin(PI * T);
+				Goal += (Guard.Away * Reach + FVector::UpVector * Lift) * Guard.Step;
+			}
 			AnimationCore::SolveTwoBoneIK(Thigh, Calf, Ankle, Pole, Goal, false, 1., 1.);
 			Pose[Hip] = Thigh.GetRelativeTransform(Hips);
 			Pose[Knee] = Calf.GetRelativeTransform(Thigh);
@@ -220,7 +238,8 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		// Preserve the graph's linked input, curves and custom attributes.
 		EvaluateAnimationNode(Output);
 		const bool bImpulse = bSampled && (!FMath::IsNearlyZero(Snapshot.Degrees) || !FMath::IsNearlyZero(Snapshot.LeanDegrees));
-		if (!bImpulse && !bGuarded && !bLanding && !bCarrying && Flight.Weight <= 0.f) return true;
+		const bool bTravel = !Travel.Lean.IsNearlyZero(.02) || !Travel.Shift.IsNearlyZero(.01);
+		if (!bImpulse && !bGuarded && !bLanding && !bCarrying && !bTravel && Flight.Weight <= 0.f) return true;
 		auto& Pose = Output.Pose;
 		const FBoneContainer& Bones = Pose.GetBoneContainer();
 		auto Resolve = [&Bones](FName Name)
@@ -236,7 +255,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			if (Joint.IsValid()) Limbs.Add(Name, ComponentSpace(Pose, Joint));
 		}
 		if (Flight.Weight > 0.f) FloatLegs(Pose);
-		if (bGuarded || bLanding || bCarrying) GuardBody(Output);
+		if (bGuarded || bLanding || bCarrying || bTravel) ApplyBodyPose(Output);
 
 		// Convert the component-space impulse to each joint's parent space.
 		// Traverse from proximal to distal, always starting from the fresh input.
@@ -252,6 +271,15 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			Bone.SetRotation((FQuat(LocalAxis, FMath::DegreesToRadians(Angle)) * Bone.GetRotation()).GetNormalized());
 			Applied += Angle;
 		};
+		if (bTravel)
+		{
+			const FVector Axis = FVector::UpVector.Cross(Travel.Lean).GetSafeNormal();
+			const float Lean = Travel.Lean.Size2D();
+			Rotate(TEXT("spine_01"), Axis, .45f * Lean);
+			Rotate(TEXT("spine_03"), Axis, .55f * Lean);
+			Rotate(TEXT("spine_05"), FVector::UpVector, Travel.Twist);
+			Rotate(TEXT("neck_01"), Axis, -.48f * Lean);
+		}
 		if (bGuarded)
 		{
 			const FVector Axis = FVector::UpVector.Cross(Guard.Away).GetSafeNormal();
@@ -285,6 +313,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 
 	FGhostBonePose Snapshot;
 	FGhostGuardPose Guard;
+	FGhostTravelBalance Travel;
 	bool bLanding = false;
 	bool bCarrying = false;
 	bool bGuarded = false;

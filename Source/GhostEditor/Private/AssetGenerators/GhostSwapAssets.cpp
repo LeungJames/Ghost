@@ -69,7 +69,7 @@ static bool Install(UGhostMoveSetDataAsset& Set, const FWeapon& Weapon, bool bAi
 		return false;
 	}
 
-	// Never inherit the source's combo ordinal, ignition, split axe windup,
+	// Never inherit the source's combo ordinal, split axe windup,
 	// root-motion warp or follow-ups. Runtime resolves the preserved route.
 	FMove M;
 	M.ID = ID;

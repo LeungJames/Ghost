@@ -1,7 +1,6 @@
 #include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
-#include "Combat/GhostBladeHeatComponent.h"
 #include "Characters/GhostBossCharacter.h"
 #include "GameFramework/Actor.h"
 
@@ -57,8 +56,6 @@ void UGhostGuardFeedbackProfile::Configure(FGhostGuardResult& Result, const FGho
 	else if (Set && Set->GroundLight == TEXT("Mage.Light1")) Result.Style = S::Staff;
 	else if (Set && Set->GroundLight == TEXT("Axe.Light1")) Result.Style = S::Axe;
 	else if (Set && Set->GroundLight == TEXT("Fist.JabL")) Result.Style = S::Fist;
-	else if (const auto* Heat = C.Victim->FindComponentByClass<UGhostBladeHeatComponent>(); Heat && Heat->Cells() > 0)
-		Result.Style = S::Ember;
 
 	if (Result.Outcome == EGhostGuardOutcome::Parry)
 	{

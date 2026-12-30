@@ -5,6 +5,7 @@
 #include "Combat/Data/GhostEffects.h"
 #include "GhostCombatCameraModifier.generated.h"
 
+class ACharacter;
 class AGhostBossCharacter;
 class AGhostCharacter;
 class UGhostCombatComponent;
@@ -53,7 +54,7 @@ private:
 		double Start = 0.;
 		float Frequency = 78.f;
 		float Seconds = .2f, Crest = .2f, Delay = 0.f, Shake = 0.f;
-		bool bVertical = false, bRebound = false, bParry = false, bNativeShake = false;
+		bool bVertical = false, bRebound = false, bParry = false, bNativeShake = false, bShiftParry = false;
 	};
 	// A weak push can accompany a contact without replacing its authored beat.
 	struct FMidKill
@@ -61,6 +62,19 @@ private:
 		double Start = -1.;
 		uint32 Serial = 0;
 		int32 Window = INDEX_NONE;
+	};
+	struct FShiftPose
+	{
+		FVector Eye = FVector::ZeroVector;
+		FRotator Look = FRotator::ZeroRotator;
+		float Lens = 0.f;
+	};
+	struct FShiftView
+	{
+		FShiftPose Entry, Previous;
+		TWeakObjectPtr<ACharacter> Target;
+		double ReleaseAt = -1.;
+		float Progress = -1.f;
 	};
 	static constexpr double FinishTravel = 105.;
 	static constexpr float FinishLens = -18.f;
@@ -77,7 +91,8 @@ private:
 
 	FBeat Impact;
 	FMidKill MidKill;
-	FOffset Framing, Applied;
+	FShiftView Shift;
+	FOffset Framing, Applied, AirLock;
 	FVector Focus = FVector::ZeroVector;
 	FLinearColor Accent = FLinearColor::White;
 	double RevealAt = -1.;
@@ -89,7 +104,7 @@ private:
 	FVector MagicCenter = FVector::ZeroVector;
 	float ShoulderDistance = 285.f, ShoulderFOV = 86.f;
 	float Tension = 0.f, Dim = 0.f;
-	bool bHandoff = false;
+	bool bHandoff = false, bShiftDodge = false;
 	uint64 ContactFrame = MAX_uint64;
 	uint64 ShotFrame = MAX_uint64, GunHitFrame = MAX_uint64;
 	float ShotSide = 0.f, ZoomKick = 0.f, BlurPower = 0.f, Mono = 0.f, Blur = 0.f;
@@ -102,6 +117,8 @@ private:
 	float Age() const;
 	bool BeginBeat(EBeat Kind, float Duration, float Crest);
 	void UpdateFraming(double Now, float BossVisibility);
+	void FrameAirLock(double Now, FMinimalViewInfo& View, float Aspect, const ACharacter* Target);
+	float FrameCounterShift(double Now, FMinimalViewInfo& View, float Aspect);
 	void ComposeMidKill(double Now);
 	void Composite(double Now, const FMinimalViewInfo& View, float Aspect);
 };

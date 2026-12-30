@@ -39,8 +39,6 @@ static bool Releases(UGhostMoveSetDataAsset& Set, bool& bDirty)
 		M->Rate = .95f;
 		M->BlendIn = .065f;
 		M->BlendOut = .08f;
-		M->CommitFrame = 10;
-		M->BeatFrame = 22;
 		M->DodgeFrom = 20;
 		M->LinkFrom = 23;
 		M->Effects.SoundFrame = 6;
@@ -88,7 +86,7 @@ static FAutoConsoleCommand ReleaseCommand(TEXT("Ghost.BuildKatanaRelease"), TEXT
 		UE_LOG(LogTemp, Display, TEXT("PlayerCombos releases %s"), bOK ? TEXT("PASS") : TEXT("FAIL"));
 	}));
 
-// Run after base moves, skills and ignition, for both a new install and an existing project.
+// Run after base moves, skills and sword waves, for both a new install and an existing project.
 // Validate the whole graph before saving any changed move sets.
 static bool Upgrade()
 {
@@ -114,7 +112,7 @@ static bool Upgrade()
 	return true;
 }
 
-static FAutoConsoleCommand ComboCommand(TEXT("Ghost.BuildPlayerCombos"), TEXT("Upgrade player move sets after skills, axe, reactions and ignition"),
+static FAutoConsoleCommand ComboCommand(TEXT("Ghost.BuildPlayerCombos"), TEXT("Upgrade player move sets after skills, axe, reactions and sword waves"),
 	FConsoleCommandDelegate::CreateLambda([] {
 		const bool bOK = Upgrade();
 		UE_LOG(LogTemp, Display, TEXT("Ghost.BuildPlayerCombos %s"), bOK ? TEXT("PASS") : TEXT("FAIL"));

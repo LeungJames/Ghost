@@ -51,6 +51,9 @@ void UGhostCombatCameraModifier::ResetPresentation()
 {
 	Impact = {};
 	MidKill = {};
+	Shift = {};
+	AirLock = {};
+	bShiftDodge = false;
 	Framing = Applied = {};
 	Opponent.Reset();
 	ShoulderDistance = 285.f;
@@ -228,6 +231,7 @@ void UGhostCombatCameraModifier::GuardImpact(const FGhostGuardResult& Result)
 
 void UGhostCombatCameraModifier::Dodge(FVector Origin)
 {
+	bShiftDodge = false;
 	DodgePoint = Origin;
 	DodgeAt = GetWorld()->GetAudioTimeSeconds();
 }

@@ -49,6 +49,9 @@ public:
 	FGhostGunFiredEvent OnGunFired;
 
 	UFUNCTION(BlueprintCallable) void SubmitCommand(EGhostCommand Command);
+	/** Release only the tail of a grounded dodge, after travel and invulnerability. */
+	bool TrySprintFromDodge();
+	bool IsGroundDodging() const { return Active && Active->Action == EGhostAction::Dodge && !Active->bAir; }
 	// Enhanced Input calls several Started delegates in one pass. Resolve
 	// attack edges after the wheel regardless of their binding order.
 	void QueuePlayerAttack(EGhostCommand Command);
@@ -74,6 +77,12 @@ public:
 	/** Inputs may be buffered during clash hit-stop. Only unfrozen time consumes the opening. */
 	UFUNCTION(BlueprintPure) bool CanCounter() const { return CounterRemaining > 0.f && !IsStunned(); }
 	UFUNCTION(BlueprintPure) bool CounterFromLeft() const { return bCounterLeft; }
+	UFUNCTION(BlueprintPure) bool IsCounterShifting() const { return Shift.StartTime >= 0.; }
+	float CounterShiftAlpha() const;
+	FVector CounterShiftStart() const { return Shift.Start; }
+	FVector CounterShiftEnd() const { return Shift.End; }
+	ACharacter* CounterShiftTarget() const;
+	bool IsRedCounterShift() const { return Shift.bRed; }
 	void ClearCounter();
 	void GrantBreakLink(ACharacter* Broken);
 	void SetMeleePoiseEnabled(bool bEnabled);
@@ -248,6 +257,23 @@ private:
 	float CounterRemaining = 0.f;
 	TWeakObjectPtr<ACharacter> CounterTarget;
 	uint32 CounterReset = 0;
+	// Only the transfer owns concealment. CounterTarget outlives it for the follow-up.
+	struct FCounterShift
+	{
+		double StartTime = -1.;
+		FVector Start = FVector::ZeroVector, End = FVector::ZeroVector;
+		TWeakObjectPtr<UAnimMontage> Pose;
+		TWeakObjectPtr<UGhostMoveSetDataAsset> PendingGrip;
+		bool bRed = false, bHidden = false, bArrived = false;
+	};
+	FCounterShift Shift;
+	bool bShiftOpening = false;
+	bool BeginCounterShift(UGhostCombatComponent& Enemy, bool bRed);
+	void PrepareShiftPose();
+	void ReleaseShiftPose();
+	void AdvanceCounterShift();
+	void CancelCounterShift();
+	ACharacter* ShiftOpeningTarget() const;
 	// A physical button edge lives independently of queued combo commands.
 	double GuardPressedAt = -1.;
 	uint64 GuardInputFrame = MAX_uint64;
@@ -317,7 +343,7 @@ private:
 	bool bMovementWasEnabled = true, bWasPaused = false;
 
 	void FinishMove(bool bChain, bool bReleaseAir = false);
-	bool EvadeIncomingAttacks(const FGhostPerfectDodgeSettings& Settings);
+	bool EvadeIncomingAttacks(const FGhostPerfectDodgeSettings& Settings, UGhostCombatComponent*& RedSource);
 	void SetDrawn(bool bDraw);
 	void SetHang(float Duration, float Speed = 0);
 	void BeginDive(float Speed, bool bCarryTarget);

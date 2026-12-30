@@ -22,6 +22,7 @@ public:
 	static float Parry(UGhostCombatComponent& Hero, EGhostCutRole Cut, bool bStrong, bool bBreak = false);
 	static void Broken(UGhostCombatComponent& Defender);
 	void Counter(const UGhostCombatComponent& Hero);
+	void CounterShift(UGhostCombatComponent& Hero, float Seconds);
 	void Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDodgeSettings& Settings);
 	void Cancel(const AActor* Owner);
 	void SetTrainingSpeed(float Speed);
@@ -31,7 +32,7 @@ public:
 	float Rate() const { return bApplied ? Factor : 1.f; }
 
 private:
-	enum class EBeat : uint8 { None, Heavy, Dodge, Clash, Assist, Shatter, BreakParry, Kill, Execution };
+	enum class EBeat : uint8 { None, Heavy, Dodge, Clash, Assist, Shatter, BreakParry, CounterShift, Kill, Execution };
 	EBeat Beat = EBeat::None;
 	TWeakObjectPtr<UGhostCombatComponent> Source;
 	float TrainingRate = 1.f, TrainingBase = 1.f;

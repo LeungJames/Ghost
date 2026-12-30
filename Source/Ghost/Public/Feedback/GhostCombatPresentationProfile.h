@@ -53,7 +53,6 @@ struct GHOST_API FGhostResolvedHit
 	FGhostPresentationCue Cue;
 	uint32 AttackSerial = 0;
 	int32 WoundStacks = 0;
-	int32 Ignition = 0;
 	bool bArmored = false;
 	bool bBrokePoise = false;
 	bool bKilled = false;

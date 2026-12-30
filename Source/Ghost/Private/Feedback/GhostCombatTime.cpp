@@ -79,7 +79,16 @@ void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float S
 	HoldRate = Factor = Scale;
 	Duration = Seconds;
 	Release = ReleaseSeconds;
-	if (!Hero.IsFrozen()) Apply();
+	// A counter crosses the contact stop on a real-time clock. Waiting for
+	// thaw here would leave the opening strike stuck in the slowest beat.
+	if (!Hero.IsFrozen() || Event == EBeat::CounterShift) Apply();
+}
+
+void UGhostCombatTime::CounterShift(UGhostCombatComponent& Hero, float Seconds)
+{
+	if (GhostFeedback::SlowMotion())
+		Request(Hero, EBeat::CounterShift, .16f, Seconds * .54f, Seconds * .46f);
+	else if (Source.Get() == &Hero && Beat == EBeat::Dodge) Clear();
 }
 
 void UGhostCombatTime::Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDodgeSettings& Settings)

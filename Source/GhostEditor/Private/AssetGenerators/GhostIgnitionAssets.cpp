@@ -55,26 +55,6 @@ static bool Upgrade()
 		M.DodgeFrom = 77;
 		bDirty = true;
 	}
-	for (auto& M : Set->Moves)
-	{
-		if (M.CommitFrame>=0 || M.bUninterruptible || M.Action==EGhostAction::Reaction) continue;
-		const bool bDive = M.Action==EGhostAction::DiveStart;
-		if (M.Hits.IsEmpty() && !bDive) continue;
-		M.CommitFrame = bDive ? M.StartFrame : FMath::Max(M.StartFrame,M.Hits[0].Start-2);
-		const FString ID = M.ID.ToString();
-		M.bSpendAll = bDive || M.WaveRange>0 || M.Action==EGhostAction::Launcher ||
-			M.Action==EGhostAction::DiveLand || ID.Contains(TEXT("Counter")) || ID.EndsWith(TEXT(".Heavy")) ||
-			ID.EndsWith(TEXT(".Finisher")) || ID.EndsWith(TEXT(".Cleave")) || ID.EndsWith(TEXT(".Draw"));
-		if (!bDive)
-		{
-			const int32 LastHit = M.Hits.Last().End;
-			int32 Center = LastHit+FMath::RoundToInt(.106f*M.Rate*M.FPS());
-			for (const auto& B : M.Branches)
-				if (B.Technique==EGhostTechnique::Normal && B.Start>LastHit) Center=FMath::Min(Center,B.Start-1);
-			M.BeatFrame = FMath::Clamp(Center,LastHit,M.EndFrame-1);
-		}
-		bDirty = true;
-	}
 	TArray<FText> Errors;
 	if (!Set->CheckMoves(Errors))
 	{
@@ -83,7 +63,8 @@ static bool Upgrade()
 	}
 	return !bDirty || GhostCombatAssets::Save(Set);
 }
-static FAutoConsoleCommand Register(TEXT("Ghost.BuildIgnition"),TEXT("Install sword waves and cadence timing"),
+// Keep the command name used by existing content builds.
+static FAutoConsoleCommand Register(TEXT("Ghost.BuildIgnition"),TEXT("Install katana charge and sword waves"),
 	FConsoleCommandDelegate::CreateLambda([] {
 		const bool OK = Upgrade();
 		UE_LOG(LogTemp,Display,TEXT("Ghost.BuildIgnition %s"),OK ? TEXT("PASS") : TEXT("FAIL"));

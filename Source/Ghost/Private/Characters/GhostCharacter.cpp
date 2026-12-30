@@ -5,6 +5,7 @@
 #include "Training/GhostLabPanel.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -98,7 +99,13 @@ AGhostCharacter::AGhostCharacter()
 	GetCharacterMovement()->AirControl = 0.35f;
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
 	GetCharacterMovement()->MinAnalogWalkSpeed = 20.f;
-	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
+	// A quick push-off, with a separate coast for the planting step on release.
+	GetCharacterMovement()->MaxAcceleration = 3200.f;
+	GetCharacterMovement()->GroundFriction = 5.5f;
+	GetCharacterMovement()->bUseSeparateBrakingFriction = true;
+	GetCharacterMovement()->BrakingFrictionFactor = 1.f;
+	GetCharacterMovement()->BrakingFriction = 3.f;
+	GetCharacterMovement()->BrakingDecelerationWalking = 2100.f;
 	GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
 
 	// Create a camera boom (pulls in towards the player if there is a collision)
@@ -140,6 +147,8 @@ void AGhostCharacter::BeginPlay()
 	SheathedTransform = Sword->GetRelativeTransform();
 	SheathGrip = Sheath->GetRelativeTransform();
 	Super::BeginPlay();
+	Combat->OnMoveStarted.AddUniqueDynamic(this, &AGhostCharacter::OnMovementAction);
+	Combat->OnCombatReset.AddUniqueDynamic(this, &AGhostCharacter::ResetLocomotion);
 }
 
 void AGhostCharacter::SetKatanaVisible(bool bVisible)
@@ -185,11 +194,24 @@ bool AGhostCharacter::IsWalkingSlowly() const
 	return bAnalogWalk || (Guard && Guard->IsHolding());
 }
 
+bool AGhostCharacter::IsSprinting() const
+{
+	return bSprinting && GetCharacterMovement()->IsMovingOnGround() && !Combat->IsBusy() && !Guard->IsHolding();
+}
+
+void AGhostCharacter::ResetLocomotion()
+{
+	DodgeReleased();
+	bFreeFacing = bGuardFacingCamera = false;
+	TurnAngle = TurnElapsed = TurnDelay = TurnDuration = 0.f;
+}
+
 void AGhostCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!IsPlayerControlled() || !IsLocallyControlled())
 	{
+		if (DodgePressedAt >= 0.) DodgeReleased();
 		return;
 	}
 	if (const auto* PC = Cast<APlayerController>(GetController()))
@@ -205,8 +227,22 @@ void AGhostCharacter::Tick(float DeltaSeconds)
 			else PreviousTarget();
 		}
 	}
+	if (Combat->IsStunned() || Guard->IsHolding() || UGhostExecutionComponent::Occupied(this))
+	{
+		if (DodgePressedAt >= 0.) DodgeReleased();
+	}
+	if (Combat->IsCounterShifting())
+	{
+		// Do not automatically turn back to the camera after crossing the enemy.
+		bFreeFacing = true;
+		LastTravelView = GetControlRotation().Yaw;
+		bGuardFacingCamera = false;
+		TurnAngle = TurnDelay = TurnDuration = 0.f;
+		return;
+	}
 	if (Combat->IsBusy() || Targeting->GetLockedTarget())
 	{
+		bFreeFacing = false;
 		bGuardFacingCamera = false;
 		TurnAngle = TurnDelay = TurnDuration = 0;
 		return;
@@ -220,21 +256,41 @@ void AGhostCharacter::UpdateFacing(float DeltaSeconds)
 	const float Yaw = GetActorRotation().Yaw;
 	const float Delta = FMath::FindDeltaAngleDegrees(Yaw, ViewYaw);
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
-	const bool bMoving = GetVelocity().SizeSquared2D() > 25.f || Movement->GetCurrentAcceleration().SizeSquared2D() > 1.f;
+	const FVector Input = Movement->GetCurrentAcceleration();
+	const bool bSteering = Input.SizeSquared2D() > 1.f;
+	const bool bMoving = GetVelocity().SizeSquared2D() > 25.f || bSteering;
 	const bool bGuarding = Guard && Guard->IsHolding();
 	// Preserve the guard bearing in the gym's broadside opening until the player
 	// actually steers. Never play a sheathed turn while the blade is raised.
 	bGuardFacingCamera = bGuarding && (bGuardFacingCamera || bMoving);
 	if (Movement->IsFalling() || bMoving || bGuarding)
 	{
-		// Strafe relative to the camera. New movement interrupts a planted turn.
 		TurnAngle = TurnDuration = TurnDelay = 0.f;
 		if (bGuarding && !bGuardFacingCamera) return;
+		// Keep the camera-relative input basis independent of the character's facing.
+		// During braking, finish on the last bearing rather than turning back to camera.
+		if (!bGuarding && (Movement->IsMovingOnGround() || Movement->IsFalling()))
+		{
+			bFreeFacing = true;
+			LastTravelView = ViewYaw;
+			if (!bSteering) return;
+			const float Bearing = Input.Rotation().Yaw;
+			const float Gap = FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, Bearing));
+			const float Rate = FMath::Lerp(bSprinting ? 520.f : 680.f, 1040.f, FMath::SmoothStep(55.f, 150.f, Gap));
+			SetActorRotation(FRotator(0.f, FMath::FixedTurn(Yaw, Bearing, Rate * DeltaSeconds), 0.f));
+			return;
+		}
+		bFreeFacing = false;
 		const float NextYaw = FMath::FixedTurn(Yaw, ViewYaw, Movement->RotationRate.Yaw * DeltaSeconds);
 		SetActorRotation(FRotator(0.f, NextYaw, 0.f));
 		return;
 	}
 
+	if (bFreeFacing)
+	{
+		if (FMath::Abs(FMath::FindDeltaAngleDegrees(LastTravelView, ViewYaw)) < 35.f) return;
+		bFreeFacing = false;
+	}
 	if (TurnAngle == 0.f)
 	{
 		// Give a quick mouse sweep time to reach the half-turn sector.
@@ -245,7 +301,7 @@ void AGhostCharacter::UpdateFacing(float DeltaSeconds)
 		}
 		const bool bHalfTurn = FMath::Abs(Delta) >= 140.f;
 		TurnAngle = FMath::Sign(Delta) * (bHalfTurn ? 180.f : 90.f);
-		TurnDuration = bHalfTurn ? 1.5f : 25.f / 30.f;
+		TurnDuration = bHalfTurn ? .48f : .32f;
 		TurnStartYaw = Yaw;
 		TurnElapsed = TurnDelay = 0.f;
 	}
@@ -306,6 +362,8 @@ void AGhostCharacter::Look(const FInputActionValue& Value)
 
 void AGhostCharacter::StopMoveInput()
 {
+	bSprinting = false;
+	if (!Guard->IsHolding()) GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
 	bAnalogWalk = true;
 	CombatDirection = FVector::ZeroVector;
 	Combat->RecordDirection(FVector2D::ZeroVector);
@@ -319,8 +377,25 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 	{
 		const FRotator YawRotation = Targeting->MovementRotation();
 		CombatDirection = YawRotation.RotateVector(FVector(Forward, Right, 0)).GetSafeNormal2D();
+		auto* Movement = GetCharacterMovement();
+		const float Magnitude = FVector2D(Right, Forward).Size();
+		const float Amount = FMath::Min(1.f, Magnitude);
+		// Preserve takeoff momentum while held, but never start a sprint in the air.
+		const bool bCanRun = Movement->IsMovingOnGround() || (bSprinting && Movement->IsFalling());
+		const bool bWantsSprint = bSprintPrimed && Amount >= (bSprinting ? .45f : .55f) &&
+			GetWorld()->GetAudioTimeSeconds() - DodgePressedAt >= SprintHoldSeconds &&
+			bCanRun && !Guard->IsHolding() && !Combat->IsGuardHeld();
+		if (bWantsSprint && !bSprinting && Combat->TrySprintFromDodge())
+		{
+			// The dodge source clamps its exit speed to zero. Carry only the part
+			// aligned with the stick, so a reversal still needs a planting step.
+			const FVector Exit = Movement->GetLastUpdateVelocity().GetSafeNormal2D();
+			const double Carry = FMath::Max(0., Exit.Dot(CombatDirection));
+			Movement->Velocity = CombatDirection * (Carry * RunSpeed * Amount);
+		}
 		if (Combat->IsBusy())
 		{
+			if (bSprinting) DodgeReleased();
 			// Recover into footwork while the late input window is still open.
 			const auto* Set = Combat->CurrentSet();
 			const auto* Move = Set && (Set->OrbitProfile || Set->bBriar) ? Set->Find(Combat->CurrentMove()) : nullptr;
@@ -338,8 +413,7 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 			}
 		}
 		// Select the gait before movement and animation tick on the first input frame.
-		const float Magnitude = FVector2D(Right, Forward).Size();
-		const float Amount = FMath::Min(1.f, Magnitude);
+		else bSprinting = bWantsSprint;
 		if (Amount >= .55f) bAnalogWalk = false;
 		else if (Amount <= .42f) bAnalogWalk = true;
 		const float Footwork = Guard ? Guard->FootworkScale() : 1.f;
@@ -354,7 +428,7 @@ void AGhostCharacter::DoMove(float Right, float Forward)
 		else
 		{
 			const float Speed = Amount <= .5f ? WalkSpeed * Amount * 2.f :
-				FMath::Lerp(WalkSpeed, RunSpeed, (Amount - .5f) * 2.f);
+				FMath::Lerp(WalkSpeed, bSprinting ? SprintSpeed : RunSpeed, (Amount - .5f) * 2.f);
 			GetCharacterMovement()->MaxWalkSpeed = Amount > SMALL_NUMBER ? Speed / Amount : RunSpeed;
 		}
 		FVector Travel = YawRotation.RotateVector(FVector(Forward, Right, 0));
@@ -436,7 +510,6 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 		Input->BindAction(Guarding, ETriggerEvent::Completed, this, &AGhostCharacter::GuardReleased);
 		Input->BindAction(Guarding, ETriggerEvent::Canceled, this, &AGhostCharacter::GuardReleased);
 	}
-	Bind(TEXT("IA_Ignite"), &AGhostCharacter::IgnitePressed);
 	Bind(TEXT("IA_Grapple"), &AGhostCharacter::GrapplePressed);
 	Bind(TEXT("IA_WheelUp"), &AGhostCharacter::WheelUp);
 	Bind(TEXT("IA_WheelDown"), &AGhostCharacter::WheelDown);
@@ -448,7 +521,11 @@ void AGhostCharacter::BindCombatInputs(UEnhancedInputComponent* Input)
 	}
 	Bind(TEXT("IA_Lock"), &AGhostCharacter::ToggleLock);
 	Bind(TEXT("IA_CycleWeapon"), &AGhostCharacter::CycleWeapon);
-	Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed);
+	if (const UInputAction* Dodge = Bind(TEXT("IA_Dodge"), &AGhostCharacter::DodgePressed))
+	{
+		Input->BindAction(Dodge, ETriggerEvent::Completed, this, &AGhostCharacter::DodgeReleased);
+		Input->BindAction(Dodge, ETriggerEvent::Canceled, this, &AGhostCharacter::DodgeReleased);
+	}
 	Bind(TEXT("IA_ToggleEnemy"), &AGhostCharacter::ToggleEnemy);
 	Bind(TEXT("IA_ResetGym"), &AGhostCharacter::ResetGym);
 }
@@ -498,10 +575,6 @@ void AGhostCharacter::WheelDown()
 	if (PC && (PC->IsInputKeyDown(EKeys::LeftAlt) || PC->IsInputKeyDown(EKeys::RightAlt))) NextTarget();
 	else CycleWeapon();
 }
-void AGhostCharacter::IgnitePressed()
-{
-	FindComponentByClass<UGhostBladeHeatComponent>()->Ignite();
-}
 void AGhostCharacter::GrapplePressed()
 {
 	FindComponentByClass<UGhostGrappleComponent>()->TryLaunch();
@@ -513,7 +586,30 @@ void AGhostCharacter::CycleWeapon() { SampleMoveInput(); Combat->CycleWeapon(); 
 void AGhostCharacter::LightPressed() { SampleMoveInput(); Combat->QueuePlayerAttack(EGhostCommand::Light); }
 void AGhostCharacter::HeavyPressed() { SampleMoveInput(); Combat->QueuePlayerAttack(EGhostCommand::Heavy); }
 void AGhostCharacter::HeavyReleased() { Combat->ReleaseHeavy(); }
-void AGhostCharacter::DodgePressed() { SampleMoveInput(); Combat->SubmitCommand(EGhostCommand::Dodge); }
+void AGhostCharacter::DodgePressed()
+{
+	SampleMoveInput();
+	bSprintPrimed = false;
+	DodgePressedAt = GetWorld()->GetAudioTimeSeconds();
+	Combat->SubmitCommand(EGhostCommand::Dodge);
+}
+
+void AGhostCharacter::OnMovementAction(FName)
+{
+	// A queued dodge may start later. A rejected or airborne dodge never buys a sprint.
+	if (DodgePressedAt < 0.) return;
+	if (Combat->IsCounterShifting()) DodgeReleased();
+	else if (Combat->IsGroundDodging()) bSprintPrimed = true;
+	else if (bSprintPrimed) DodgeReleased();
+}
+
+void AGhostCharacter::DodgeReleased()
+{
+	DodgePressedAt = -1.;
+	bSprintPrimed = false;
+	if (bSprinting) GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+	bSprinting = false;
+}
 void AGhostCharacter::GuardPressed() { Combat->SubmitGuard(); }
 void AGhostCharacter::GuardReleased() { Combat->ReleaseGuard(); }
 void AGhostCharacter::ToggleEnemy()

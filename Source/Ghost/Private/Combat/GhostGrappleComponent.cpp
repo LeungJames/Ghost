@@ -77,13 +77,26 @@ bool UGhostGrappleComponent::TryLaunch()
 {
 	auto* C = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
 	const auto* Party = GetOwner()->FindComponentByClass<UGhostPartyComponent>();
-	if (Pulling() || !C || !C->Targeting || C->IsFrozen() || C->IsStunned() || (Party && Party->IsMage()) ||
+	if (Pulling() || !C || !C->Targeting || C->IsCounterShifting() || C->IsFrozen() || C->IsStunned() || (Party && Party->IsMage()) ||
 		UGhostExecutionComponent::Occupied(GetOwner())) return false;
 	if (C->Active && (C->Active->bUninterruptible || C->Active->LinkFrom < 0 || C->Frame < C->Active->LinkFrom)) return false;
 	const bool bAir = C->Movement->IsFalling();
 	if (bAir ? bAirSpent : Cooldown()>0.f) return false;
 	auto* Hero = C->Character.Get();
-	auto* Other = C->Targeting->SelectTarget(Hero->GetControlRotation().Vector(),false,C->Target.Get(),Range);
+	const FVector View = Hero->GetControlRotation().Vector().GetSafeNormal2D();
+	auto* Other = C->Targeting->SelectTarget(View, false, C->Target.Get(), Range);
+	// In a broadside view the opponent directly in front of the fighter can sit
+	// outside the camera cone. Never override a lock or hook behind the camera.
+	if (!Other && !C->Targeting->GetLockedTarget())
+	{
+		const FVector Facing = Hero->GetActorForwardVector();
+		if (Facing.Dot(View) > 0. && Facing.Dot(View) < .99)
+		{
+			auto* Candidate = C->Targeting->SelectTarget(Facing, false, C->Target.Get(), Range);
+			if (Candidate && View.Dot(Candidate->GetActorLocation() - Hero->GetActorLocation()) > 0.)
+				Other = Candidate;
+		}
+	}
 	if (!Other || FGhostThreat::IsSpecialAttack(Other) || UGhostExecutionComponent::Protected(Other)) return false;
 	const double Now = GetWorld()->GetTimeSeconds();
 	for (auto It = ImmuneUntil.CreateIterator(); It; ++It)

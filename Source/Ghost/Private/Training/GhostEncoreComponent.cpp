@@ -238,7 +238,7 @@ void UGhostEncoreComponent::Hit(const FGhostResolvedHit& Result)
 	const bool bAir = Hero && Hero->GetCharacterMovement()->IsFalling();
 	const bool bGun = Cue.Weapon==EGhostWeaponFeel::Gun;
 	const bool bBurst = Result.WoundStacks>0;
-	int32 Value = (bGun ? 26 : Cue.bHeavy ? 88 : 64) + (bAir ? 30 : 0) + Result.Ignition*24;
+	int32 Value = (bGun ? 26 : Cue.bHeavy ? 88 : 64) + (bAir ? 30 : 0);
 	Value += Cue.bCharged || Cue.bCounter || Cue.bSlam ? 65 : Cue.bLaunch ? 45 : 0;
 	Value = FMath::Max(6,Value/(1+2*Count));
 	Value += (bChange ? 95 : 0) + Result.WoundStacks*65;
@@ -246,7 +246,7 @@ void UGhostEncoreComponent::Hit(const FGhostResolvedHit& Result)
 	const TCHAR* Name = bAligned ? TEXT("TOTAL ECLIPSE") : bBurst ? TEXT("RUPTURE") :
 		Result.bBrokePoise ? TEXT("ARMOR BREAK") : Result.bKilled ? TEXT("FINISH") :
 		Cue.bCounter ? TEXT("RIPOSTE") : bChange ? TEXT("RELAY") : Cue.bSlam ? TEXT("DOWNFALL") :
-		Result.Ignition ? TEXT("IGNITION") : Cue.bCharged ? TEXT("OVERDRIVE") :
+		Cue.bCharged ? TEXT("OVERDRIVE") :
 		Cue.bLaunch ? TEXT("LIFT") : bAir ? TEXT("AIRBORNE") : Cue.bRapid ? TEXT("BARRAGE") :
 		Count ? TEXT("REPEAT") : TEXT("STRIKE");
 	Reward(Value,Name,Now);

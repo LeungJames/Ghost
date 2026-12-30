@@ -115,7 +115,6 @@ struct GHOST_API FGhostHitWindow
 {
 	GENERATED_BODY()
 
-	int32 Ignition = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Start = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 End = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) EGhostHitShape Shape = EGhostHitShape::Blade;
@@ -212,12 +211,13 @@ struct GHOST_API FGhostMoveDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName FollowUp;
 	/** A charge released early takes this move instead of FollowUp. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) FName TapMove;
-	/** Absolute source frames. -1 opts out. */
-	UPROPERTY(EditAnywhere, Category=Ignition) int32 BeatFrame = -1;
-	UPROPERTY(EditAnywhere, Category=Ignition) int32 CommitFrame = -1;
-	UPROPERTY(EditAnywhere, Category=Ignition) bool bSpendAll = false;
-	UPROPERTY(EditAnywhere, Category=Ignition) FName PartialRelease;
-	UPROPERTY(EditAnywhere, Category=Ignition) float WaveRange = 0;
+	// Load and round-trip the retired heat fields on existing move sets.
+	// They no longer participate in combat or appear in the editor.
+	UPROPERTY() int32 BeatFrame = -1;
+	UPROPERTY() int32 CommitFrame = -1;
+	UPROPERTY() bool bSpendAll = false;
+	UPROPERTY(EditAnywhere, Category=Combat) FName PartialRelease;
+	UPROPERTY(EditAnywhere, Category=Combat) float WaveRange = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Motion, meta=(ClampMin="0")) float ApproachGap = 31.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) float BufferSeconds = .2f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=Combat) int32 DodgeFrom = -1;

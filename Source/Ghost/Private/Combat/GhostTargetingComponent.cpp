@@ -170,6 +170,12 @@ void UGhostTargetingComponent::CycleTarget(int32 Direction)
 	Acquire(Best);
 }
 
+void UGhostTargetingComponent::FocusCounter(ACharacter* Enemy)
+{
+	// Preserve free camera. An existing lock follows the opponent we countered.
+	if (IsComponentTickEnabled() && Locked.Get() != Enemy) Acquire(Enemy);
+}
+
 void UGhostTargetingComponent::ResetLock()
 {
 	if (auto* Combat = GetOwner()->FindComponentByClass<UGhostCombatComponent>()) Combat->ResetDirection();
@@ -181,6 +187,7 @@ void UGhostTargetingComponent::ResetLock()
 	}
 	Boom.Reset();
 	Locked.Reset();
+	OrbitSide = 1.f;
 	OccludedFor = 0.f;
 	SetComponentTickEnabled(false);
 }
@@ -205,19 +212,32 @@ void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActo
 		return;
 	}
 
-	const FVector Offset = AimPoint(*Enemy) - AimPoint(*Player);
+	const auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>();
+	// Drive the arm behind the counter shot towards the *arrival* composition.
+	// A capsule teleport midway through the arc must not reverse the view axis.
+	const bool bShifting = Combat && Combat->IsCounterShifting();
+	const FVector Travel = bShifting ? Combat->CounterShiftEnd() - Player->GetActorLocation() : FVector::ZeroVector;
+	const FVector Offset = AimPoint(*Enemy) - AimPoint(*Player) - Travel;
 	const float Distance = float(Offset.Size2D());
 	const float Height = FMath::Max(0.f, Enemy->GetSimpleCollisionHalfHeight() - Player->GetSimpleCollisionHalfHeight());
 	const double Yaw = Distance > 1.f ? Offset.Rotation().Yaw : PC->GetControlRotation().Yaw;
 	const float Pitch = FMath::Clamp(-13.f + FMath::RadiansToDegrees(FMath::Atan2(float(Offset.Z), Distance + 400.f)), -35.f, 5.f);
 	// Frame the pair at an angle in close quarters. Input stays relative to the opponent.
+	// Use the nearer of the two mirrored shoulders. Keep the lateral centering
+	// offset on the same side as the opponent even when the fighters trade places.
+	if (bShifting)
+		OrbitSide = FMath::FindDeltaAngleDegrees(PC->GetControlRotation().Yaw, Yaw) < 0. ? -1.f : 1.f;
 	const float Orbit = FMath::GetMappedRangeValueClamped(FVector2D(110, 750), FVector2D(49, 14), Distance);
 	const float Bias = FMath::Min(100.f, Distance * .46f * FMath::Sin(FMath::DegreesToRadians(Orbit)));
-	const FRotator View(Pitch, Yaw - Orbit, 0);
+	// Directly overhead the horizontal bearing is undefined. Keep the last
+	// shoulder instead of subtracting the orbit angle from itself every tick.
+	const float BearingWeight = FMath::SmoothStep(5.f, 50.f, Distance);
+	const double CurrentYaw = PC->GetControlRotation().Yaw;
+	const FRotator View(Pitch, CurrentYaw + BearingWeight * FMath::FindDeltaAngleDegrees(CurrentYaw, Yaw - OrbitSide * Orbit), 0);
 	PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), View, Delta, 12.f));
-	if (const auto* Combat = Player->FindComponentByClass<UGhostCombatComponent>(); Combat && !Combat->IsBusy())
+	if (Combat && !bShifting && !Combat->IsBusy())
 	{
-		const double Facing = FMath::FixedTurn(Player->GetActorRotation().Yaw, Yaw, 720. * Delta);
+		const double Facing = FMath::FixedTurn(Player->GetActorRotation().Yaw, Yaw, 720. * Delta * BearingWeight);
 		Player->SetActorRotation(FRotator(0,Facing,0));
 	}
 	if (Boom.IsValid())
@@ -225,7 +245,7 @@ void UGhostTargetingComponent::TickComponent(float Delta, ELevelTick Type, FActo
 		const float Extra = FMath::Clamp(Height * 1.3f + (Distance-360.f) * .055f, 0.f, 175.f);
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, RestLength + Extra, Delta, 6.f);
 		const FVector Raised = RestOffset + FVector::UpVector * FMath::Min(95.f, 13.f + Height * .4f)
-			+ View.RotateVector(FVector::RightVector) * Bias;
+			+ View.RotateVector(FVector::RightVector) * (OrbitSide * Bias);
 		Boom->TargetOffset = FMath::VInterpTo(Boom->TargetOffset, Raised, Delta, 6.f);
 	}
 }

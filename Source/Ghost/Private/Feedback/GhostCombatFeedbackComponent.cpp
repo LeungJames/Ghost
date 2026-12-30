@@ -151,7 +151,7 @@ void UGhostCombatFeedbackComponent::StrikeBlocked(const FGhostHitContext& Contac
 	const float Side = Hit.SwingSide != 0.f ? Hit.SwingSide : bLeft ? -1.f : 1.f;
 	using S = EGhostGuardStyle;
 	const S Style = Hit.Shape == EGhostHitShape::Fist ? S::Fist : Cue.Weapon == EGhostWeaponFeel::Axe ? S::Axe :
-		Hit.Ignition > 0 || Cue.Weapon == EGhostWeaponFeel::Ember ? S::Ember : S::Katana;
+		Cue.Weapon == EGhostWeaponFeel::Ember ? S::Ember : S::Katana;
 
 	// This is recoil on the striking limb. No hit confirmation, player block
 	// or parry event is produced, even if the boxer also counters this frame.
@@ -227,10 +227,17 @@ void UGhostCombatFeedbackComponent::ConfirmDodge()
 {
 	auto* Hero = Cast<AGhostCharacter>(GetOwner());
 	if (!Hero || !Hero->IsLocallyControlled() || !DodgeEcho.Pose.Body) return;
+	if (IsValid(Presentation)) Presentation->Dodge(Hero->GetActorLocation());
+	// A red threat has its own silhouette disintegration and travel trail.
+	if (const auto* Combat = Hero->FindComponentByClass<UGhostCombatComponent>(); Combat && Combat->IsCounterShifting())
+	{
+		DodgeEcho.Clear();
+		EvadedAt = -1.;
+		return;
+	}
 	const auto* Party = Hero->FindComponentByClass<UGhostPartyComponent>();
 	EvadedAt = GetWorld()->GetAudioTimeSeconds();
 	DodgeEcho.Start(*Hero,Party && Party->IsMage(),Hero->GetActorRightVector()-.42*Hero->GetActorForwardVector());
-	if (IsValid(Presentation)) Presentation->Dodge(Hero->GetActorLocation());
 	SetComponentTickEnabled(true);
 }
 

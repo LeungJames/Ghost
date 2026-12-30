@@ -57,6 +57,9 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void HeavyPressed();
 	void HeavyReleased();
 	void DodgePressed();
+	UFUNCTION() void DodgeReleased();
+	UFUNCTION() void OnMovementAction(FName Move);
+	UFUNCTION() void ResetLocomotion();
 	void GuardPressed();
 	void GuardReleased();
 	void WheelUp();
@@ -64,7 +67,6 @@ class GHOST_API AGhostCharacter : public ACharacter
 	void PreviousWeapon();
 	void CycleWeapon();
 	void LaunchPressed();
-	void IgnitePressed();
 	void GrapplePressed();
 	void LaunchReleased();
 	bool bAnalogWalk = true;
@@ -85,6 +87,18 @@ class GHOST_API AGhostCharacter : public ACharacter
 
 	UPROPERTY(EditDefaultsOnly, Category="Movement", meta=(ClampMin="1"))
 	float RunSpeed = 425.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Sprint", meta=(ClampMin="1", Units="cm/s"))
+	float SprintSpeed = 720.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Sprint", meta=(ClampMin="0.05", Units="s"))
+	float SprintHoldSeconds = .22f;
+
+	double DodgePressedAt = -1.;
+	bool bSprintPrimed = false;
+	bool bSprinting = false;
+	bool bFreeFacing = false;
+	float LastTravelView = 0.f;
 
 	UPROPERTY(EditDefaultsOnly, Category="Movement|Guard", meta=(ClampMin="1"))
 	float GuardForwardSpeed = 190.f;
@@ -136,6 +150,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	bool IsWalkingSlowly() const;
+	UFUNCTION(BlueprintPure, Category="Movement") bool IsSprinting() const;
 	float GetTurnAngle() const { return TurnAngle; }
 	float GetTurnDuration() const { return TurnDuration; }
 

@@ -69,7 +69,7 @@ int32 UGhostLabPanel::Count() const
 	{
 	case 0: return FMath::Max(1,Recorder->Recent().Num());
 	case 1: return int32(EGhostLesson::Count);
-	case 2: return 16;
+	case 2: return OptionCount;
 	default: return FMath::Clamp(Recorder->Inputs().Num(),1,10);
 	}
 }
@@ -89,14 +89,13 @@ void UGhostLabPanel::Adjust(int32 Direction)
 	case 5: Step(O.Hint,4); break;
 	case 6: Step(O.Variation,4); break;
 	case 7: O.bFullCombo = !O.bFullCombo; break;
-	case 8: O.bHeat = !O.bHeat; break;
-	case 9: O.bParty = !O.bParty; break;
-	case 10: O.bChain = !O.bChain; break;
-	case 11: O.bFrames = !O.bFrames; break;
-	case 12: O.bTraces = !O.bTraces; break;
-	case 13: O.bResources = !O.bResources; break;
-	case 14: Step(O.Drill,int32(EGhostLesson::Count)); break;
-	case 15:
+	case 8: O.bParty = !O.bParty; break;
+	case 9: O.bChain = !O.bChain; break;
+	case 10: O.bFrames = !O.bFrames; break;
+	case 11: O.bTraces = !O.bTraces; break;
+	case 12: O.bResources = !O.bResources; break;
+	case 13: Step(O.Drill,int32(EGhostLesson::Count)); break;
+	case 14:
 		// The training HUD lives here so no combat key has to carry it. Both the
 		// gym HUD and the eclipse overlay own the same display mode.
 		if (auto* PC = GetWorld()->GetFirstPlayerController())
@@ -201,8 +200,7 @@ bool UGhostLabPanel::Handle(FKey Key, EInputEvent Event, float Amount)
 	else if (Press && (Key==EKeys::D || Key==EKeys::Gamepad_FaceButton_Left)) Act(true);
 	else if (Key==EKeys::Tab || Key==EKeys::Gamepad_RightShoulder || Key==EKeys::Gamepad_LeftShoulder)
 	{
-		// LB/RB also raise/ignite in combat. While the panel is open the game is
-		// paused, so the same buttons are reused as page keys by design.
+		// The paused panel owns both shoulder buttons for page navigation.
 		if (Press) { Page=(Page+(Key==EKeys::Gamepad_LeftShoulder?3:1))%4; Cursor=0; }
 	}
 	else if (Key==EKeys::Up || Key==EKeys::Gamepad_DPad_Up || Key==EKeys::MouseScrollUp) Cursor=(Cursor+Count()-1)%Count();

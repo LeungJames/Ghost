@@ -9,7 +9,6 @@
 #include "Combat/GhostBriarComponent.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostCombatComponent.h"
-#include "Combat/GhostBladeHeatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostGrappleComponent.h"
 #include "Feedback/GhostCombatFeedbackComponent.h"
@@ -101,13 +100,11 @@ namespace GhostHUD
 		const auto* Team = Player.FindComponentByClass<UGhostPartyComponent>();
 		const bool bCasting = Team && Team->IsMage();
 		const bool bQuick = GhostQuick::Active(Player.GetWorld()) != nullptr;
-		return {
+		TArray<FHint> Entries = {
 			{ TEXT("LMB / X"), LightHint(Player, bAir) },
 			{ TEXT("RMB / Y"), bAir ? TEXT("Dive") : TEXT("Heavy") },
-			// LB raises the stance. RightShift is the keyboard equivalent of that button.
-			{ TEXT("LB / R-SHIFT"), TEXT("Guard") },
-			{ TEXT("RB"), TEXT("Ignite") },
-			{ TEXT("SHIFT / B"), bAir ? TEXT("Air dodge") : TEXT("Dodge") },
+			{ TEXT("R-SHIFT / LB"), TEXT("Guard") },
+			{ TEXT("L-SHIFT / RB"), bAir ? TEXT("Air dodge") : TEXT("Dodge") },
 			{ TEXT("CTRL / LT"), TEXT("Launch") },
 			{ TEXT("F / RT"), bCasting ? TEXT("Missile") : TEXT("Shoot") },
 			{ TEXT("WHEEL / D-PAD"), TEXT("Swap") },
@@ -115,6 +112,9 @@ namespace GhostHUD
 			{ TEXT("T / VIEW"), TEXT("Toggle AI") },
 			bQuick ? FHint{ TEXT("P / START"), TEXT("Training") } : FHint{ TEXT("R / MENU"), TEXT("Reset") }
 		};
+		if (!bCasting) Entries.Insert(FHint{ TEXT("V / B"), TEXT("Grapple") }, 4);
+		if (!bAir) Entries.Insert(FHint{ TEXT("HOLD DODGE"), TEXT("Sprint") }, 4);
+		return Entries;
 	}
 }
 
@@ -207,29 +207,13 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 	}
 	if (!bMage)
 	{
-		if (const auto* Heat = Player.FindComponentByClass<UGhostBladeHeatComponent>())
-		{
-			const auto* Combat = Player.FindComponentByClass<UGhostCombatComponent>();
-			const auto* M = Combat && Combat->CurrentSet() ? Combat->CurrentSet()->Find(Combat->CurrentMove()) : nullptr;
-			const bool bBeat = M && M->BeatFrame>=0 && FMath::Abs(Combat->GetFrame()-M->BeatFrame)<.12f*M->FPS()*M->Rate;
-			const FLinearColor Fire(1.f,.129f,.025f);
-			Label(TEXT("Q / RB"),Left+177,Top+40,13,bBeat ? FLinearColor::White : Amber);
-			for (int I=0; I<3; ++I)
-			{
-				const float X = (Left+232+I*31)*Unit;
-				const float Y = (Top+37)*Unit;
-				DrawRect(Ink,X-Unit,Y-Unit,30*Unit,9*Unit);
-				DrawRect(I<Heat->Cells() ? Fire : FLinearColor(.09f,.044f,.04f),X,Y,28*Unit,7*Unit);
-				if (Heat->Pulse() || bBeat) DrawRect(Amber.CopyWithNewOpacity(bBeat ? 1.f : Heat->Pulse()),X,Y,28*Unit,2*Unit);
-			}
-		}
 		const auto* Chain = Player.FindComponentByClass<UGhostGrappleComponent>();
 		const bool bAir = Player.GetMovementComponent()->IsFalling();
 		if (Chain)
 		{
 			const FString State = Chain->Pulling() ? TEXT("PULL") : bAir ? (Chain->AirSpent() ? TEXT("SPENT") : TEXT("AIR")) :
 				Chain->Cooldown() > .01f ? FString::Printf(TEXT("%.1fs"),Chain->Cooldown()) : TEXT("READY");
-			Label(TEXT("V / LS   CHAIN    ")+State, Left+7.f, Top+40.f, 13.f, Ice);
+			Label(TEXT("V / B   CHAIN    ")+State, Left+7.f, Top+40.f, 13.f, Ice);
 		}
 	}
 	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();
@@ -362,12 +346,18 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 	const auto* Guard = Player.FindComponentByClass<UGhostGuardComponent>();
 	const double Real = GetWorld()->GetAudioTimeSeconds();
 	const bool bBroken = Guard && Guard->IsBroken();
-	const float ParryAge = float(Real - Clash->LastParryTime());
+	if (Combat && Combat->IsCounterShifting())
+	{
+		ShiftSeenAt = Real;
+		bRedShift = Combat->IsRedCounterShift();
+	}
+	const bool bShift = !bBroken && Real - ShiftSeenAt < .34 && ShiftSeenAt >= Clash->LastParryTime();
+	const float ParryAge = float(Real - (bShift ? ShiftSeenAt : Clash->LastParryTime()));
 	const auto Cut = Clash->LastParryRole();
-	const bool bRapid = Cut == EGhostCutRole::Rapid || Cut == EGhostCutRole::Accent;
-	const bool bReflection = Cut == EGhostCutRole::Wave || Cut == EGhostCutRole::HeavyWave;
+	const bool bRapid = !bShift && (Cut == EGhostCutRole::Rapid || Cut == EGhostCutRole::Accent);
+	const bool bReflection = !bShift && (Cut == EGhostCutRole::Wave || Cut == EGhostCutRole::HeavyWave);
 	const bool bTail = Cut == EGhostCutRole::Finisher || Cut == EGhostCutRole::HeavyFinisher;
-	const float Duration = bRapid ? .18f : bReflection ? .32f : bTail ? .69f : .59f;
+	const float Duration = bShift ? .34f : bRapid ? .18f : bReflection ? .32f : bTail ? .69f : .59f;
 	const bool bParry = !bBroken && ParryAge < Duration && Combat && !Combat->IsStunned();
 	const float Alpha = bBroken ? 1.f-FMath::SmoothStep(.56f,.96f,float(Real-Clash->LastBreakTime())) :
 		bParry ? 1.f-FMath::SmoothStep(Duration*.75f,Duration,ParryAge) : 0.f;
@@ -389,8 +379,10 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 		return W * .5f;
 	};
 	const FLinearColor Accent = bBroken ? FLinearColor(1.f,.19f,.16f,Alpha) :
+		bShift ? (bRedShift ? FLinearColor(1.f,.26f,.12f,Alpha) : FLinearColor(.15f,.8f,1.f,Alpha)) :
 		bRapid ? FLinearColor(.78f,.89f,1.f,Alpha) : FLinearColor(1.f,.76f,.32f,Alpha);
 	const TCHAR* Title = bBroken ? TEXT("GUARD BREAK") : bRapid ? TEXT("DEFLECT") :
+		bShift ? (bRedShift ? TEXT("RED COUNTER") : TEXT("BLUE COUNTER")) :
 		bReflection ? TEXT("WAVE REFLECT") : bTail ? TEXT("FINAL PARRY") : TEXT("PERFECT PARRY");
 	const float Half = Label(Title, 102.f, !bBroken && bRapid ? 16.f : 23.f, Accent);
 	for (const float Side : {-1.f, 1.f})
@@ -400,7 +392,8 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 		DrawLine(X, 102.f*Unit, X + Side*6.f*Unit, 96.f*Unit, Accent, 1.8f*Unit);
 	}
 	if (!bBroken && !bRapid && !bReflection && Combat && Combat->CanCounter())
-		Label(TEXT("Y / RMB    COUNTER"), 128.f, 16.f, FLinearColor(.8f,.95f,1.f,Alpha));
+		Label(bShift ? TEXT("X / LMB   LIGHT      Y / RMB   HEAVY") : TEXT("Y / RMB    COUNTER"),
+			128.f, 16.f, FLinearColor(.8f,.95f,1.f,Alpha));
 }
 
 void AGhostGymHUD::DrawHUD()
@@ -505,7 +498,7 @@ void AGhostGymHUD::DrawHUD()
 
 	// The same strip as the eclipse overlay, so one key table drives both layouts.
 	const TArray<GhostHUD::FHint> Hints = GhostHUD::Hints(*Player);
-	constexpr float Cell = 108.f;
+	const float Cell = FMath::Min(108.f, (Width - 24.f) / Hints.Num());
 	const float Strip = Cell * Hints.Num();
 	const float Left = Width * .5f - Strip * .5f;
 	Rect(Left, Height - 72.f, Strip, 48.f, Panel);
@@ -840,7 +833,7 @@ void AGhostEclipseHUD::DrawHUD()
 	if (Gym->IsHorde())
 		Label(TEXT("ALT + WHEEL / RS LEFT + RIGHT     Cycle target"), Center, Height - 90.f, 15.f, Ice.CopyWithNewOpacity(Alpha), .5f);
 	const TArray<GhostHUD::FHint> Hints = GhostHUD::Hints(*Player);
-	constexpr float Cell = 108.f;
+	const float Cell = FMath::Min(108.f, (Width - 24.f) / Hints.Num());
 	const float Strip = Cell * Hints.Num();
 	const float Left = Center - Strip * .5f;
 	Rect(Left, Height - 72.f, Strip, 48.f, FLinearColor(.006f,.009f,.018f,.74f * Alpha));

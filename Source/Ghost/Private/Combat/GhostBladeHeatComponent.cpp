@@ -1,12 +1,9 @@
 #include "Combat/GhostBladeHeatComponent.h"
-#include "Training/GhostTrainingRules.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostHealthComponent.h"
-#include "Combat/GhostTargetingComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
-#include "Feedback/GhostCombatPresentationProfile.h"
 #include "Components/PointLightComponent.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "ProceduralMeshComponent.h"
@@ -19,88 +16,18 @@ UGhostBladeHeatComponent::UGhostBladeHeatComponent()
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
 }
 
-int32 UGhostBladeHeatComponent::Cells() const
+void UGhostBladeHeatComponent::BeginCharge()
 {
-	const auto* Lab = GhostPractice::Active(GetWorld());
-	return Lab && Lab->bHeat ? 3 : Energy;
-}
-
-int32 UGhostBladeHeatComponent::Award(float ErrorSeconds)
-{
-	const float Error = FMath::Abs(ErrorSeconds);
-	return Error <= .035f ? 3 : Error <= .075f ? 2 : Error <= .120f ? 1 : 0;
-}
-
-float UGhostBladeHeatComponent::Pulse() const
-{
-	return 1.f-FMath::SmoothStep(.038f,.23f,float(GetWorld()->GetAudioTimeSeconds()-IgnitedAt));
-}
-
-void UGhostBladeHeatComponent::Ignite()
-{
-	auto* C = GetOwner()->FindComponentByClass<UGhostCombatComponent>();
-	if (!C || !C->Active || C->Active->BeatFrame<0 || C->IsStunned() || bAttempted || PressFrame==GFrameCounter) return;
-	PressFrame = GFrameCounter;
-	bAttempted = true;
-	const auto& M = *C->Active;
-	const int32 Gain = Award((C->Frame-M.BeatFrame)/(M.FPS()*M.Rate));
-	Energy = FMath::Min(3,Energy+Gain);
-	if (Gain)
-	{
-		IgnitedAt = GetWorld()->GetAudioTimeSeconds();
-		if (FApp::CanEverRender()) SetComponentTickEnabled(true);
-	}
-	GhostFeedback::Sound(GetOwner(),Gain ? TEXT("MorphFire") : TEXT("MorphIce"),
-		GetOwner()->GetActorLocation(),Gain ? .5f : .15f,.74f+.17f*Gain);
-}
-
-void UGhostBladeHeatComponent::Open(const FGhostMoveDefinition& Move, bool bCarry)
-{
-	bAttempted = Move.BeatFrame < 0;
-	bSpent = bCarry;
-	if (!bCarry) Level = 0;
-	if (Move.ID == TEXT("Katana.Charge") && FApp::CanEverRender()) SetComponentTickEnabled(true);
-}
-
-void UGhostBladeHeatComponent::Close()
-{
-	bAttempted = true;
-	Level = 0;
+	if (FApp::CanEverRender()) SetComponentTickEnabled(true);
 }
 
 void UGhostBladeHeatComponent::Reset()
 {
-	Close();
-	Energy = 0;
-	PressFrame = MAX_uint64;
-	IgnitedAt = -2.;
 	Waves.Reset();
 	Afterglows.Reset();
 	if (Surface) Surface->ClearAllMeshSections();
 	if (Radiance) Radiance->SetVisibility(false);
 	SetComponentTickEnabled(false);
-}
-
-void UGhostBladeHeatComponent::Advance(UGhostCombatComponent& C)
-{
-	auto& M = C.Playing;
-	if (M.CommitFrame<0 || C.Frame < M.CommitFrame) return;
-	if (!bSpent)
-	{
-		bSpent = true;
-		Level = M.bSpendAll ? Cells() : FMath::Min(Cells(),1);
-		Energy = FMath::Max(0,Energy-Level);
-	}
-	if (!Level) return;
-	for (auto& Hit : M.Hits)
-	{
-		if (Hit.Ignition) continue;
-		Hit.Ignition = Level;
-
-		Hit.Damage *= 1.f + .15f*Level;
-		if (M.bSpendAll && Hit.PoiseDamage>=0.f) Hit.PoiseDamage *= 1.f+.10f*Level;
-		Hit.PresentationScale *= 1.f+.12f*Level;
-	}
 }
 
 void UGhostBladeHeatComponent::Fire(UGhostCombatComponent& C, const FGhostHitWindow& Hit)
@@ -111,7 +38,7 @@ void UGhostBladeHeatComponent::Fire(UGhostCombatComponent& C, const FGhostHitWin
 	Wave.ID = C.Playing.ID;
 	Wave.Serial = C.AttackSerial;
 	Wave.Payload = Hit;
-	Wave.Width = Hit.Radius + Hit.Ignition*12.f;
+	Wave.Width = Hit.Radius;
 	Wave.Remaining = C.Playing.WaveRange;
 	SetComponentTickEnabled(true);
 }
@@ -168,7 +95,7 @@ void UGhostBladeHeatComponent::TickComponent(float Delta, ELevelTick Type,FActor
 		{
 			if (FApp::CanEverRender())
 			{
-				Afterglows.Add({End,Wave.Direction,Wave.Travel,Wave.Width,Wave.Payload.Ignition,
+				Afterglows.Add({End,Wave.Direction,Wave.Travel,Wave.Width,
 					Wave.ID==TEXT("Katana.FullWave"),GetWorld()->GetAudioTimeSeconds()});
 			}
 			Waves.RemoveAtSwap(I);

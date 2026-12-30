@@ -62,6 +62,7 @@ void UGhostCombatComponent::CycleWeapon(int32 Direction)
 	const float Elapsed = Change.Age;
 	const auto Button = Pending.OnSwap;
 	CancelWeaponChange();
+	if (IsCounterShifting()) ReleaseShiftPose();
 	Equipment->Cycle(Direction);
 	auto* Set = SelectedSet();
 	// While a launched opponent is in reach the wheel alone selects the

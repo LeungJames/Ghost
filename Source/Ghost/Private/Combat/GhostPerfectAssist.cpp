@@ -143,7 +143,7 @@ float UGhostPartyComponent::PredictArrival() const
 bool UGhostPartyComponent::TryAssist(UGhostCombatComponent& Enemy, const FGhostHitContext& Contact,
 	bool bProjectile, float ContactTime, bool bSwordWave)
 {
-	if (bChanging || SwitchedAt < 0. || AssistedAt >= SwitchedAt || !Profile || !Combat || Combat->IsStunned() ||
+	if (bChanging || SwitchedAt < 0. || AssistedAt >= SwitchedAt || !Profile || !Combat || Combat->IsStunned() || Combat->IsCounterShifting() ||
 		!Hero->IsPlayerControlled() || Contact.Victim != Hero || !IsValid(Enemy.Character) ||
 		Contact.Attacker != Enemy.Character || Enemy.Character->IsA<AGhostCharacter>() ||
 		!Enemy.Health || Enemy.Health->IsDead()) return false;

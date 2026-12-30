@@ -18,6 +18,7 @@ public:
 	UFUNCTION(BlueprintCallable) void ToggleLock();
 	UFUNCTION(BlueprintCallable) void CycleTarget(int32 Direction);
 	UFUNCTION(BlueprintCallable) void ResetLock();
+	void FocusCounter(ACharacter* Enemy);
 	FRotator MovementRotation() const;
 	UFUNCTION(BlueprintPure) ACharacter* GetLockedTarget() const;
 	ACharacter* SelectTarget(FVector Direction, bool bRanged, ACharacter* Previous, float OverrideRange = 0.f) const;
@@ -43,4 +44,5 @@ private:
 	float RestLength = 0.f;
 	FVector RestOffset = FVector::ZeroVector;
 	float OccludedFor = 0.f;
+	float OrbitSide = 1.f;
 };

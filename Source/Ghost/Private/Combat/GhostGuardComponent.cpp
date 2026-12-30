@@ -271,7 +271,7 @@ bool UGhostGuardComponent::Block(const FGhostHitContext& Contact,const FGhostHit
 	if (!Faces(Toward)) return false;
 	const auto Cue = Hit.Presentation ? Hit.Presentation->Cue : FGhostPresentationCue();
 	const bool bHeavy = Cue.bHeavy || Cue.bLaunch || Cue.bCharged || Cue.bCounter || Hit.Shape == H::Wave;
-	float Cost = bHeavy ? (Hit.Ignition ? 37.5f+7.5f*Hit.Ignition : 38.f) : 15.f;
+	float Cost = bHeavy ? 38.f : 15.f;
 	if (bShot || bBolt)
 	{
 		Cost = bShot ? 3.f : 5.f;

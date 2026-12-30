@@ -164,7 +164,7 @@ FString UGhostTrainingComponent::Hint() const
 		{
 			const auto* PlayerCombat = Hero->FindComponentByClass<UGhostCombatComponent>();
 			const auto* PlayerSet = PlayerCombat ? PlayerCombat->SelectedSet() : nullptr;
-			if (PlayerSet) return Cue(TEXT("完美闪避   Shift / B"), Lead / Speed, PlayerSet->PerfectDodge.WindowSeconds / Speed);
+			if (PlayerSet) return Cue(TEXT("完美闪避   左 Shift / RB"), Lead / Speed, PlayerSet->PerfectDodge.WindowSeconds / Speed);
 			break;
 		}
 		if (Hit.IsFlurryCut() && IsSequence() && Lesson != EGhostLesson::AllParries)

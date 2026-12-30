@@ -23,6 +23,14 @@ using C = FLinearColor;
 const C Dark(.006f,.009f,.018f,.969f), Panel(.016f,.024f,.039f), White(.88f,.93f,1.f);
 const C Blue(.18f,.83f,.91f), Red(1.f,.17f,.19f), Dim(.39f,.48f,.61f), Gold(1.f,.65f,.24f);
 
+// The recorder stores logical commands, independent of which device supplied the edge.
+static FString InputLabel(FName Key)
+{
+	if (Key == TEXT("SHIFT")) return TEXT("左 Shift / RB");
+	if (Key == TEXT("LB")) return TEXT("右 Shift / LB");
+	return Key.ToString();
+}
+
 FString Name(FName ID)
 {
 	static const TMap<FName,FString> Names {
@@ -96,7 +104,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 					Box(518,532,244,34,Dark);
 					Box(518,532,244*(1.f-Lead/.28f),2,Tint);
 					const bool bReady = Lead < FGhostThreat::InstantSeconds * UGameplayStatics::GetGlobalTimeDilation(this);
-					Text(bRed ? TEXT("尾刀   ·   完美闪避") :
+					Text(bRed ? TEXT("尾刀 · 左 Shift / RB 完美闪避") :
 						bReady ? TEXT("尾刀   ·   弹反") : TEXT("尾刀   ·   松开防御"),640,550,16,Tint,true);
 				}
 			}
@@ -164,7 +172,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 	if (Page==2)
 	{
 		const TCHAR* K[] = {TEXT("陪练行为"),TEXT("双方生命"),TEXT("起始距离"),TEXT("人物朝向"),TEXT("练习速度"),
-			TEXT("提示强度"),TEXT("快慢分支"),TEXT("成功后反击"),TEXT("无限燃刃"),TEXT("换人免冷却"),
+			TEXT("提示强度"),TEXT("快慢分支"),TEXT("成功后反击"),TEXT("换人免冷却"),
 			TEXT("牵引免冷却"),TEXT("动作有效帧"),TEXT("判定轨迹"),TEXT("空战资源"),TEXT("固定招式"),TEXT("训练界面")};
 		const TCHAR* Modes[] = {TEXT("自由对决"),TEXT("木桩"),TEXT("持续架刀"),TEXT("固定出招")};
 		const TCHAR* Pools[] = {TEXT("正常"),TEXT("无限"),TEXT("脱战回复")};
@@ -182,9 +190,10 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 		const int32 HudMode = Hud ? int32(Hud->GetDisplayMode()) : 0;
 		const FString Values[] = {Modes[O.Mode],Pools[O.Health],Dist[O.Distance],Angles[O.Angle],
 			FString::Printf(TEXT("%d%%"),25*(O.Speed+1)),Hints[O.Hint],Branches[O.Variation],
-			O.bFullCombo ? TEXT("连段结束") : TEXT("3 秒"),Flag(O.bHeat),Flag(O.bParty),Flag(O.bChain),Flag(O.bFrames),
+			O.bFullCombo ? TEXT("连段结束") : TEXT("3 秒"),Flag(O.bParty),Flag(O.bChain),Flag(O.bFrames),
 			Flag(O.bTraces),Flag(O.bResources),Lab->DrillName(O.Drill),Huds[FMath::Clamp(HudMode,0,2)]};
-		for (int32 I=0;I<16;++I)
+		static_assert(UE_ARRAY_COUNT(K) == OptionCount && UE_ARRAY_COUNT(Values) == OptionCount);
+		for (int32 I=0;I<OptionCount;++I)
 		{
 			const float X = I>=8 ? 660.f : 159.f, Y = 225.f+(I%8)*42;
 			if (I==Cursor) { Box(X,Y-18,460,36,Panel); Box(X,Y-18,3,36,Blue); }
@@ -210,7 +219,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 			Text(FString::Printf(TEXT("%02d"),I+1),173,Y,13,Dim);
 			const auto* P = Page==3 ? &Inputs[Inputs.Num()-1-I] : nullptr;
 			Text(E ? FString::Printf(TEXT("%s  ·  %d"),*Name(E->Move),E->Window+1) :
-				P ? P->Key.ToString() : Lab->DrillName(I),215,Y,15,Cursor==I?White:Dim);
+				P ? InputLabel(P->Key) : Lab->DrillName(I),215,Y,15,Cursor==I?White:Dim);
 			if (E)
 			{
 				const TCHAR* Read = E->Result==EGhostRead::Hit ? TEXT("受击") : E->Result==EGhostRead::Break ? TEXT("破防") :
@@ -251,7 +260,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 			{
 				const float X = At-E.LeadMs*Rate;
 				Box(X-1,380,3,52,Gold);
-				Text(E.Response.ToString(),X,369,12,Gold,true);
+				Text(InputLabel(E.Response),X,369,12,Gold,true);
 			}
 			Text(TEXT("防御窗口"),609,449,13,Blue);
 			Text(TEXT("输入"),718,449,13,Gold);
@@ -273,7 +282,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 		else if (Page==3 && Rows)
 		{
 			const auto& P = Inputs[Rows-1-Cursor];
-			Text(P.Key.ToString(),609,247,24,White);
+			Text(InputLabel(P.Key),609,247,24,White);
 			Text(FString::Printf(TEXT("输入帧  %llu     相对最近一键  %.0f ms"),P.Frame,(P.At-Inputs.Last().At)*1000.),609,306,15,Dim);
 			Text(P.bHeld ? TEXT("已按住") : P.Cooldown>0.f ? TEXT("换人冷却中") : !P.bEligible ?
 				TEXT("当前动作不可迎击") : TEXT("新输入"),609,362,17,Blue);

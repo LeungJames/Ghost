@@ -23,21 +23,16 @@ struct FGhostWave
 	bool bHit = false;
 };
 
+/** Owns the katana's charge and travelling sword waves. Keep the original
+ * component type so character Blueprints retain their inherited subobject. */
 UCLASS()
 class GHOST_API UGhostBladeHeatComponent : public UActorComponent
 {
 	GENERATED_BODY()
 public:
 	UGhostBladeHeatComponent();
-	int32 Cells() const;
-	int32 ActiveLevel() const { return Level; }
-	float Pulse() const;
-	static int32 Award(float ErrorSeconds);
-	void Ignite();
 	void Reset();
-	void Open(const FGhostMoveDefinition& Move, bool bCarry);
-	void Advance(UGhostCombatComponent& Combat);
-	void Close();
+	void BeginCharge();
 	void Fire(UGhostCombatComponent& Combat, const FGhostHitWindow& Hit);
 protected:
 	virtual void TickComponent(float Delta,ELevelTick Type,FActorComponentTickFunction* Tick) override;
@@ -48,7 +43,6 @@ private:
 	{
 		FVector At, Direction;
 		float Travel, Width;
-		int32 Heat;
 		bool bFull;
 		double Start;
 	};
@@ -57,8 +51,4 @@ private:
 	UPROPERTY(Transient) TArray<FGhostWave> Waves;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Surface;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> Radiance;
-	int32 Energy = 0, Level = 0;
-	bool bAttempted = false, bSpent = false;
-	double IgnitedAt = -2.;
-	uint64 PressFrame = MAX_uint64;
 };

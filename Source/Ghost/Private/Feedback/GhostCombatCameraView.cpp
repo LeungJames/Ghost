@@ -10,6 +10,7 @@
 #include "Combat/GhostTargetingComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Combat/GhostOrbitBladeComponent.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/Scene.h"
 #include "Combat/GhostApproachComponent.h"
 #include "Training/GhostGymGameMode.h"
@@ -188,7 +189,7 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 	FVector Point = Focus;
 	FLinearColor Tint = Accent;
 	float Squeeze = 0.f, Recovery = -1.f, Shade = Dim;
-	const float Parry = Impact.bParry ? float(Now - Impact.Start) : 1.f;
+	const float Parry = Impact.bParry ? float(Now - Impact.Start) * (Impact.bShiftParry ? 1.7f : 1.f) : 1.f;
 	const bool bFlash = Parry >= 0.f && Parry < .25f;
 	const float Guard = float(Now-GuardAt)*60.f;
 	const float Evade = float(Now-DodgeAt);
@@ -227,9 +228,11 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 		Shade = .19f*(1.f-FMath::SmoothStep(5.f,12.f,Guard))+.43f*Press;
 		Blur = .18f*Press;
 	}
-	else if (Evade < .65f)
+	else if (Evade < (bShiftDodge ? .23f : .65f))
 	{
-		const float Sweep = 1.f-FMath::SmoothStep(.09f,.65f,Evade);
+		// Clear the monochrome veil in time to read the red trail and the first cut.
+		const float Sweep = bShiftDodge ? 1.f-FMath::SmoothStep(.035f,.23f,Evade)
+			: 1.f-FMath::SmoothStep(.09f,.65f,Evade);
 		Point = DodgePoint;
 		Mono = .82f*Sweep;
 		Recovery = .27f;
@@ -318,6 +321,191 @@ void UGhostCombatCameraModifier::ComposeMidKill(double Now)
 	const float Weight = GhostCombatView::Pulse(float(Now - MidKill.Start) / MidKillSeconds, .25f);
 	Applied.Travel.X = FMath::Lerp(Applied.Travel.X, FMath::Max(Applied.Travel.X, FinishTravel * MidKillStrength), Weight);
 	Applied.Lens = FMath::Lerp(Applied.Lens, FMath::Min(Applied.Lens, FinishLens * MidKillStrength), Weight);
+}
+
+void UGhostCombatCameraModifier::FrameAirLock(double Now, FMinimalViewInfo& View, float Aspect, const ACharacter* Target)
+{
+	if (Combat->IsCounterShifting())
+	{
+		AirLock = {};
+		return;
+	}
+
+	// Floor separation excludes differences in body size. Follow the actual
+	// launch even if the player stays grounded, releases the button or pursues late.
+	const FVector Foot = Hero->GetActorLocation() - FVector::UpVector * Hero->GetSimpleCollisionHalfHeight();
+	const float Height = Target ? float(Target->GetActorLocation().Z - Target->GetSimpleCollisionHalfHeight() - Foot.Z) : 0.f;
+	const float Weight = FMath::SmoothStep(8.f, 85.f, Height);
+	if (Weight <= 0.f && AirLock.Travel.IsNearlyZero(.1) && AirLock.Lens < .02f)
+	{
+		AirLock = {};
+		return;
+	}
+	const float Dt = LastView < 0. ? 0.f : FMath::Clamp(float(Now - LastView), 0.f, .08f);
+	const float Open = 1.f - FMath::Exp(-25.f * Dt);
+	const float Recover = 1.f - FMath::Exp(-10.f * Dt);
+	const float Lens = FMath::Max(0.f, 93.f - View.FOV) * FMath::SmoothStep(10.f, 220.f, Height);
+	AirLock.Lens = FMath::Lerp(AirLock.Lens, Lens, Lens > AirLock.Lens ? Open : Recover);
+	View.FOV += AirLock.Lens;
+	// With MaintainYFOV a wider viewport adds horizontal space only. Using
+	// the window aspect there would pull the camera too far back on wide screens.
+	const auto* PC = CameraOwner->GetOwningPlayerController();
+	const auto* Local = PC ? PC->GetLocalPlayer() : nullptr;
+	const auto Axis = View.AspectRatioAxisConstraint.Get(Local ? Local->AspectRatioAxisConstraint.GetValue() : AspectRatio_MaintainYFOV);
+	const bool bFixedY = Axis == AspectRatio_MaintainYFOV || (Axis == AspectRatio_MajorAxisFOV && Aspect <= 1.f);
+	const float VerticalAspect = bFixedY && View.AspectRatio > 0.f ? View.AspectRatio : Aspect;
+	const double Slope = FMath::Tan(FMath::DegreesToRadians(.5 * View.FOV)) / FMath::Max(.5f, VerticalAspect);
+	FVector Desired = FVector::ZeroVector;
+	FVector Head = FVector::ZeroVector;
+	if (Weight > 0.f)
+	{
+		Head = Target->GetActorLocation() + FVector::UpVector * Target->GetSimpleCollisionHalfHeight();
+		const double Lead = FMath::Clamp((Target->GetVelocity().Z - Hero->GetVelocity().Z) * .05, 0., 55.);
+		const FVector Top = View.Rotation.UnrotateVector(Head + FVector::UpVector * Lead - View.Location);
+		const FVector Bottom = View.Rotation.UnrotateVector(Foot - View.Location);
+		// Leave 14% above the enemy and 11% below the player. Solve for the
+		// smallest pullback that satisfies both projected edges at this FOV.
+		const double Above = Slope * .72, Below = Slope * .78;
+		const double MinLift = Top.Z - Above * Top.X;
+		const double MaxLift = Bottom.Z + Below * Bottom.X;
+		const double Pull = FMath::Max(0., (MinLift - MaxLift) / (Above + Below));
+		Desired = FVector(-Pull, 0., FMath::Max(0., MinLift - Above * Pull)) * Weight;
+	}
+	AirLock.Travel = FMath::Lerp(AirLock.Travel, Desired, Desired.X < AirLock.Travel.X ? Open : Recover);
+
+	// Never swing the eye through a wall. If the available arm is too short,
+	// spend pitch first, then widen only as much as the pair requires.
+	const FVector Eye = View.Location + View.Rotation.RotateVector(AirLock.Travel);
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostAirLock), false, Hero.Get());
+	if (Target) Query.AddIgnoredActor(Target);
+	const auto Probe = FCollisionShape::MakeSphere(12.f);
+	FHitResult Wall;
+	const bool bHit = GetWorld()->SweepSingleByChannel(Wall,View.Location,Eye,FQuat::Identity,ECC_Camera,Probe,Query);
+	const FVector SafeEye = bHit ? FMath::Lerp(View.Location,Eye,FMath::Max(0.f,Wall.Time-.02f)) : Eye;
+	if (!GetWorld()->SweepTestByChannel(Hero->GetActorLocation(),SafeEye,FQuat::Identity,ECC_Camera,Probe,Query))
+		View.Location = SafeEye;
+	if (Weight <= 0.f) return;
+	auto Elevation = [&](FVector Point)
+	{
+		const FVector Local = View.Rotation.UnrotateVector(Point - View.Location);
+		return FMath::Atan2(Local.Z, FMath::Max(1., Local.X));
+	};
+	const double High = Elevation(Head), Low = Elevation(Foot);
+	const double Limit = FMath::Atan(Slope * .83);
+	const double Center = (High + Low) * .5;
+	const double Tilt = High - Low > 2. * Limit ? Center : FMath::Clamp(0., High - Limit, Low + Limit);
+	View.Rotation.Pitch += FMath::Clamp(FMath::RadiansToDegrees(Tilt), -15., 45.) * Weight;
+	if (High - Low > 2. * Limit)
+	{
+		const double Required = FMath::Atan(FMath::Tan((High - Low) * .5) * VerticalAspect / .83);
+		const float Wide = FMath::Min(112.f, float(FMath::RadiansToDegrees(2. * Required)));
+		View.FOV = FMath::Lerp(View.FOV, FMath::Max(View.FOV, Wide), Weight);
+	}
+}
+
+float UGhostCombatCameraModifier::FrameCounterShift(double Now, FMinimalViewInfo& View, float Aspect)
+{
+	const FShiftPose Shoulder{View.Location, View.Rotation, View.FOV};
+	auto* Enemy = Combat->IsCounterShifting() ? Combat->CounterShiftTarget() : nullptr;
+	if (!IsValid(Enemy) && (Shift.Progress < 0.f || Shift.Progress >= .9f))
+	{
+		if (Shift.Progress >= .9f) Shift = {};
+		Shift.Previous = Shoulder;
+		return 0.f;
+	}
+
+	auto Blend = [](const FShiftPose& A, const FShiftPose& B, float T)
+	{
+		return FShiftPose{FMath::Lerp(A.Eye, B.Eye, T),
+			FQuat::Slerp(A.Look.Quaternion(), B.Look.Quaternion(), T).Rotator(), FMath::Lerp(A.Lens, B.Lens, T)};
+	};
+	FShiftPose Shot;
+	FVector Pivot;
+	float Weight;
+	if (IsValid(Enemy))
+	{
+		// Capture the shoulder before contact offsets. The arm can update a frame
+		// before or after the warp, so neither phase reads the capsule at crossing.
+		const float T = Combat->CounterShiftAlpha();
+		if (Enemy != Shift.Target.Get() || T < Shift.Progress || Shift.ReleaseAt >= 0.)
+		{
+			Shift.Entry = Shift.Previous.Lens > 0.f ? Shift.Previous : Shoulder;
+			Shift.Target = Enemy;
+			Shift.ReleaseAt = -1.;
+			RevealAt = -1.;
+		}
+		Shift.Progress = T;
+		const bool bRed = Combat->IsRedCounterShift();
+		if (bRed) bShiftDodge = true;
+		else if (Impact.bParry) Impact.bShiftParry = true;
+		const FVector From = Combat->CounterShiftStart();
+		const FVector To = Combat->CounterShiftEnd();
+		const FVector Path = To - From;
+		const FVector Center = Enemy->GetActorLocation();
+		const float Progress = FMath::SmoothStep(.06f,.87f,T);
+		Pivot = FMath::Lerp(Center, FMath::Lerp(From, To, Progress), .32) + FVector::UpVector * 6.;
+
+		// Open the angle on the side the player was already watching from.
+		// The free camera needs a shallower arc because it returns to the same yaw.
+		const float Strength = FMath::Min(1.f,GhostFeedback::CameraScale());
+		const bool bLocked = Targeting.IsValid() && Targeting->GetLockedTarget() == Enemy;
+		const double Yaw = Shift.Entry.Look.Yaw;
+		const double Bearing = FMath::FindDeltaAngleDegrees(Yaw, Path.Rotation().Yaw);
+		const double Turn = bLocked ? FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw, Hero->GetControlRotation().Yaw), -36., 36.)
+			: FMath::Clamp(Bearing - (Bearing < 0. ? -90. : 90.), -19., 19.);
+		const FRotator Look(FMath::Lerp(Shift.Entry.Look.Pitch, bRed ? -20. : -16., Strength),
+			Yaw + Turn * (bLocked ? 1.f : Strength), 0.);
+		const double Extent = FMath::Max(Enemy->GetSimpleCollisionHalfHeight(),Hero->GetSimpleCollisionHalfHeight());
+		const double Width = FMath::Min(560.,Path.Size2D());
+		const double Desired = Extent * FMath::Max(1.7f,Aspect) * 1.35 + Width * .42;
+		const double Radius = FMath::Lerp(double(ShoulderDistance), FMath::Max(double(ShoulderDistance),Desired), Strength);
+		const float Lens = FMath::Lerp(Shift.Entry.Lens, FMath::Max(Shift.Entry.Lens, bRed ? 88.f : 91.f), Strength);
+		const FShiftPose Wide{Pivot - Look.Vector() * Radius, Look, Lens};
+		const float Open = FMath::SmoothStep(0.f,.61f,T);
+		const float Return = FMath::SmoothStep(.56f,1.f,T);
+		Shot = Blend(Blend(Shift.Entry, Wide, Open), Shoulder, Return);
+		Weight = Open * (1.f - Return);
+	}
+	else
+	{
+		// A buffered strike, interruption or lost target can end the move early.
+		// Hand back to the live view on audio time, even under a hit stop.
+		if (Shift.ReleaseAt < 0.)
+		{
+			Shift.Entry = Shift.Previous;
+			Shift.ReleaseAt = Now;
+		}
+		const float Fade = FMath::SmoothStep(0.f,.09f,float(Now - Shift.ReleaseAt));
+		if (Fade >= 1.f)
+		{
+			Shift = {};
+			Shift.Previous = Shoulder;
+			return 0.f;
+		}
+		Shot = Blend(Shift.Entry, Shoulder, Fade);
+		Pivot = Hero->GetActorLocation();
+		Weight = 0.f;
+	}
+
+	// The ordinary shoulder was collision-tested, but a chord between two
+	// safe camera positions can still cut through a corner.
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostCounterCamera),false,Hero.Get());
+	if (Shift.Target.IsValid()) Query.AddIgnoredActor(Shift.Target.Get());
+	const auto Probe = FCollisionShape::MakeSphere(12.f);
+	FHitResult Wall;
+	if (Shift.Previous.Lens > 0.f && GetWorld()->SweepSingleByChannel(Wall,Shift.Previous.Eye,Shot.Eye,
+		FQuat::Identity,ECC_Camera,Probe,Query) && !Wall.bStartPenetrating)
+		Shot.Eye = Wall.Location + Wall.ImpactNormal * 2.;
+	if (GetWorld()->SweepSingleByChannel(Wall,Pivot,Shot.Eye,FQuat::Identity,ECC_Camera,Probe,Query))
+	{
+		if (Wall.bStartPenetrating || Wall.Distance < 60.f) Shot = Shoulder;
+		else Shot.Eye = Wall.Location + Wall.ImpactNormal * 2.;
+	}
+	View.Location = Shot.Eye;
+	View.Rotation = Shot.Look;
+	View.FOV = Shot.Lens;
+	Shift.Previous = Shot;
+	return Weight;
 }
 
 bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& View)
@@ -440,10 +628,13 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 		}
 	}
 	View.FOV = ShoulderFOV;
+	FrameAirLock(Now,View,Aspect,Target);
+	const float ShiftWeight = FrameCounterShift(Now,View,Aspect);
 	const float Visible = Boss.IsValid() && Hero->GetDistanceTo(Boss.Get()) < 1100.f ? Margin(View,Aspect,*Boss) : 0.f;
 	if (Impact.Kind != EBeat::None && Age() >= Impact.Seconds) Impact = {};
 	UpdateFraming(Now, Visible);
-	const AActor* FocusActor = Target ? Target : Impact.Kind != EBeat::None ? Opponent.Get() : nullptr;
+	const AActor* FocusActor = ShiftWeight > 0.f ? Shift.Target.Get() :
+		Target ? Target : Impact.Kind != EBeat::None ? Opponent.Get() : nullptr;
 	float Safe = Margin(View,Aspect,*Hero);
 	if (IsValid(FocusActor)) Safe = FMath::Min(Safe,Margin(View,Aspect,*FocusActor));
 
@@ -506,7 +697,8 @@ bool UGhostCombatCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 
 	// Keep both subjects within the original composition. Widening the view
 	// remains safe at the edge, pushing in and panning do not.
-	const float Scale = GhostFeedback::CameraScale();
+	// Leave the initial impact intact, then make room for the crossing arc.
+	const float Scale = GhostFeedback::CameraScale() * (1.f - .78f * ShiftWeight);
 	const double MaxTravel = bKill ? 116. : bCloseImpact ? 89. : 65.;
 	const float MaxLens = bKill ? 22.f : bCloseImpact ? 18.f : 14.f;
 	const double MaxPitch = bKill ? 12. : bCloseImpact ? 9. : 6.;

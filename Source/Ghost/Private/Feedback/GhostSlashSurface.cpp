@@ -1,7 +1,6 @@
 #include "Feedback/GhostWeaponFXComponent.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
-#include "Combat/GhostBladeHeatComponent.h"
 #include "Characters/GhostCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/Character.h"
@@ -84,27 +83,19 @@ void UGhostWeaponFXComponent::DrawSurface()
 	const auto* Hero = Cast<AGhostCharacter>(OwnerCharacter);
 	if (Hero && Hero->GetSword() && Hero->GetSword()->IsVisible() && !Set->WaveCharge.IsNone() && GhostFeedback::Attached())
 	{
-		const auto* Heat = OwnerCharacter->FindComponentByClass<UGhostBladeHeatComponent>();
 		const auto* M = Set->Find(Combat->CurrentMove());
-		const bool bCharge = M && M->ID==Set->WaveCharge;
-		if (Heat && (Heat->ActiveLevel() || Heat->Cells() || bCharge || Heat->Pulse()>0))
+		if (M && M->ID == Set->WaveCharge)
 		{
 			const auto Blade = Hero->GetSword()->GetComponentTransform();
 			const FVector From = Blade.TransformPosition(Set->BladeBase);
 			const FVector To = Blade.TransformPosition(Set->BladeTip);
-			const float Power = bCharge ? FMath::Clamp(Combat->GetFrame()/M->EndFrame,0.f,1.f) : 0.f;
-			const bool bBurn = Heat->ActiveLevel() || Heat->Cells();
-			const FLinearColor Hue = bBurn ? FLinearColor(1.f,.096f,.002f) : FLinearColor(.12f,.51f,1.f);
-			const float Fill = Heat->ActiveLevel() || bCharge ? 1.f : Heat->Cells()/3.f;
+			const float Power = FMath::Clamp(Combat->GetFrame()/FMath::Max(1,M->EndFrame),0.f,1.f);
+			const FLinearColor Hue(.12f,.51f,1.f);
+			const float H = 5.f+Power*15.f;
 			for (int I=0; I<=14; ++I)
 			{
-				const float U = I/14.f;
-				if (U>Fill && !Heat->Pulse()) break;
-				const FVector P = FMath::Lerp(From,To,U);
-				const float H = 5.f+Heat->Pulse()*13.f+Power*15.f;
+				const FVector P = FMath::Lerp(From,To,I/14.f);
 				State.Light.Halo(P,DrawFX.Right*H,DrawFX.Up*H,Hue,.23f+.36f*Power);
-				if (bBurn && GhostFeedback::Trails())
-					DrawFX.Flame(P, FVector::UpVector*(11+13*Power)+DrawFX.Right*(4*FMath::Cos(I+State.Clock*10)),4.f, I+State.Clock*16.f,.63f);
 			}
 		}
 	}

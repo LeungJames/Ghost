@@ -188,7 +188,7 @@ bool UGhostMoveSetDataAsset::CheckMoves(TArray<FText>& Errors) const
 			CheckLink(M.ID, B.Next);
 			if (!Valid(B.Start,B.End)) Error(M.ID,TEXT("Invalid branch window"));
 		}
-		for (int32 Frame : {M.CommitFrame, M.BeatFrame, M.LinkFrom, M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
+		for (int32 Frame : {M.LinkFrom, M.DodgeFrom, M.DrawFrame, M.SheatheFrame})
 			if (Frame != -1 && !Valid(Frame,Frame)) Error(M.ID,TEXT("Action marker out of range"));
 		if (M.Action == EGhostAction::Charge)
 		{

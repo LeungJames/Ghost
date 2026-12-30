@@ -210,6 +210,7 @@ void UGhostClashSubsystem::Tick(float DeltaTime)
 
 void UGhostCombatComponent::ClearCounter()
 {
+	bShiftOpening = false;
 	CounterRemaining = 0.f;
 	CounterTarget.Reset();
 	bCounterLeft = false;
@@ -302,5 +303,6 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	}
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
 		Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);
+	if (bBlue) BeginCounterShift(Enemy, false);
 	OnPerfectClash.Broadcast(Contact);
 }
