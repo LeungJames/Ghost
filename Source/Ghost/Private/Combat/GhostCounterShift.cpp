@@ -98,9 +98,9 @@ namespace GhostShift
 			{
 				for (float Sign : {Side,-Side})
 				{
-					const double Offset = Foe.GetSimpleCollisionRadius() + Width*(bRed ? 86. : 59.);
+					const double Offset = Foe.GetSimpleCollisionRadius() + Width*(bRed ? 113. : 85.);
 					Path.Width = Width;
-					Path.Control = Center + FVector::UpVector*(Width*(bRed ? 64. : 38.)) + Across*(Sign*Offset*2.);
+					Path.Control = Center + FVector::UpVector*(Width*(bRed ? 105. : 80.)) + Across*(Sign*Offset*2.);
 					if (!OpenLane(Hero,Foe,Path)) continue;
 					Path.Measure();
 					return true;

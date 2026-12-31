@@ -60,6 +60,7 @@ namespace
 		FGhostShiftPath Path;
 		FGhostSwitchPose Pose;
 		TWeakObjectPtr<UMaterialInstanceDynamic> Skin;
+		TWeakObjectPtr<UProceduralMeshComponent> RingCopy;
 		FVector Contact;
 		FLinearColor Edge, Core, InkColor;
 		double Began;
@@ -104,7 +105,7 @@ namespace
 				}
 				S.Phase = Random.FRand()*UE_TWO_PI;
 				S.Size = Random.FRandRange(.68f,2.2f);
-				S.Delay = Random.FRandRange(-.12f,.12f);
+				S.Delay = Random.FRandRange(-.31f,.31f);
 			};
 			auto Limb = [&](FName From, FName To, float Radius, int32 Count, float Extend = 0.f)
 			{
@@ -141,8 +142,35 @@ namespace
 			for (auto& Source : Pose.Sources)
 				if (auto* Weapon = Source.Get()) Weapons.Add(Weapon);
 			TInlineComponentArray<UProceduralMeshComponent*> Layers(&Actor);
+			// The thorn ring is procedural, unlike the staff and orbit blades.
+			// Mirror its local sections only at handoff, never its independent spells.
+			if (RingCopy.IsValid()) RingCopy->SetVisibility(false);
 			for (auto* Layer : Layers)
-				if (Layer->IsVisible() && Layer->ComponentHasTag(TEXT("GhostFloatingGrip"))) Weapons.Add(Layer);
+			{
+				if (!Layer->IsVisible() || !Layer->ComponentHasTag(TEXT("GhostFloatingGrip"))) continue;
+				Weapons.Add(Layer);
+				if (!RingCopy.IsValid())
+				{
+					auto* Copy = NewObject<UProceduralMeshComponent>(Surface.GetOwner(),NAME_None,RF_Transient);
+					Copy->SetupAttachment(&Surface);
+					Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Copy->SetCanEverAffectNavigation(false);
+					Copy->SetGenerateOverlapEvents(false);
+					Copy->SetCastShadow(false);
+					Copy->RegisterComponent();
+					RingCopy = Copy;
+				}
+				for (int32 I=0; I<Layer->GetNumSections(); ++I)
+				{
+					if (const auto* Section = Layer->GetProcMeshSection(I))
+					{
+						RingCopy->SetProcMeshSection(I,*Section);
+						RingCopy->SetMaterial(I,Skin.Get());
+					}
+				}
+				RingCopy->SetWorldTransform(Layer->GetComponentTransform());
+				RingCopy->SetVisibility(true);
+			}
 			// Keep the same number of grip particles even across a two-to-one swap.
 			for (int32 I=0,N=FMath::RoundToInt(180.f*Density); I<N; ++I)
 			{
@@ -164,8 +192,10 @@ namespace
 
 		void Arc(FBatch& Ink, FBatch& Glow, const FVector& View, float Age) const
 		{
-			const float Head = FMath::SmoothStep(Timing::Dissolve,Timing::Gather,Age);
-			const float Tail = FMath::SmoothStep(Timing::Dispersed,Timing::Reveal+.04f,Age);
+			// Separate the leading edge from the lagging wake. At the crossing
+			// the whole bend should read as a single brush stroke.
+			const float Head = FMath::SmoothStep(Timing::Dissolve,Timing::Cross+.034f,Age);
+			const float Tail = FMath::SmoothStep(Timing::Cross-.029f,Timing::Reveal+.04f,Age);
 			if (Head-Tail < .005f) return;
 			const int32 Bands = GhostFeedback::Full() ? (bRed ? 5 : 4) : 3;
 			const float Fade = 1.f-FMath::SmoothStep(Timing::Gather,Timing::Reveal+.04f,Age);
@@ -179,11 +209,11 @@ namespace
 					const FVector Along = Path.Tangent(T);
 					const FVector Across = Along.Cross(View).GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
 					const float Shape = FMath::Sin(UE_PI*U);
-					const float Twist = F*(bRed ? -9.f : 7.f) + Age*12.f + J*UE_TWO_PI/Bands;
+					const float Twist = F*(bRed ? -11.f : 9.f) + Age*12.f + J*UE_TWO_PI/Bands;
 					const FVector Bow = FVector::UpVector*FMath::Cos(Twist)+Along.Cross(FVector::UpVector)*FMath::Sin(Twist);
 					const float Ribbon = Path.Width * FMath::Sqrt(FMath::Max(0.f,Shape)) * (1.f+.14f*FMath::Sin(21.f*F+Twist));
-					const FVector P = Path.At(T) + Bow*(Ribbon*(J ? 11.f+J*2.f : 3.f));
-					const FVector W = Across*(Ribbon*(J ? (J==1 ? 7.f : 3.3f) : bRed ? 43.f : 35.f));
+					const FVector P = Path.At(T) + Bow*(Ribbon*(J ? 12.f+J*3.5f : 5.f));
+					const FVector W = Across*(Ribbon*(J ? (J==1 ? 7.f : 3.3f) : bRed ? 47.f : 39.f));
 					const float A = Fade*Shape;
 					if (!J)
 					{
@@ -195,6 +225,13 @@ namespace
 						if (I) Ink.Bridge(5);
 						continue;
 					}
+					// Thin, pigmented eddies on the outside of the ink sheet leave a
+					// dark separation between the bright filaments under bloom.
+					const FVector Curl = Bow*(Ribbon*(18.f+J*2.f));
+					Ink.Point(P+Curl-W*2.,InkColor,0.f);
+					Ink.Point(P+Curl,InkColor,A*.87f);
+					Ink.Point(P+Curl+W*1.2,Edge*.15f,A*.38f);
+					if (I) Ink.Bridge(3);
 					Glow.Point(P-W,Edge,0.f);
 					Glow.Point(P-W*.24,Edge,A*.53f);
 					Glow.Point(P,Core,A*.78f);
@@ -225,7 +262,11 @@ namespace
 				MID->SetScalarParameterValue(TEXT("Progress"),.82f*FMath::Clamp(Progress,0.f,1.f));
 			}
 			const bool bBody = Hero->IsHidden() && (Age < Timing::Dispersed || (bReturn && Age < Timing::Reveal));
-			if (!bBody) Pose.Hide();
+			if (!bBody)
+			{
+				Pose.Hide();
+				if (RingCopy.IsValid()) RingCopy->SetVisibility(false);
+			}
 			else if (!bReturn && Pose.Sources.IsEmpty()) Capture(Surface,false);
 
 			FBatch Ink, Glow;
@@ -249,26 +290,27 @@ namespace
 					if (Life < -.025f || (!bDrop && Age >= S.Land+.045f)) continue;
 					const float U = FMath::SmoothStep(S.Leave,S.Land,Age);
 					const float Mid = 4.f*U*(1.f-U);
-					const float T = Path.Parameter(U+Mid*S.Delay);
+					const float T = Path.Parameter(U+Mid*S.Delay*(.84f+.16f*Mid));
 					const FVector Along = Path.Tangent(T);
 					const float Theta = S.Phase + U*(bRed ? -8.f : 6.f);
 					const FVector Vortex = Along.Cross(FVector::UpVector)*FMath::Sin(Theta) + FVector::UpVector*FMath::Cos(Theta);
-					const float Radius = Path.Width*(bDrop ? (bRed ? 60.f : 42.f) : 12.f+I%16);
+					const float Radius = Path.Width*(bDrop ? (bRed ? 64.f : 48.f)*(1.f+S.Delay) : 17.f+I%23);
 					FVector P = Path.At(T) + FMath::Lerp(S.From,S.To,U)*FMath::Square(1.f-Mid) + Vortex*(Radius*Mid);
 					if (bDrop)
 						P += Along*(Mid*S.Delay*120.f) + (Vortex*64.+FVector::UpVector*(38.-59.*After))*After;
 					const float A = FMath::SmoothStep(-.025f,.012f,Life) *
 						(bDrop ? 1.f-After : 1.f-FMath::SmoothStep(S.Land-.012f,S.Land+.045f,Age));
-					const FVector Axis = (Right*FMath::Cos(S.Phase)+Up*FMath::Sin(S.Phase))*S.Size;
-					const FVector Ray = Axis+FVector::VectorPlaneProject(Along,View)*(Mid*(bDrop ? 12.f : 7.f));
-					const FVector Cross = Ray.Cross(View).GetSafeNormal(UE_SMALL_NUMBER,Up)*S.Size;
-					if (bDrop || I%3 == 0)
-						Glow.Star(P,Ray,Cross,I%4 ? Edge : Core,A*.78f);
+					const float Size = S.Size*(1.f-.62f*Mid);
+					const FVector Axis = (Right*FMath::Cos(S.Phase)+Up*FMath::Sin(S.Phase))*Size;
+					const FVector Ray = Axis+FVector::VectorPlaneProject(Along,View)*(Mid*(bDrop ? 5.f : 3.f));
+					const FVector Cross = Ray.Cross(View).GetSafeNormal(UE_SMALL_NUMBER,Up)*Size;
+					if (bDrop || I%5 == 0)
+						Glow.Star(P,Ray,Cross,I%4 ? Edge : Core,A*(.74f-.45f*Mid));
 					else
 					{
 						const int32 At = Ink.V.Num();
-						Ink.Point(P+Ray,I%4 ? InkColor : Core,A);
-						Ink.Point(P+Cross,Edge,.67f*A);
+						Ink.Point(P+Ray,I%4 ? InkColor : Core*(1.f-.85f*Mid),A);
+						Ink.Point(P+Cross,Edge*(1.f-.9f*Mid),.67f*A);
 						Ink.Point(P-Cross-Ray,InkColor,.54f*A);
 						Ink.Indices.Append({At,At+1,At+2});
 					}
