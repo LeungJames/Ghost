@@ -29,7 +29,7 @@ public:
 	virtual bool SampleCombatStance(FGhostGuardPose& Out) const override;
 	UFUNCTION(BlueprintPure, Category=Combat) bool IsSecondPhase() const;
 	bool IsDrawing() const;
-	/** The preselected ending of an Eclipse or Tempest string, including passive drills. */
+	/** Next authored step of a live string, including passive drills. */
 	FName PendingFinisher() const;
 	/** Consume a parried cut. Returns true if this contact broke the rival's stance. */
 	bool Deflected(FName MoveID, int32 Window, ACharacter& Defender);

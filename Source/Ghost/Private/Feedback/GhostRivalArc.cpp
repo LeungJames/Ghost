@@ -2,6 +2,7 @@
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGuardComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -126,7 +127,9 @@ void UGhostRivalVisualComponent::DrawArc()
 	if (PC) PC->GetPlayerViewPoint(Eye,View);
 	const FVector Right = View.Quaternion().GetRightVector(), Up = View.Quaternion().GetUpVector();
 	const float Density = FMath::Clamp(GhostFeedback::ParticleScale(),0.f,2.f);
-	if (!bHidden && bDrawn)
+	const auto* Move = Set.Find(Rival->Combat->CurrentMove());
+	const bool bThreatTail = Move && (Move->ID == TEXT("Rival.TailBlue") || Move->ID == TEXT("Rival.TailRed"));
+	if (!bHidden && (bDrawn || bThreatTail))
 	{
 		const auto& SwordPose = Sword->GetComponentTransform();
 		const FVector Root = SwordPose.TransformPosition(Set.BladeBase);
@@ -141,11 +144,28 @@ void UGhostRivalVisualComponent::DrawArc()
 		if (GhostFeedback::Attached())
 		{
 			const float A = bGuard || IsDrawing() || LastWindow>=0 ? .69f : .105f;
-			Line(Light,Root,Tip,View.Vector(),1.45f,Silver,A);
+			if (bDrawn) Line(Light,Root,Tip,View.Vector(),1.45f,Silver,A);
 			if (bGuard || IsDrawing()) Light.Star(Tip,Up*10,Right*6,Pearl,.82f);
+			// Follow the sword mesh through the handoff from sheath to hand.
+			// The independent threat glyph and landing ring remain visible with trails off.
+			float Progress = 0.f;
+			if (bThreatTail && FGhostThreat::Warning(*Move,Rival->Combat->GetFrame(),Progress) != INDEX_NONE)
+			{
+				const bool bBlue = Move->Hits[0].Threat == EGhostThreatType::Blue;
+				const FLinearColor Color = bBlue ? FLinearColor(.012f,.26f,1.f) : FLinearColor(1.f,.007f,.023f);
+				const float Draw = Move->DrawFrame / float(Move->Hits[0].Start);
+				const float Phase = bDrawn ? FMath::SmoothStep(Draw,1.f,Progress)
+					: 1.f-FMath::SmoothStep(0.f,Draw,Progress);
+				const FVector At = FMath::Lerp(Root,Tip,Phase);
+				const float Flash = 1.f-FMath::SmoothStep(0.f,.10f,FMath::Abs(Progress-.94f));
+				Line(Light,Root,Tip,View.Vector(),6.f,Color,.18f+.3f*Progress);
+				Line(Light,bDrawn ? Root : Tip,At,View.Vector(),3.f,Color,.82f);
+				Light.Halo(At,Right*27.,Up*27.,Color,.57f+.33f*Flash);
+				Light.Star(At,Right*(14.+36.*Flash),Up*3.,Pearl,.55f+.45f*Flash);
+				Light.Star(At,Up*24.,Right*3.,Pearl,Flash);
+			}
 			// The closing glint travels down the actual edge. Do not tint a
 			// red or blue defense cue, or reveal a feint as a final attack.
-			const auto* Move = Set.Find(Rival->Combat->CurrentMove());
 			if (Move && !Move->Hits.IsEmpty())
 			{
 				const auto& Tail = Move->Hits.Last();

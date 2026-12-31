@@ -42,6 +42,32 @@ struct GHOST_API FGhostRivalChoice
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Slow = NAME_None;
 };
 
+/** Prefix moves contain only ordinary contacts. The hybrid string also needs a
+ *  separate rushing pair between the outbound waves and the threat. */
+USTRUCT(BlueprintType)
+struct GHOST_API FGhostRivalFinisher
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Opener;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Blue;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Red;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName BlueRush;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName RedRush;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName BlueTail;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName RedTail;
+
+	FName Next(FName Current) const
+	{
+		if (Current.IsNone()) return NAME_None;
+		if (Current == Blue) return BlueRush.IsNone() ? BlueTail : BlueRush;
+		if (Current == Red) return RedRush.IsNone() ? RedTail : RedRush;
+		if (Current == BlueRush) return BlueTail;
+		if (Current == RedRush) return RedTail;
+		return NAME_None;
+	}
+};
+
 USTRUCT(BlueprintType)
 struct GHOST_API FGhostRivalEscape
 {
@@ -91,6 +117,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(Units="s", ClampMin=0)) float SecondFlurryCooldown = 3.5f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(Units="s", ClampMin=0)) float WaveCooldown = 4.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(Units="s", ClampMin=0)) float FinaleCooldown = 10.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(Units="s", ClampMin=0)) float FirstSpecialCooldown = 5.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(Units="s", ClampMin=0)) float SecondSpecialCooldown = 3.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(ClampMin=0, ClampMax=1)) float FirstFinisherChance = .30f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(ClampMin=0, ClampMax=1)) float SecondFinisherChance = .60f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(TitleProperty="Opener")) TArray<FGhostRivalFinisher> Finishers;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(TitleProperty="ID")) TArray<FGhostRivalChoice> Attacks;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category=AI, meta=(ClampMin=0, ClampMax=1)) float PhaseThreshold = .5f;
@@ -98,8 +129,18 @@ public:
 	UPROPERTY(EditAnywhere, Category=AI, meta=(Units="s", ClampMin=1, ClampMax=10)) float Memory = 6.f;
 	UPROPERTY(EditAnywhere, Category=AI, meta=(ClampMin=0, ClampMax=".65")) float ReadChance = .61f;
 
+	const FGhostRivalFinisher* Finisher(FName ID) const
+	{
+		return ID.IsNone() ? nullptr : Finishers.FindByPredicate([ID](const FGhostRivalFinisher& F)
+		{
+			return F.Opener == ID || F.Blue == ID || F.Red == ID || F.BlueRush == ID || F.RedRush == ID;
+		});
+	}
+
 	const FGhostRivalChoice* Choice(FName ID) const
 	{
+		if (const auto* Branch = Finisher(ID); Branch && (ID == Branch->Blue || ID == Branch->Red))
+			ID = Branch->Opener;
 		return ID.IsNone() ? nullptr : Attacks.FindByPredicate([ID](const FGhostRivalChoice& Attack)
 		{
 			return Attack.ID == ID || Attack.Slow == ID;

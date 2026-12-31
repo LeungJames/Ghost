@@ -15,7 +15,9 @@ public:
 	void Observe(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,double Now);
 	void RegisterHit(const AGhostRivalCharacter& Rival,const FGhostResolvedHit& Hit,double Now);
 	void RegisterDeflection(const AGhostRivalCharacter& Rival,double Now);
-	FName Variant(const FGhostRivalChoice& Choice,const FGhostQuickTrainingSettings* Settings) const;
+	FName Variant(const UGhostRivalProfile& Profile,const FGhostRivalChoice& Choice,bool bSecond,double Now,
+		const FGhostQuickTrainingSettings* Settings = nullptr) const;
+	void SpecialStarted(const UGhostRivalProfile& Profile,bool bSecond,double Now);
 	bool CanAnswer(const FGhostRivalChoice& Choice,double Now) const;
 	FName Choose(const AGhostRivalCharacter& Rival,const UGhostRivalProfile& Profile,const APawn& Target,double Now) const;
 	void Commit(AGhostRivalCharacter& Rival,FName ID,double Now);
@@ -67,6 +69,7 @@ private:
 	double FlurryReady = 0., WaveReady = 0., EscapeReady = 0., FinaleReady = 0.;
 	bool bLastLongString = false;
 	bool bNextSlow = false;
+	float EndingRoll = .5f;
 	FVector DodgeOrigin = FVector::ZeroVector;
 	FName PreviousAction, LastChoice;
 	double LastExchange = -10.;

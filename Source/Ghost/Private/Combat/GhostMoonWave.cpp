@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatProjectile.h"
+#include "AI/GhostRivalProfile.h"
 #include "Characters/GhostCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostExecutionComponent.h"
@@ -173,6 +174,14 @@ void AGhostCombatProjectile::FinishWave(ACharacter* Other, FVector Point, float 
 	{
 		const FVector Incident = Velocity;
 		ReflectWave(*Hero,Point,bAssist);
+		// Stop only the pending threat route of this cast. Detached waves still
+		// travel and reflect independently, even if a new attack has started.
+		if (bAssist && Source->AttackSerial == Serial && Source->CurrentMove() == ID)
+		{
+			const auto* Set = Cast<UGhostRivalProfile>(Source->CurrentSet());
+			const auto* Branch = Set ? Set->Finisher(ID) : nullptr;
+			if (Branch && !Branch->Next(ID).IsNone()) Source->RetireFollowUps();
+		}
 		if (!bAssist)
 		{
 			// Consume exactly one press. Keep ordinary defense available for

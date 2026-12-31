@@ -9,6 +9,7 @@ enum class EGhostIntensity : uint8 { Off, Low, Normal, High };
 enum class EGhostEscape : uint8 { Off, Normal, Aggressive };
 enum class EGhostTail : uint8 { Random, Quick, Slow };
 enum class EGhostFinale : uint8 { Random, Blue, Red };
+enum class EGhostStringEnd : uint8 { Normal, Red, Blue, Color, Mixed };
 enum class EGhostPatternType : uint8 { Standard, Flurry, Eclipse, Mixed };
 
 struct FGhostPattern
@@ -37,6 +38,7 @@ struct GHOST_API FGhostQuickTrainingSettings
 	EGhostEscape Escape = EGhostEscape::Normal;
 	EGhostTail Tail = EGhostTail::Random;
 	EGhostFinale Finale = EGhostFinale::Random;
+	EGhostStringEnd StringEnd = EGhostStringEnd::Normal;
 	bool bTailCue = false;
 
 	bool IsRival() const { return Partner == EGhostPartner::Rival; }

@@ -12,6 +12,7 @@
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
+#include "Combat/GhostThreat.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -47,6 +48,7 @@ void AGhostRivalCharacter::OnConstruction(const FTransform& Transform)
 void AGhostRivalCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	Brain.Reset();
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	if (auto* Anim = GetMesh()->GetAnimInstance()) Anim->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
 	Guard->OnBlocked.AddUObject(this,&AGhostRivalCharacter::OnBlock);
@@ -80,7 +82,7 @@ FName AGhostRivalCharacter::SelectAttack(const APawn& Target, bool bPursuing) co
 			const auto* Choice = Profile->Choice(S->FixedMove());
 			const float Gap = GetHorizontalDistanceTo(&Target);
 			return Choice && (!Choice->bLate || IsSecondPhase()) && Gap >= Choice->NearRange && Gap <= Choice->FarRange
-				? Brain.Variant(*Choice,S) : NAME_None;
+				? Brain.Variant(*Profile,*Choice,IsSecondPhase(),GetWorld()->GetTimeSeconds(),S) : NAME_None;
 		}
 	}
 	return Brain.Choose(*this,*Profile,Target,GetWorld()->GetTimeSeconds());
@@ -117,6 +119,10 @@ void AGhostRivalCharacter::BeginAction(FName Move)
 	else if (Move == TEXT("Rival.Tempest")) Ending = TEXT("Rival.TempestRush");
 	else if (Move == TEXT("Rival.EscapeBack") || Move == TEXT("Rival.EscapeLeft") || Move == TEXT("Rival.EscapeRight"))
 		PrepareEscape(Move);
+	else if (const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get()))
+	{
+		if (const auto* Branch = Profile->Finisher(Move)) Ending = Branch->Next(Move);
+	}
 }
 
 void AGhostRivalCharacter::OnHitResolved(const FGhostResolvedHit& Hit)
@@ -131,10 +137,7 @@ void AGhostRivalCharacter::OnHitResolved(const FGhostResolvedHit& Hit)
 
 FName AGhostRivalCharacter::PendingFinisher() const
 {
-	const FName Current = Combat->CurrentMove();
-	if (!Combat->CanFollowUp() || (Current != TEXT("Rival.Eclipse") && Current != TEXT("Rival.Tempest")))
-		return NAME_None;
-	return Ending;
+	return Combat->CanFollowUp() && !Combat->CurrentMove().IsNone() ? Ending : NAME_None;
 }
 
 void AGhostRivalCharacter::OnBlock(bool bLeft)
@@ -253,10 +256,12 @@ void AGhostRivalCharacter::AdvanceEscape(const ACharacter& Player,float Frame)
 	EscapeTravel = FVector::ZeroVector;
 	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
 	if (!Profile) return;
-	const FName Next = GhostRivalEscape::Answer(*Profile,Brain,S,IsSecondPhase(),GetWorld()->GetTimeSeconds(),
-		ToPlayer.Size2D(),Reply);
+	const double Now = GetWorld()->GetTimeSeconds();
+	const FName Answer = GhostRivalEscape::Answer(*Profile,Brain,S,IsSecondPhase(),Now,ToPlayer.Size2D(),Reply);
 	Reply = NAME_None;
-	if (Next.IsNone()) return;
+	const auto* Choice = Profile->Choice(Answer);
+	if (!Choice) return;
+	const FName Next = Brain.Variant(*Profile,*Choice,IsSecondPhase(),Now);
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostRivalAnswer),false,this);
 	Query.AddIgnoredActor(&Player);
 	if (!GetWorld()->LineTraceTestByChannel(GetActorLocation(),Player.GetActorLocation(),ECC_Visibility,Query) &&
@@ -303,7 +308,9 @@ void AGhostRivalCharacter::AdvanceString(const FGhostMoveDefinition& Move,const 
 			const FVector Aim = Toward.GetSafeNormal2D();
 			if (FMath::Abs(Toward.Z) > 108. || Toward.Size2D() > 360. ||
 				Aim.Dot(GetActorForwardVector()) < .42) continue;
-			const bool bTide = I == 2 && (Move.ID == TEXT("Rival.Tide") || Move.ID == TEXT("Rival.TideSlow"));
+			const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
+			const auto* Choice = I == 2 && Profile ? Profile->Choice(Move.ID) : nullptr;
+			const bool bTide = Choice && Choice->ID == TEXT("Rival.Tide");
 			const double Travel = FMath::Clamp(Toward.Size2D()-112.,0.,6.*(Lock-Begin));
 			Step.Translation = Aim*Travel;
 			if (bTide) Step.Translation += FVector::CrossProduct(FVector::UpVector,Aim)*92.;
@@ -326,14 +333,18 @@ void AGhostRivalCharacter::AdvanceString(const FGhostMoveDefinition& Move,const 
 void AGhostRivalCharacter::AdvanceFinisher(const FGhostMoveDefinition& Move,const ACharacter& Player,float Frame)
 {
 	if (Move.Hits.IsEmpty()) return;
-	const bool bRush = Move.ID == TEXT("Rival.Tempest");
+	const auto* Profile = Cast<UGhostRivalProfile>(Combat->MoveSet.Get());
+	const bool bRush = Move.Hits.Last().IsSwordWave();
+	const bool bCloseTail = !bRush && Profile && Profile->Finisher(Move.ID);
 	const float Release = Move.Hits.Last().End+1.f;
-	if (Frame < Release + (bRush ? 8.f : 3.f)) return;
+	// Keep the last accent's contact and recovery outside threat protection.
+	if (Frame < Release + (bRush ? 8.f : bCloseTail ? 6.f : 3.f)) return;
 	const FVector Toward = Player.GetActorLocation()-GetActorLocation();
 	const FVector Aim = Toward.GetSafeNormal2D();
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostRivalEnding),false,this);
 	Query.AddIgnoredActor(&Player);
-	if (FMath::Abs(Toward.Z)>145. || Aim.Dot(GetActorForwardVector()) < .18 ||
+	if ((bCloseTail && Toward.Size2D() > 235.) || FMath::Abs(Toward.Z)>145. ||
+		Aim.Dot(GetActorForwardVector()) < .18 ||
 		GetWorld()->LineTraceTestByChannel(GetActorLocation(),Player.GetActorLocation(),ECC_Visibility,Query))
 	{
 		Ending = NAME_None;
@@ -358,7 +369,13 @@ void AGhostRivalCharacter::AdvanceFinisher(const FGhostMoveDefinition& Move,cons
 	Ending = NAME_None;
 	const double Turn = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw,Aim.Rotation().Yaw);
 	SetActorRotation(FRotator(0.,GetActorRotation().Yaw+FMath::Clamp(Turn,-30.,30.),0.));
-	if (Combat->TryStartMove(Next)) WindupTurnRate = 0.f;
+	if (!Combat->TryStartMove(Next)) return;
+	WindupTurnRate = 0.f;
+	// Authored continuations bypass AttackStarted. Spend the shared cooldown
+	// only once the warning itself starts, never on an interrupted prefix.
+	const auto* Tail = Profile ? Profile->Find(Next) : nullptr;
+	if (!IsPassive() && Tail && FGhostThreat::IsSpecial(*Tail))
+		Brain.SpecialStarted(*Profile,IsSecondPhase(),GetWorld()->GetTimeSeconds());
 }
 
 void AGhostRivalCharacter::Footwork()

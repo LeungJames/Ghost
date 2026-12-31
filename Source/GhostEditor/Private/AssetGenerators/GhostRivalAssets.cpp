@@ -53,7 +53,8 @@ static UAnimSequence* Compose(FName ID, int32 Last, TConstArrayView<FPiece> Part
 	Copy->bEnableRootMotion = false;
 	Copy->bForceRootLock = true;
 	Copy->RootMotionRootLock = ERootMotionRootLock::RefPose;
-	const bool bLeap = ID == TEXT("Rival.Fall");
+	const bool bCloseLeap = ID == TEXT("Rival.TailRed");
+	const bool bLeap = bCloseLeap || ID == TEXT("Rival.Fall");
 	TArray<FName> Bones;
 	Source->GetDataModel()->GetBoneTrackNames(Bones);
 	auto& Controller = Copy->GetController();
@@ -91,7 +92,7 @@ static UAnimSequence* Compose(FName ID, int32 Last, TConstArrayView<FPiece> Part
 			if (bLeap && Bone == TEXT("pelvis"))
 			{
 				// The ground target and attack capsule remain fixed to the projected floor.
-				const float Arc = FMath::Clamp(float(I-12)/46.f,0.f,1.f);
+				const float Arc = FMath::Clamp(bCloseLeap ? (I-8)/34.f : (I-12)/46.f,0.f,1.f);
 				Loc.Z += 4.f*Arc*(1.f-Arc)*107.f;
 			}
 			Location.Add(FVector3f(Loc));
@@ -375,6 +376,102 @@ struct FStrings
 		return M.Animation != nullptr;
 	}
 
+	bool ThreatTails()
+	{
+		// Keep the blade crossing and the floor impact on frames 33 and 42.
+		// Only the approach portion of the two takes is retimed.
+		if (auto* Blue = Builder.Add(TEXT("Rival.TailBlue"),E::Strike,false,0,64,-1))
+		{
+			auto* Draw = Clip(TEXT("Katana.Ground.Draw"));
+			const FPiece Parts[] = {{Draw,0,13,0,5},{Draw,13,21,5,8},
+				{Draw,21,33,8,14},{Draw,33,64,14,45}};
+			Blue->Animation = Compose(Blue->ID,Blue->EndFrame,Parts);
+			if (!Blue->Animation) return false;
+			Blue->Distance = 58.f;
+			Blue->TravelDelay = 21.f/60.f;
+			Blue->TravelSeconds = 11.f/60.f;
+			Blue->DrawFrame = 29; // The scabbard chimes; the blade clears four frames before contact.
+			Contact(*Blue,33,Role::HeavyFinisher,19.f,40.f);
+			Blue->Hits[0].Threat = EGhostThreatType::Blue;
+			Set.Deflections.Add(Blue->ID,Set.Deflections.FindRef(TEXT("Rival.Mirror")));
+			Builder.Sound(*Blue,TEXT("Draw"),24,1.12f);
+		}
+		if (auto* Red = Builder.Add(TEXT("Rival.TailRed"),E::Strike,false,0,75,-1))
+		{
+			auto* Impact = Clip(TEXT("Katana.Air.DiveLand"));
+			const FPiece Parts[] = {{Clip(TEXT("Katana.Air.DiveStart")),0,18,0,9},
+				{Clip(TEXT("Katana.Air.DiveLoop")),14,41,0,19,4},
+				{Impact,37,42,0,3,4},{Impact,42,75,3,36}};
+			Red->Animation = Compose(Red->ID,Red->EndFrame,Parts);
+			if (!Red->Animation) return false;
+			Red->Distance = 60.f;
+			Red->TravelDelay = 8.f/60.f;
+			Red->TravelSeconds = 32.f/60.f;
+			Red->DrawFrame = 0;
+			auto& Hit = Builder.Hit(*Red,42,45,22.f,0.f,.06f,TEXT("Heavy"));
+			Hit.Cut = Role::HeavyFinisher;
+			Hit.Threat = EGhostThreatType::Red;
+			Hit.Shape = EGhostHitShape::Impact;
+			Hit.bCanClash = Hit.bCanBeClashed = false;
+			Hit.OriginOffset = FVector(80,0,20);
+			Hit.Radius = 150.f;
+			Hit.Stun = .38f;
+			Hit.Reaction.Type = R::Slam;
+			Hit.Knockback = 420.f;
+			Builder.Sound(*Red,TEXT("Slam"),42,.84f);
+		}
+		return true;
+	}
+
+	// Share the authored sequence and contacts. Retire the ordinary last cut
+	// entirely, including its recovery, on the two alternate branches.
+	bool Prefix(FName Source,FName ID,bool bWaves = false)
+	{
+		if (Set.Find(ID)) return true;
+		const FMove* Base = Set.Find(Source);
+		if (!Base || Base->Hits.Num() < 2) return false;
+		FMove M = *Base;
+		M.ID = ID;
+		if (!bWaves)
+		{
+			if (!M.Hits.Last().IsDecisive()) return false;
+			M.Hits.Pop(EAllowShrinking::No);
+			M.EndFrame = FMath::Min(M.EndFrame,M.Hits.Last().End+15);
+		}
+		Set.Moves.Add(MoveTemp(M));
+		return true;
+	}
+
+	bool Branches()
+	{
+		if (!ThreatTails()) return false;
+		for (const FName ID : {FName(TEXT("Rival.Shards")),FName(TEXT("Rival.Tide")),FName(TEXT("Rival.Rain")),
+			FName(TEXT("Rival.Mirage")),FName(TEXT("Rival.Stream")),FName(TEXT("Rival.Tempest"))})
+		{
+			const bool bHybrid = ID == TEXT("Rival.Tempest");
+			if (!Set.Finisher(ID))
+			{
+				auto& F = Set.Finishers.AddDefaulted_GetRef();
+				F.Opener = ID;
+				F.Blue = FName(*(ID.ToString()+TEXT(".Blue")));
+				F.Red = FName(*(ID.ToString()+TEXT(".Red")));
+				if (bHybrid)
+				{
+					F.BlueRush = TEXT("Rival.TempestRush.Blue");
+					F.RedRush = TEXT("Rival.TempestRush.Red");
+				}
+				F.BlueTail = TEXT("Rival.TailBlue");
+				F.RedTail = TEXT("Rival.TailRed");
+			}
+			const auto& F = *Set.Finisher(ID);
+			if (!Set.Find(F.BlueTail) || !Set.Find(F.RedTail) ||
+				!Prefix(ID,F.Blue,bHybrid) || !Prefix(ID,F.Red,bHybrid)) return false;
+			if (bHybrid && (!Prefix(TEXT("Rival.TempestRush"),F.BlueRush) ||
+				!Prefix(TEXT("Rival.TempestRush"),F.RedRush))) return false;
+		}
+		return true;
+	}
+
 	bool Install()
 	{
 		auto Pair = [&](FName ID,std::initializer_list<int32> Starts,bool bSingle,bool bLate,int32 Delay)
@@ -423,7 +520,7 @@ struct FStrings
 		Choice(TEXT("Rival.Tempest"),Family::Hybrid,true,6.f,.84f);
 		return Volley(TEXT("Rival.Crescent"),{34}) && Volley(TEXT("Rival.Twins"),{33,61}) &&
 			Volley(TEXT("Rival.Surge"),{30,54,79,121},true) &&
-			Volley(TEXT("Rival.Tempest"),{32,57},false,true) && Builder.IsValid();
+			Volley(TEXT("Rival.Tempest"),{32,57},false,true) && Branches() && Builder.IsValid();
 	}
 };
 
@@ -433,12 +530,13 @@ static bool Upgrade()
 	auto* Set = Load<UGhostRivalProfile>(TEXT("/Game/Combat/Data/DA_RivalMoveSet"));
 	auto* Sword = Load<UGhostMoveSetDataAsset>(TEXT("/Game/Combat/Data/DA_KatanaMoveSet"));
 	if (!Set || !Sword) return false;
-	const int32 Moves = Set->Moves.Num(), Choices = Set->Attacks.Num();
+	const int32 Moves = Set->Moves.Num(), Choices = Set->Attacks.Num(), Branches = Set->Finishers.Num();
 	FStrings Strings(*Set,*Sword);
 	if (!Strings.Install()) return false;
 	for (const auto& Choice : Set->Attacks)
 		if (!Set->Find(Choice.ID) || (!Choice.Slow.IsNone() && !Set->Find(Choice.Slow))) return false;
-	return Strings.Builder.Finish(Set->Moves.Num()!=Moves || Set->Attacks.Num()!=Choices) && FinishPresentation(*Set);
+	return Strings.Builder.Finish(Set->Moves.Num()!=Moves || Set->Attacks.Num()!=Choices ||
+		Set->Finishers.Num()!=Branches) && FinishPresentation(*Set);
 }
 
 static bool Build()

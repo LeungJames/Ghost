@@ -4,7 +4,6 @@
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGuardComponent.h"
 #include "Combat/GhostHealthComponent.h"
-#include "Combat/GhostThreat.h"
 #include "Engine/World.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -51,6 +50,7 @@ void FGhostRivalBrain::Reset()
 {
 	*this = FGhostRivalBrain();
 	bNextSlow = FMath::RandBool();
+	EndingRoll = FMath::FRand();
 }
 
 void FGhostRivalBrain::FPressure::Fade(const UGhostRivalProfile& Profile,double Now)
@@ -335,10 +335,30 @@ bool FGhostRivalBrain::CanAnswer(const FGhostRivalChoice& Choice,double Now) con
 	return !Time || Now-*Time >= Choice.Cooldown;
 }
 
-FName FGhostRivalBrain::Variant(const FGhostRivalChoice& Choice,const FGhostQuickTrainingSettings* Settings) const
+FName FGhostRivalBrain::Variant(const UGhostRivalProfile& Profile,const FGhostRivalChoice& Choice,
+	bool bSecond,double Now,const FGhostQuickTrainingSettings* Settings) const
 {
+	const bool bFixed = Settings && Settings->Behavior == EGhostBehavior::Fixed;
+	// A fixed drill can rehearse a specific tail every time. Free duels
+	// fall back to the original quick/slow mix while threats cool down.
+	if (const auto* F = Profile.Finisher(Choice.ID); F && (bFixed || Now >= SpecialReady))
+	{
+		switch (bFixed ? Settings->StringEnd : EGhostStringEnd::Mixed)
+		{
+		case EGhostStringEnd::Red: return F->Red;
+		case EGhostStringEnd::Blue: return F->Blue;
+		case EGhostStringEnd::Color: return EndingRoll < .5f ? F->Blue : F->Red;
+		case EGhostStringEnd::Mixed:
+		{
+			const float Chance = bSecond ? Profile.SecondFinisherChance : Profile.FirstFinisherChance;
+			if (EndingRoll < Chance) return EndingRoll < Chance*.5f ? F->Blue : F->Red;
+			break;
+		}
+		case EGhostStringEnd::Normal: break;
+		}
+	}
 	if (Choice.Slow.IsNone()) return Choice.ID;
-	if (Settings && Settings->Behavior == EGhostBehavior::Fixed && Settings->Tail != EGhostTail::Random)
+	if (bFixed && Settings->Tail != EGhostTail::Random)
 		return Settings->Tail == EGhostTail::Slow ? Choice.Slow : Choice.ID;
 	// Repeated condition queries cannot flip the result while turning.
 	return bNextSlow ? Choice.Slow : Choice.ID;
@@ -350,7 +370,12 @@ FName FGhostRivalBrain::Choose(const AGhostRivalCharacter& Rival,const UGhostRiv
 	const FName Evade = Escape(Rival,Profile,Target,Now);
 	if (!Evade.IsNone() && Profile.Find(Evade)) return Evade;
 	const auto* Choice = Profile.Choice(Evaluate(Rival,Profile,Target,Now).Move);
-	return Choice ? Variant(*Choice, nullptr) : NAME_None;
+	return Choice ? Variant(Profile,*Choice,Rival.IsSecondPhase(),Now) : NAME_None;
+}
+
+void FGhostRivalBrain::SpecialStarted(const UGhostRivalProfile& Profile,bool bSecond,double Now)
+{
+	SpecialReady = Now + (bSecond ? Profile.SecondSpecialCooldown : Profile.FirstSpecialCooldown);
 }
 
 void FGhostRivalBrain::Commit(AGhostRivalCharacter& Rival,FName ID,double Now)
@@ -394,11 +419,7 @@ void FGhostRivalBrain::Commit(AGhostRivalCharacter& Rival,FName ID,double Now)
 			FlurryReady = Now + (Rival.IsSecondPhase() ? Profile->SecondFlurryCooldown : Profile->FirstFlurryCooldown);
 		if (Choice->Sequence == E::Barrage || Choice->Sequence == E::Hybrid)
 			WaveReady = Now + Profile->WaveCooldown;
-		if (Choice->Sequence == E::Finale)
-		{
-			FinaleReady = Now + Profile->FinaleCooldown;
-			SpecialReady = Now + FGhostThreat::BossCooldown;
-		}
+		if (Choice->Sequence == E::Finale) FinaleReady = Now + Profile->FinaleCooldown;
 	}
 	if (ID == TEXT("Rival.EscapeBack") || ID == TEXT("Rival.EscapeLeft") || ID == TEXT("Rival.EscapeRight"))
 	{
@@ -407,9 +428,10 @@ void FGhostRivalBrain::Commit(AGhostRivalCharacter& Rival,FName ID,double Now)
 		EscapeReady = Now + Step.Cooldown;
 	}
 	if (GhostDuelAI::Evasive(ID)) EvadeReady = Now+2.5;
-	if (GhostDuelAI::Special(ID)) SpecialReady = Now+FGhostThreat::BossCooldown;
+	if (GhostDuelAI::Special(ID)) SpecialStarted(*Profile,Rival.IsSecondPhase(),Now);
 	RepeatCount = Read==LastRead ? FMath::Min(RepeatCount+1,2) : 1;
 	LastRead = Read;
 	bNextSlow = FMath::RandBool();
+	EndingRoll = FMath::FRand();
 	++Sequence;
 }
