@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Combat/Data/GhostMoveSetDataAsset.h"
+#include "Combat/GhostCounterShiftSettings.h"
 #include "GhostCombatComponent.generated.h"
 
 class ACharacter;
@@ -81,8 +82,9 @@ public:
 	UFUNCTION(BlueprintPure) bool CounterFromLeft() const { return bCounterLeft; }
 	UFUNCTION(BlueprintPure) bool IsCounterShifting() const { return Shift.StartTime >= 0.; }
 	float CounterShiftAlpha() const;
-	FVector CounterShiftStart() const { return Shift.Start; }
-	FVector CounterShiftEnd() const { return Shift.End; }
+	FVector CounterShiftStart() const { return Shift.Path.Start; }
+	FVector CounterShiftEnd() const { return Shift.Path.End; }
+	const FGhostShiftPath& CounterShiftPath() const { return Shift.Path; }
 	ACharacter* CounterShiftTarget() const;
 	bool IsRedCounterShift() const { return Shift.bRed; }
 	void ClearCounter();
@@ -265,7 +267,7 @@ private:
 	struct FCounterShift
 	{
 		double StartTime = -1.;
-		FVector Start = FVector::ZeroVector, End = FVector::ZeroVector;
+		FGhostShiftPath Path{};
 		TWeakObjectPtr<UAnimMontage> Pose;
 		TWeakObjectPtr<UGhostMoveSetDataAsset> PendingGrip;
 		uint8 PreviousMeshTick = 0;

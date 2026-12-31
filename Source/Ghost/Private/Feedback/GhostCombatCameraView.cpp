@@ -208,6 +208,19 @@ void UGhostCombatCameraModifier::Composite(double Now, const FMinimalViewInfo& V
 		Blur = .29f*Press;
 		Shade = .68f*(1.f-FMath::SmoothStep(.1f,.25f,Parry));
 	}
+	else if (Combat.IsValid() && Combat->IsCounterShifting())
+	{
+		using Timing = FGhostCounterShiftSettings;
+		const float Age = Combat->CounterShiftAlpha()*Timing::Duration;
+		const float Flow = 1.f-FMath::SmoothStep(Timing::Gather,Timing::Reveal,Age);
+		const auto& Lane = Combat->CounterShiftPath();
+		Point = Lane.At(Lane.Parameter(FMath::SmoothStep(Timing::Dissolve,Timing::Reveal,Age)));
+		Tint = Combat->IsRedCounterShift() ? FLinearColor(1.f,.09f,.02f) : FLinearColor(.03f,.49f,1.f);
+		Mono = (.52f+.28f*(1.f-FMath::SmoothStep(0.f,Timing::Dispersed,Age)))*Flow;
+		Blur = (.21f+.38f*(1.f-FMath::SmoothStep(0.f,Timing::Dispersed,Age)))*Flow;
+		Shade = .19f*Flow;
+		Squeeze = .026f*Flow;
+	}
 	else if (Burst < .46f)
 	{
 		Point = MagicCenter;
@@ -442,8 +455,12 @@ float UGhostCombatCameraModifier::FrameCounterShift(double Now, FMinimalViewInfo
 		const FVector To = Combat->CounterShiftEnd();
 		const FVector Path = To - From;
 		const FVector Center = Enemy->GetActorLocation();
-		const float Progress = FMath::SmoothStep(.06f,.87f,T);
-		Pivot = FMath::Lerp(Center, FMath::Lerp(From, To, Progress), .32) + FVector::UpVector * 6.;
+		using Timing = FGhostCounterShiftSettings;
+		const float Age = T*Timing::Duration;
+		const auto& Lane = Combat->CounterShiftPath();
+		const float Progress = FMath::SmoothStep(Timing::Dissolve,Timing::Reveal,Age);
+		const FVector Flow = Lane.At(Lane.Parameter(Progress));
+		Pivot = FMath::Lerp(Center,Flow,.33) + FVector::UpVector * 6.;
 
 		// Open the angle on the side the player was already watching from.
 		// The free camera needs a shallower arc because it returns to the same yaw.
@@ -457,12 +474,15 @@ float UGhostCombatCameraModifier::FrameCounterShift(double Now, FMinimalViewInfo
 			Yaw + Turn * (bLocked ? 1.f : Strength), 0.);
 		const double Extent = FMath::Max(Enemy->GetSimpleCollisionHalfHeight(),Hero->GetSimpleCollisionHalfHeight());
 		const double Width = FMath::Min(560.,Path.Size2D());
-		const double Desired = Extent * FMath::Max(1.7f,Aspect) * 1.35 + Width * .42;
+		const FVector Bend = Lane.At(.5f)-Center;
+		const double Desired = Extent * FMath::Max(1.7f,Aspect) * 1.35 + Width * .42 + Bend.Size2D()*.35;
 		const double Radius = FMath::Lerp(double(ShoulderDistance), FMath::Max(double(ShoulderDistance),Desired), Strength);
 		const float Lens = FMath::Lerp(Shift.Entry.Lens, FMath::Max(Shift.Entry.Lens, bRed ? 88.f : 91.f), Strength);
-		const FShiftPose Wide{Pivot - Look.Vector() * Radius, Look, Lens};
-		const float Open = FMath::SmoothStep(0.f,.61f,T);
-		const float Return = FMath::SmoothStep(.56f,1.f,T);
+		const FVector Slide = FVector::VectorPlaneProject(Bend,Look.Vector())*.34*Strength;
+		const FVector Eye = Pivot - Look.Vector()*Radius + Slide;
+		const FShiftPose Wide{Eye, (Pivot-Eye).Rotation(), Lens};
+		const float Open = FMath::SmoothStep(0.f,Timing::Cross,Age);
+		const float Return = FMath::SmoothStep(Timing::Gather,Timing::Duration,Age);
 		Shot = Blend(Blend(Shift.Entry, Wide, Open), Shoulder, Return);
 		Weight = Open * (1.f - Return);
 	}

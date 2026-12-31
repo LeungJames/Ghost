@@ -39,7 +39,38 @@ namespace GhostShift
 			FCollisionShape::MakeCapsule(Radius - 1.f, Half - 3.f), Query, Response);
 	}
 
-	static bool FindLanding(const ACharacter& Hero, const ACharacter& Foe, float Side, FVector& End)
+	static bool Supported(const ACharacter& Hero, const ACharacter& Foe, FVector& At)
+	{
+		const auto* Movement = Hero.GetCharacterMovement();
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShiftFloor), false, &Hero);
+		Query.AddIgnoredActor(&Foe);
+		const FVector Extent = FVector::UpVector*Movement->MaxStepHeight;
+		FHitResult Ground;
+		if (!Hero.GetWorld()->LineTraceSingleByChannel(Ground,At+Extent,At-Extent,ECC_Visibility,Query)
+			|| !Movement->IsWalkable(Ground) || Cast<APawn>(Ground.GetActor())) return false;
+		At.Z = Ground.ImpactPoint.Z;
+		return true;
+	}
+
+	static bool OpenLane(const ACharacter& Hero, const ACharacter& Foe, const FGhostShiftPath& Path)
+	{
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShiftLane),false,&Hero);
+		Query.AddIgnoredActor(&Foe);
+		const auto* Capsule = Hero.GetCapsuleComponent();
+		const FCollisionResponseParams Response(Capsule->GetCollisionResponseToChannels());
+		const auto Probe = FCollisionShape::MakeSphere(39.f*Path.Width);
+		FVector Previous = Path.Start;
+		for (int32 I=1; I<=16; ++I)
+		{
+			const FVector Next = Path.At(I/16.f);
+			if (Hero.GetWorld()->SweepTestByChannel(Previous,Next,FQuat::Identity,
+				Capsule->GetCollisionObjectType(),Probe,Query,Response)) return false;
+			Previous = Next;
+		}
+		return true;
+	}
+
+	static bool FindLanding(const ACharacter& Hero, const ACharacter& Foe, float Side, bool bRed, FGhostShiftPath& Path)
 	{
 		const auto* Movement = Hero.GetCharacterMovement();
 		const FVector Center = Foe.GetActorLocation();
@@ -49,23 +80,32 @@ namespace GhostShift
 		const double FloorZ = Center.Z - Foe.GetSimpleCollisionHalfHeight();
 		const double MaxStep = Movement->MaxStepHeight;
 		const bool bAir = Movement->IsFalling();
-		FCollisionQueryParams Query(SCENE_QUERY_STAT(GhostShiftFloor), false, &Hero);
-		Query.AddIgnoredActor(&Foe);
+		Path.Start = Hero.GetActorLocation();
 		// Try the rear centre first, then either rear quarter. A wall, another
 		// fighter or the edge of the arena may rule out all five positions.
 		for (const float Angle : {0.f, 38.f, -38.f, 68.f, -68.f})
 		{
 			FVector At = Center + Back.RotateAngleAxis(Angle * Side, FVector::UpVector) * Distance;
 			At.Z = FloorZ;
-			FHitResult Ground;
-			const FVector Extent = FVector::UpVector * MaxStep;
-			if (!Hero.GetWorld()->LineTraceSingleByChannel(Ground, At + Extent, At - Extent,
-				ECC_Visibility, Query) || !Movement->IsWalkable(Ground) || Cast<APawn>(Ground.GetActor())) continue;
-			At.Z = Ground.ImpactPoint.Z + Half + 2.;
+			if (!Supported(Hero,Foe,At)) continue;
+			At.Z += Half + 2.;
 			if (!bAir && FMath::Abs(At.Z - Hero.GetActorLocation().Z) > MaxStep) continue;
 			if (!Clear(Hero, Foe, At)) continue;
-			End = At;
-			return true;
+			Path.End = At;
+			const FVector Across = FVector::UpVector.Cross((At-Path.Start).GetSafeNormal2D());
+			// Try a full bend on either side before narrowing against a wall.
+			for (float Width : {1.f,.67f,.40f})
+			{
+				for (float Sign : {Side,-Side})
+				{
+					const double Offset = Foe.GetSimpleCollisionRadius() + Width*(bRed ? 86. : 59.);
+					Path.Width = Width;
+					Path.Control = Center + FVector::UpVector*(Width*(bRed ? 64. : 38.)) + Across*(Sign*Offset*2.);
+					if (!OpenLane(Hero,Foe,Path)) continue;
+					Path.Measure();
+					return true;
+				}
+			}
 		}
 		return false;
 	}
@@ -112,11 +152,7 @@ bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool
 	CounterReset = Enemy.ResetSerial;
 	CounterRemaining = SelectedSet()->PerfectClash.CounterSeconds;
 	bCounterLeft = Side < 0.f;
-	FVector End;
-	if (!Enemy.Movement->IsMovingOnGround() || !GhostShift::FindLanding(*Character, *Foe, Side, End)) return false;
-
-	Shift.Start = Character->GetActorLocation();
-	Shift.End = End;
+	if (!Enemy.Movement->IsMovingOnGround() || !GhostShift::FindLanding(*Character, *Foe, Side, bRed, Shift.Path)) return false;
 	Shift.StartTime = GetWorld()->GetAudioTimeSeconds();
 	Shift.bRed = bRed;
 	bShiftOpening = true;
@@ -130,12 +166,7 @@ bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool
 	Movement->StopMovementImmediately();
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ClearResistance();
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->CounterShift(*this);
-	const FVector Across = (End - Shift.Start).GetSafeNormal2D();
-	const FVector Control = Foe->GetActorLocation() + FVector::UpVector * 54. +
-		FVector::UpVector.Cross(Across) * (Side * (Foe->GetSimpleCollisionRadius() + 63.) * 2.);
-	FGhostShiftPath Path{Shift.Start, End, Control};
-	Path.Measure();
-	Shift.bVisual = GhostCounterShiftFX::Play(*Character, Path, bRed, Contact);
+	Shift.bVisual = GhostCounterShiftFX::Play(*Character, Shift.Path, bRed, Contact);
 	return true;
 }
 
@@ -216,9 +247,13 @@ void UGhostCombatComponent::AdvanceCounterShift()
 			if (!ShiftOpeningTarget()) { InterruptMove(); return; }
 			if (Equipment) Equipment->Present(SelectedSet());
 		}
-		const auto Facing = (Foe->GetActorLocation() - Shift.End).GetSafeNormal2D();
-		if (!GhostShift::Clear(*Character, *Foe, Shift.End) ||
-			!Character->SetActorLocationAndRotation(Shift.End, Facing.Rotation(), false, nullptr, ETeleportType::TeleportPhysics))
+		const FVector End = Shift.Path.End;
+		const auto Facing = (Foe->GetActorLocation() - End).GetSafeNormal2D();
+		FVector Floor = End - FVector::UpVector*(Character->GetSimpleCollisionHalfHeight()+2.);
+		const double PlannedZ = Floor.Z;
+		if (!GhostShift::Supported(*Character,*Foe,Floor) || FMath::Abs(Floor.Z-PlannedZ)>3. ||
+			!GhostShift::Clear(*Character,*Foe,End) ||
+			!Character->SetActorLocationAndRotation(End, Facing.Rotation(), false, nullptr, ETeleportType::TeleportPhysics))
 		{
 			CancelCounterShift();
 			return;
