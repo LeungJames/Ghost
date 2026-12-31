@@ -471,6 +471,7 @@ void UGhostBriarFXComponent::BeginPlay()
 	};
 	Visuals = MakeShared<GhostBriarVisuals::FState>();
 	Ring = Layer();
+	Ring->ComponentTags.Add(TEXT("GhostFloatingGrip"));
 	Ring->SetVisibility(false);
 	Surface = Layer();
 }

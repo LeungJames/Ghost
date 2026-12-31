@@ -269,11 +269,12 @@ private:
 		TWeakObjectPtr<UAnimMontage> Pose;
 		TWeakObjectPtr<UGhostMoveSetDataAsset> PendingGrip;
 		uint8 PreviousMeshTick = 0;
+		bool bVisual = false;
 		bool bRed = false, bHidden = false, bArrived = false;
 	};
 	FCounterShift Shift;
 	bool bShiftOpening = false;
-	bool BeginCounterShift(UGhostCombatComponent& Enemy, bool bRed);
+	bool BeginCounterShift(UGhostCombatComponent& Enemy, bool bRed, FVector Contact = FVector::ZeroVector);
 	void PrepareShiftPose();
 	void ReleaseShiftPose();
 	void AdvanceCounterShift();

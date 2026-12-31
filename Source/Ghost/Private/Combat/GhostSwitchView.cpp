@@ -38,13 +38,14 @@ namespace GhostSwitchView
 	}
 }
 
-void FGhostSwitchPose::Capture(AGhostCharacter& Hero)
+void FGhostSwitchPose::Capture(AGhostCharacter& Hero, USceneComponent* WorldRoot)
 {
 	using namespace GhostSwitchView;
 	auto* Mesh = Hero.GetMesh();
+	AActor& Owner = WorldRoot ? *WorldRoot->GetOwner() : Hero;
 	if (!Body)
 	{
-		Body = Visual<UPoseableMeshComponent>(Hero);
+		Body = Visual<UPoseableMeshComponent>(Owner,WorldRoot);
 		Body->SetSkinnedAssetAndUpdate(Mesh->GetSkeletalMeshAsset());
 	}
 	for (int32 I = 0; I < Mesh->GetNumMaterials(); ++I) Body->SetMaterial(I, Mesh->GetMaterial(I));
@@ -53,9 +54,10 @@ void FGhostSwitchPose::Capture(AGhostCharacter& Hero)
 	for (auto* Weapon : Attached)
 	{
 		// Include a sword attached to the sheath as well as weapons on either hand.
-		if (!Weapon->GetStaticMesh() || !Weapon->IsVisible() || !Weapon->IsAttachedTo(Mesh)) continue;
+		if (!Weapon->GetStaticMesh() || !Weapon->IsVisible()) continue;
+		if (!Weapon->IsAttachedTo(Mesh) && !(WorldRoot && Weapon->ComponentHasTag(TEXT("GhostFloatingGrip")))) continue;
 		const int32 I = Sources.Add(Weapon);
-		if (!Parts.IsValidIndex(I)) Parts.Add(Visual<UStaticMeshComponent>(Hero, Body));
+		if (!Parts.IsValidIndex(I)) Parts.Add(Visual<UStaticMeshComponent>(Owner, Body));
 		auto* Copy = Parts[I].Get();
 		Copy->SetStaticMesh(Weapon->GetStaticMesh());
 		Copy->EmptyOverrideMaterials();

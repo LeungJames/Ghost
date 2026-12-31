@@ -80,6 +80,7 @@ void UGhostOrbitBladeComponent::Equip(UGhostBladeTrajectoryProfile* NewProfile)
 			if (!Meshes.IsValidIndex(I))
 			{
 				auto* Part = NewObject<UStaticMeshComponent>(GetOwner());
+				Part->ComponentTags.Add(TEXT("GhostFloatingGrip"));
 				Part->SetCanEverAffectNavigation(false);
 				Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 				Part->SetGenerateOverlapEvents(false);

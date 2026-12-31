@@ -3,11 +3,12 @@
 #include "CoreMinimal.h"
 
 class ACharacter;
+struct FGhostShiftPath;
 
 namespace GhostCounterShiftFX
 {
 	// World-space capsule centres and quadratic control point. The combat
 	// timeline owns the teleport, visibility and when control is returned.
-	void Play(ACharacter& Hero, const FVector& Start, const FVector& End, const FVector& Control, bool bRed, float Seconds);
+	bool Play(ACharacter& Hero, const FGhostShiftPath& Path, bool bRed, FVector Contact);
 	void Cancel(ACharacter& Hero);
 }

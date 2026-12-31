@@ -303,6 +303,6 @@ void UGhostCombatComponent::PerfectClash(UGhostCombatComponent& Enemy, const FGh
 	}
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>())
 		Guard->Parry(Contact,Incoming,bCounterLeft,bShatter);
-	if (bBlue) BeginCounterShift(Enemy, false);
+	if (bBlue) BeginCounterShift(Enemy, false, Point);
 	OnPerfectClash.Broadcast(Contact);
 }

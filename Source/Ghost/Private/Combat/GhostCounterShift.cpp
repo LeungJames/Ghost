@@ -15,6 +15,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Misc/App.h"
 
 namespace GhostShift
 {
@@ -97,7 +98,7 @@ ACharacter* UGhostCombatComponent::ShiftOpeningTarget() const
 	return Foe;
 }
 
-bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool bRed)
+bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool bRed, FVector Contact)
 {
 	auto* Foe = Enemy.Character.Get();
 	if (IsCounterShifting() || !Character->IsPlayerControlled() || Character->IsHidden() ||
@@ -132,7 +133,9 @@ bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool
 	const FVector Across = (End - Shift.Start).GetSafeNormal2D();
 	const FVector Control = Foe->GetActorLocation() + FVector::UpVector * 54. +
 		FVector::UpVector.Cross(Across) * (Side * (Foe->GetSimpleCollisionRadius() + 63.) * 2.);
-	GhostCounterShiftFX::Play(*Character, Shift.Start, End, Control, bRed, GhostShift::Timing::Duration);
+	FGhostShiftPath Path{Shift.Start, End, Control};
+	Path.Measure();
+	Shift.bVisual = GhostCounterShiftFX::Play(*Character, Path, bRed, Contact);
 	return true;
 }
 
@@ -186,7 +189,12 @@ void UGhostCombatComponent::AdvanceCounterShift()
 	}
 	using Timing = FGhostCounterShiftSettings;
 	const float Age = CounterShiftAlpha() * Timing::Duration;
-	if (!Shift.bHidden && Age >= Timing::Dissolve && Age < Timing::Reveal)
+	// Without a rendered trail keep the actual fighter visible on either side
+	// of the crossing. Headless simulations retain the normal timing.
+	const bool bFullTransit = Shift.bVisual || !FApp::CanEverRender();
+	const float HideAt = bFullTransit ? Timing::Dissolve : Timing::Cross-.025f;
+	const float ShowAt = bFullTransit ? Timing::Reveal : Timing::Cross+.025f;
+	if (!Shift.bHidden && Age >= HideAt && Age < ShowAt)
 	{
 		Shift.bHidden = true;
 		// The hidden mesh still supplies the destination skeleton and weapon sockets.
@@ -222,7 +230,7 @@ void UGhostCombatComponent::AdvanceCounterShift()
 	}
 	if (Shift.bArrived && !IsFrozen() && Age < Timing::Duration && !Shift.Pose.IsValid())
 		PrepareShiftPose();
-	if (Shift.bHidden && Age >= Timing::Reveal)
+	if (Shift.bHidden && Age >= ShowAt)
 	{
 		Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption(Shift.PreviousMeshTick);
 		Character->SetActorHiddenInGame(false);

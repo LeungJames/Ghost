@@ -4,6 +4,7 @@
 #include "GhostWindEcho.generated.h"
 
 class AGhostCharacter;
+class USceneComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPoseableMeshComponent;
@@ -19,7 +20,7 @@ struct FGhostSwitchPose
 	UPROPERTY(Transient) TObjectPtr<UPoseableMeshComponent> Body;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> Sources;
-	void Capture(AGhostCharacter& Hero);
+	void Capture(AGhostCharacter& Hero, USceneComponent* WorldRoot = nullptr);
 	void Follow(AGhostCharacter& Hero);
 	void Paint(UMaterialInterface* Material);
 	void Hide();
