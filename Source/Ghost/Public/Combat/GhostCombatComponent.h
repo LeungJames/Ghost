@@ -65,6 +65,8 @@ public:
 	UFUNCTION(BlueprintCallable) void ReleaseHeavy();
 	UFUNCTION(BlueprintCallable) void ReleaseShoot();
 	UFUNCTION(BlueprintCallable) void CycleWeapon(int32 Direction = 1);
+	/** Scenario setup only. Cycling a player's wheel always requests an attack. */
+	void SelectWeaponSilently(int32 Direction = 1);
 	void ReleaseLaunch();
 	UGhostMoveSetDataAsset* SelectedSet() const;
 	UGhostMoveSetDataAsset* CurrentSet() const { return ActiveSet ? ActiveSet.Get() : SelectedSet(); }
@@ -117,6 +119,8 @@ private:
 	friend class UGhostCombatTime;
 	friend class UGhostGuardComponent;
 	friend class UGhostCombatRecorder;
+	friend class FGhostComboRouteFixture;
+	friend class FGhostSwapShotFixture;
 	friend class UGhostLabPanel;
 	uint64 SampleTick = 0;
 	float SampleStart = 0.f;

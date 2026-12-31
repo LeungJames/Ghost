@@ -125,8 +125,13 @@ void UGhostExecutionComponent::Release(FParticipant& Fighter, ACharacter* Partne
 
 bool UGhostExecutionComponent::TryExecute()
 {
+	return StartExecution(NAME_None);
+}
+
+bool UGhostExecutionComponent::StartExecution(FName Requested)
+{
 	FStaging Plan;
-	if (bEntering || !Select(Plan, false) || Occupied(Hero)) return false;
+	if (bEntering || !Select(Plan, Requested, false) || Occupied(Hero)) return false;
 	TGuardValue<bool> Guard(bEntering,true);
 	ChooseShot(Plan);
 	const auto& Selection = Profile->Scenes[Plan.Index];

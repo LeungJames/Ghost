@@ -104,7 +104,7 @@ ACharacter* UGhostExecutionComponent::Candidate() const
 	return Select(Result) ? Result.Target.Get() : nullptr;
 }
 
-bool UGhostExecutionComponent::Select(FStaging& Result, bool bPreview) const
+bool UGhostExecutionComponent::Select(FStaging& Result, FName Requested, bool bPreview) const
 {
 	if (bExecuting || !Profile || !Hero || !Combat || Combat->IsStunned() || Occupied(Hero) ||
 		!Hero->GetCharacterMovement()->IsMovingOnGround() || !Hero->GetMesh()->GetAnimInstance()) return false;
@@ -113,7 +113,7 @@ bool UGhostExecutionComponent::Select(FStaging& Result, bool bPreview) const
 	const bool bMagic = Party && Party->IsMage();
 	const auto* Targeting = Hero->FindComponentByClass<UGhostTargetingComponent>();
 	auto* Lock = Targeting ? Targeting->GetLockedTarget() : nullptr;
-	if (Eligible(Lock) && Place(*Lock, bMagic, Result, bPreview)) return true;
+	if (Eligible(Lock) && Place(*Lock, bMagic, Result, Requested, bPreview)) return true;
 
 	const auto* PC = Cast<APlayerController>(Hero->GetController());
 	const APlayerCameraManager* Camera = PC ? PC->PlayerCameraManager.Get() : nullptr;
@@ -134,7 +134,7 @@ bool UGhostExecutionComponent::Select(FStaging& Result, bool bPreview) const
 		const double Score = Look.Dot((Aim-Eye).GetSafeNormal()) - .4*FVector::Dist2D(Origin,Aim)/Range;
 		if (Score <= Best) continue;
 		FStaging Proposed;
-		if (!Place(*Fighter,bMagic,Proposed,bPreview)) continue;
+		if (!Place(*Fighter,bMagic,Proposed,Requested,bPreview)) continue;
 		const auto& Shot = Profile->Scenes[Proposed.Index];
 		if (Shot.IsRanged() && !Shot.IsBoss() && !Proposed.bDuel && !GhostExecutionStage::OnScreen(PC,Aim)) continue;
 		Result = Proposed;
@@ -143,7 +143,7 @@ bool UGhostExecutionComponent::Select(FStaging& Result, bool bPreview) const
 	return Result.Index != INDEX_NONE;
 }
 
-bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& Result, bool bPreview) const
+bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& Result, FName Requested, bool bPreview) const
 {
 	using W = EGhostExecutionWeapon;
 	const auto* Selected = Combat->SelectedSet();
@@ -181,7 +181,7 @@ bool UGhostExecutionComponent::Place(ACharacter& Target, bool bMagic, FStaging& 
 	{
 		const auto& Shot = Profile->Scenes[I];
 		if (Shot.Weapon != Pool || Shot.bFromBehind != bBehind || Shot.IsMage() != bMagic || Shot.IsBoss() != bBoss ||
-			!Shot.IsComplete()) continue;
+			(!Requested.IsNone() && Shot.ID != Requested) || !Shot.IsComplete()) continue;
 		const double Cost = (Shot.ID == LastPlayed ? 320. : 0.) + FMath::Abs(Plan.Distance-Shot.StartGap);
 		if (bSpecial && Cost >= Best) continue;
 		Plan.Settle = 0.f;

@@ -36,6 +36,7 @@ public:
 	void GuardFoley(const FGhostGuardResult& Result, float Gain);
 	// Spatial events shared by combat and the authored execution timeline.
 	void IceFan(FVector Origin, FVector Direction, bool bHeavy = true);
+	void FractureIceAlong(FVector From, FVector To);
 	void Storm(FVector Origin, bool bFull = true);
 	void GravityField(FVector Origin, float Radius, bool bAssist = false);
 	void ClearElements();

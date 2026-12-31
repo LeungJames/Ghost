@@ -144,7 +144,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 		if (S.bResources && Combat)
 		{
 			Box(42,331,295,32,Dark);
-			Text(FString::Printf(TEXT("悬停 %d     续空 %d     空闪 %d     牵引 %d"),
+			Text(FString::Printf(TEXT("悬停 %d     续空 %d     空闪 %d     魔手 %d"),
 				FMath::Max(0,Combat->MaxHoverStrikes-Combat->AirHits),Combat->InAirDescent() ? 0 : 2-Combat->AirVolleys,int32(!Combat->bAirDodged),
 				int32(Combat->Chain && !Combat->Chain->AirSpent())),52,347,14,Blue);
 		}
@@ -173,7 +173,7 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 	{
 		const TCHAR* K[] = {TEXT("陪练行为"),TEXT("双方生命"),TEXT("起始距离"),TEXT("人物朝向"),TEXT("练习速度"),
 			TEXT("提示强度"),TEXT("快慢分支"),TEXT("成功后反击"),TEXT("换人免冷却"),
-			TEXT("牵引免冷却"),TEXT("动作有效帧"),TEXT("判定轨迹"),TEXT("空战资源"),TEXT("固定招式"),TEXT("训练界面")};
+			TEXT("魔手免冷却"),TEXT("动作有效帧"),TEXT("判定轨迹"),TEXT("空战资源"),TEXT("固定招式"),TEXT("训练界面")};
 		const TCHAR* Modes[] = {TEXT("自由对决"),TEXT("木桩"),TEXT("持续架刀"),TEXT("固定出招")};
 		const TCHAR* Pools[] = {TEXT("正常"),TEXT("无限"),TEXT("脱战回复")};
 		const TCHAR* Dist[] = {TEXT("1.5 m"),TEXT("3 m"),TEXT("5 m"),TEXT("8 m"),TEXT("10 m")};

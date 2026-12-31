@@ -112,7 +112,7 @@ namespace GhostHUD
 			{ TEXT("T / VIEW"), TEXT("Toggle AI") },
 			bQuick ? FHint{ TEXT("P / START"), TEXT("Training") } : FHint{ TEXT("R / MENU"), TEXT("Reset") }
 		};
-		if (!bCasting) Entries.Insert(FHint{ TEXT("V / B"), TEXT("Grapple") }, 4);
+		if (!bCasting) Entries.Insert(FHint{ TEXT("V / B"), TEXT("Chase") }, 4);
 		if (!bAir) Entries.Insert(FHint{ TEXT("HOLD DODGE"), TEXT("Sprint") }, 4);
 		return Entries;
 	}
@@ -211,9 +211,10 @@ void AGhostGymHUD::DrawParty(const APawn& Player, float Unit, float Left, float 
 		const bool bAir = Player.GetMovementComponent()->IsFalling();
 		if (Chain)
 		{
-			const FString State = Chain->Pulling() ? TEXT("PULL") : bAir ? (Chain->AirSpent() ? TEXT("SPENT") : TEXT("AIR")) :
+			const FString State = Chain->IsDeflected() ? TEXT("BLOCKED") : Chain->IsReelingSelf() ? TEXT("CHASE") :
+				Chain->Pulling() ? TEXT("PULL") : bAir ? (Chain->AirSpent() ? TEXT("SPENT") : TEXT("AIR")) :
 				Chain->Cooldown() > .01f ? FString::Printf(TEXT("%.1fs"),Chain->Cooldown()) : TEXT("READY");
-			Label(TEXT("V / B   CHAIN    ")+State, Left+7.f, Top+40.f, 13.f, Ice);
+			Label(TEXT("V / B   HAND   ")+State+TEXT("    BACK + V / B   PULL"), Left+7.f, Top+40.f, 13.f, Ice);
 		}
 	}
 	const auto* Targeting = Player.FindComponentByClass<UGhostTargetingComponent>();

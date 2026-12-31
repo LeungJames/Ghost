@@ -98,6 +98,28 @@ void UGhostWeaponFXComponent::IceFan(FVector Origin, FVector Direction, bool bHe
 		GhostFeedback::Sound(GetOwner(), TEXT("IceFan"), Origin, bHeavy ? .58f : .42f);
 }
 
+void UGhostWeaponFXComponent::FractureIceAlong(FVector From, FVector To)
+{
+	using namespace GhostWeaponVisuals;
+	if (!Visuals) return;
+	// A katana heavy can leave a wall of ice between the fighters. Let the
+	// approaching hand break just those spires. Keep the floor and outer fan.
+	const double Now = GetWorld()->GetAudioTimeSeconds();
+	From.Z = To.Z = 0.;
+	for (FElementField& Field : Visuals->Fields)
+	{
+		if (Field.Kind != EField::Frost) continue;
+		const float Age = float(Now - Field.Started);
+		for (FSpire& Spire : Field.Spires)
+		{
+			const FVector Root(Spire.Root.X,Spire.Root.Y,0.);
+			const double Distance = FMath::PointDistToSegment(Root,From,To);
+			if (Distance < 220.)
+				Spire.Break = FMath::Min(Spire.Break,FMath::Max(Spire.Birth, Age + .00016f*float(Distance)));
+		}
+	}
+}
+
 void UGhostWeaponFXComponent::Burn(FVector Origin, FVector Direction, bool bTornado)
 {
 	using namespace GhostWeaponVisuals;

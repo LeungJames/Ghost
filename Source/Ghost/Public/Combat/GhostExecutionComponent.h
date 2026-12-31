@@ -26,6 +26,10 @@ public:
 	FGhostExecutionEvent OnExecutionChanged;
 
 	UFUNCTION(BlueprintCallable) bool TryExecute();
+#if WITH_EDITOR
+	/** Showcase and automation can request a take, still subject to all eligibility and clearance checks. */
+	bool TryExecuteTake(FName SceneID) { return StartExecution(SceneID); }
+#endif
 	UFUNCTION(BlueprintPure) bool IsExecuting() const { return bExecuting; }
 	UFUNCTION(BlueprintPure) ACharacter* Candidate() const;
 	UFUNCTION(BlueprintPure) FName CurrentScene() const { return bExecuting ? Scene.ID : NAME_None; }
@@ -43,6 +47,7 @@ protected:
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
+	friend class FGhostExecutionGymTestCase;
 	struct FChoice
 	{
 		int32 Index;
@@ -94,8 +99,9 @@ private:
 	double ProtectedUntil = 0.;
 	FVector KillPoint = FVector::ZeroVector;
 
-	bool Select(FStaging& Result, bool bPreview = true) const;
-	bool Place(ACharacter& Target, bool bMagic, FStaging& Result, bool bPreview) const;
+	bool StartExecution(FName Requested);
+	bool Select(FStaging& Result, FName Requested = NAME_None, bool bPreview = true) const;
+	bool Place(ACharacter& Target, bool bMagic, FStaging& Result, FName Requested, bool bPreview) const;
 	void ChooseShot(FStaging& Plan);
 	bool ClearStage(const FStaging& Proposed, const FGhostExecutionScene& Shot) const;
 	static FVector Location(const FStaging& Plan, const FGhostExecutionScene& Shot, float Time, bool bVictim);

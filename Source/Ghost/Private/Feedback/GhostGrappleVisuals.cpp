@@ -1,19 +1,20 @@
 #include "GhostGrappleVisuals.h"
 
+#include "Feedback/GhostHandShape.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 
 namespace GhostChain
 {
-	static const FLinearColor Iron(.005f,.012f,.031f), Steel(.068f,.13f,.175f), Silver(.76f,.89f,1.f);
-	static const FLinearColor Deep(.012f,.062f,.24f), Azure(.008f,.29f,1.f), Ice(.043f,.89f,1.f);
+	static const FLinearColor Silver(.76f,.89f,1.f);
+	static const FLinearColor Deep(.002f,.014f,.31f), Azure(.002f,.092f,1.f), Ice(.078f,.43f,1.f);
 	constexpr float Lifetime = .195f;
 }
 
 void FGhostGrappleVisuals::Begin(UProceduralMeshComponent* Surface)
 {
-	for (auto* Layer : {&Metal,&Prism,&Light})
+	for (auto* Layer : {&Silk,&Prism,&Light})
 	{
 		Layer->V.Reset();
 		Layer->C.Reset();
@@ -35,88 +36,112 @@ void FGhostGrappleVisuals::Begin(UProceduralMeshComponent* Surface)
 
 void FGhostGrappleVisuals::Upload(UProceduralMeshComponent* Surface)
 {
-	Metal.Apply(Surface,0);
+	Silk.Apply(Surface,0);
 	Prism.Apply(Surface,1);
 	Light.Apply(Surface,2);
 }
 
-void FGhostGrappleVisuals::Link(FVector P, FVector Axis, FVector Radial, float Power)
+// Three samples from one rig keep the fingertips travelling around the ribs
+// instead of taking a straight chord through the torso. No collision or skinning
+// component is required, and the translucent hand shares the trail's draw call.
+void FGhostGrappleVisuals::Grasp(const FCast& Cast, FVector Center, FVector Axis, FVector Side, FVector Vertical,
+	float Scale, float Grip, float Opacity)
 {
-	using namespace GhostChain;
-	// An oval tube with a bevel. Reflect the cold horizon into its outer faces,
-	// keeping a black underside between links even in the middle of the pulse.
-	const FVector B = Axis.Cross(Radial);
-	const FVector V = (Camera-P).GetSafeNormal(UE_SMALL_NUMBER,Eye);
-	const int32 Steps = bFull ? 16 : 12;
-	const int32 Sides = bFull ? 7 : 4;
-	for (int32 I = 0; I <= Steps; ++I)
+	const auto* Pose = Cast.Shape;
+	if (!Pose || Pose->Grip.IsEmpty()) return;
+	const auto& A = Grip < .5f ? Pose->Open : Pose->Curl;
+	const auto& B = Grip < .5f ? Pose->Curl : Pose->Grip;
+	const float Weight = Grip < .5f ? Grip*2.f : Grip*2.f-1.f;
+	const int32 Count = A.Num();
+	Silk.V.SetNumUninitialized(Count);
+	Silk.C.SetNumUninitialized(Count);
+	Normals.Reset();
+	Normals.AddZeroed(Count);
+	for (int32 I=0; I<Count; ++I)
 	{
-		const float A = UE_TWO_PI * I / Steps;
-		const FVector Long = Axis*FMath::Cos(A);
-		const FVector Wide = Radial*FMath::Sin(A);
-		const FVector Path = P+Long*10.6+Wide*5.35;
-		const FVector Out = (Long*.5+Wide).GetSafeNormal();
-		for (int32 J = 0; J <= Sides; ++J)
-		{
-			const float Theta = UE_TWO_PI * J / Sides;
-			const FVector N = Out*FMath::Cos(Theta)+B*FMath::Sin(Theta);
-			const FVector Reflection = N*(2.*N.Dot(V))-V;
-			const float Horizon = float(Reflection.Z);
-			const float Sheen = FMath::Exp(-38.f*FMath::Square(Horizon-.39f));
-			const auto Alloy = Iron + Steel*FMath::SmoothStep(-.25f,.6f,Horizon) + Silver*(.75f*Sheen);
-			Metal.Point(Path+N*1.87,Alloy + Ice*(.55f*Power),1.f);
-		}
-		if (I) Metal.Bridge(Sides+1);
+		const FVector3f P = FMath::Lerp(A[I],B[I],Weight);
+		Silk.V[I] = Center + (Axis*P.X + Side*P.Y + Vertical*P.Z)*Scale;
 	}
-	if (Power > .05f)
-		Light.Star(P,Axis*24.,Radial*9.,Ice,.58f*Power);
+	const auto& Faces = Pose->Indices;
+	Silk.Indices.Append(Faces);
+	for (int32 I=0; I<Faces.Num(); I+=3)
+	{
+		const int32 U=Faces[I], V=Faces[I+1], W=Faces[I+2];
+		const FVector N=(Silk.V[V]-Silk.V[U]).Cross(Silk.V[W]-Silk.V[U]);
+		Normals[U]+=N;
+		Normals[V]+=N;
+		Normals[W]+=N;
+	}
+	for (int32 I=0; I<Count; ++I)
+	{
+		const FVector N=Normals[I].GetSafeNormal();
+		const FVector V=(Camera-Silk.V[I]).GetSafeNormal(UE_SMALL_NUMBER,Eye);
+		const float Rim=FMath::Pow(1.f-FMath::Min(1.f,float(FMath::Abs(V.Dot(N)))),3.f);
+		const float X=Pose->Grip[I].X;
+		const float Wave=.5f+.5f*FMath::Cos(.19f*X+.24f*Pose->Grip[I].Z+Cast.Held*18.f);
+		const float Flow=.055f*Wave+.076f*float(FMath::Max(0.,Vertical.Dot(N)));
+		FLinearColor Tint(.001f+Rim*Rim*.09f,.011f+Flow*.4f+Rim*.40f,.33f+Flow+Rim*.93f);
+		Tint.A=Opacity*FMath::SmoothStep(-59.f,-35.f,X)*(.61f+.36f*Rim);
+		Silk.C[I]=Tint.ToFColor(false);
+	}
 }
 
-// A dark forged ridge above a second, translucent blade. The four heads
-// spread in flight, then fold their barbs around the actual anchor.
-void FGhostGrappleVisuals::Talon(FVector P, FVector Axis, FVector Radial, float Size, float Grip, float Flash)
+void FGhostGrappleVisuals::Stream(const FCast& Cast, FVector Wrist, FVector Side, FVector Vertical, float Scale, float Opacity)
 {
 	using namespace GhostChain;
-	const FVector Across = Axis.Cross(Radial);
-	const float Span = 73.f-31.f*Grip;
-	const FVector Root = P+(-Axis*53.+Radial*4.)*Size;
-	const FVector Shoulder = P+(-Axis*38.+Radial*Span)*Size;
-	const FVector Knuckle = P+(Axis*(3.+25.*Grip)+Radial*(Span*1.1))*Size;
-	const FVector Tip = P+(Axis*(5.+11.*Grip)+Radial*(43.-32.*Grip))*Size;
-	for (int32 I = 0; I <= 18; ++I)
+	const FVector Path=Wrist-Cast.Hand;
+	const FVector Cross=Eye.Cross(Path).GetSafeNormal(UE_SMALL_NUMBER,Up);
+	const float Span=float(Path.Size());
+	const float Slack=FMath::Min(32.f,.076f*Span)*(1.f-.86f*FMath::SmoothStep(.48f,1.f,Cast.Reach));
+	const float Phase=Cast.Reach*2.f+Cast.Held*9.f;
+	const float Pull=FMath::Clamp(Cast.Held/.145f,0.f,1.f);
+	const float Pulse=Cast.bChase ? Pull : 1.f-Pull;
+	const int32 Strands=bFull ? 5 : 2;
+	// Bridge connects consecutive rows. Emit loose motes only after all strips.
+	struct FMote { FVector At; float Glow; };
+	TArray<FMote,TInlineAllocator<16>> Motes;
+	for (int32 J=0; J<Strands; ++J)
 	{
-		const float T = I/18.f, S = 1.f-T;
-		const FVector Pos = Root*(S*S*S)+Shoulder*(3.f*T*S*S)+Knuckle*(3.f*T*T*S)+Tip*(T*T*T);
-		const FVector D = ((Shoulder-Root)*(S*S)+(Knuckle-Shoulder)*(2.f*S*T)+(Tip-Knuckle)*(T*T)).GetSafeNormal();
-		const FVector N = Across.Cross(D);
-		const float Edge = FMath::Sin(UE_PI*T);
-		const float Barb = FMath::Max(0.f,1.f-FMath::Abs(T-.33f)*8.f);
-		const float Width = (Edge*(1.28f-T)+.35f*S)*Size;
-		const FVector Crown = Pos + N*(Width*6.f) - D*(Barb*13.f*Size) + Radial*(Barb*8.f*Size);
-		const FVector Razor = Pos - N*(Width*6.f);
-		const FVector Bevel = Across*(Width*4.f);
-		Metal.Point(Crown,Silver,.98f);
-		Metal.Point(FMath::Lerp(Crown,Pos,.23),Steel,1.f);
-		Metal.Point(Pos+Bevel,Iron,1.f);
-		Metal.Point(Razor,Azure,.88f);
-		Metal.Point(Pos-Bevel,Iron,1.f);
-		Metal.Point(Crown,Silver,.88f);
-		if (I) Metal.Bridge(6);
-
-		if (bFull)
+		const float Seed=J*2.4f;
+		for (int32 I=0; I<=28; ++I)
 		{
-			Prism.Point(Crown,Ice,.38f*Edge);
-			Prism.Point(Crown + Radial*(Edge*8.f*Size)-Axis*(S*Edge*46.f*Size),Deep,.50f*Edge);
-			Prism.Point(Crown + Radial*(Edge*14.f*Size)-Axis*(S*Edge*76.f*Size),Azure,0);
-			if (I) Prism.Bridge(3);
+			const float T=I/28.f;
+			const float Curve=FMath::Sin(UE_PI*T);
+			const float Theta=Seed+T*4.6f-Phase;
+			const float Radius=Scale*(1.6f+11.f*T*T+Curve*4.f);
+			const float Pinch=FMath::SmoothStep(0.f,.1f,T)*(1.f-FMath::SmoothStep(.84f,1.f,T));
+			const float Front=FMath::Max(0.f,1.f-6.f*FMath::Abs(T-Pulse));
+			const FVector Twist=Side*FMath::Sin(Theta)+Vertical*FMath::Cos(Theta);
+			const FVector P=Cast.Hand+Path*T+Vertical*(Curve*Slack)+Twist*(J ? Radius*.84f : 0.f);
+			const FVector W=Cross*(Radius*(J ? .15f+.08f*FMath::Sin(T*9.f+Seed) : 1.35f));
+			const float Power=Opacity*Pinch;
+			if (!J)
+			{
+				Silk.Point(P-W,Deep,0);
+				Silk.Point(P-W*.44,Azure,.29f*Power);
+				Silk.Point(P,Deep,.55f*Power);
+				Silk.Point(P+W*.46,Azure,.27f*Power);
+				Silk.Point(P+W,Deep,0);
+				if (I) Silk.Bridge(5);
+			}
+			else
+			{
+				const float Glow=Brilliance*Power*(.32f+.18f*FMath::Cos(Theta)+Front*.33f);
+				Light.Point(P-W*3.,Deep,0);
+				Light.Point(P-W*.36,Azure,Glow*.42f);
+				Light.Point(P,J==1 ? Ice : Azure,Glow);
+				Light.Point(P+W*2.,Azure,0);
+				if (I) Light.Bridge(4);
+				if (bTrails && Density>0.f && (I+J*3)%8==0)
+				{
+					const FVector Spark=P+Twist*(Radius*(1.5f+FMath::Sin(Theta)));
+					Motes.Add({Spark,Glow*Density});
+				}
+			}
 		}
-		const float Intensity = Brilliance*(.64f + Flash*.36f)*FMath::Sqrt(FMath::Max(0.f,Edge));
-		Light.Point(Razor+N*(5.f*Size),Azure,0);
-		Light.Point(Razor,Silver,Intensity);
-		Light.Point(Razor-N*(1.6f*Size),Ice,.56f*Intensity);
-		Light.Point(Razor-N*(9.f*Size),Azure,0);
-		if (I) Light.Bridge(4);
 	}
+	for (const FMote& Mote : Motes)
+		Light.Star(Mote.At,Right*2.1,Up*1.1,Ice,Mote.Glow);
 }
 
 void FGhostGrappleVisuals::Snap(FVector At, FVector Axis, FVector Side, FVector Vertical, float Time, float Size)
@@ -241,58 +266,47 @@ void FGhostGrappleVisuals::Draw(UProceduralMeshComponent* Surface, const FCast& 
 	const FVector Vertical = Axis.Cross(Cast.Right).GetSafeNormal(UE_SMALL_NUMBER,Up);
 	const FVector Side = Vertical.Cross(Axis).GetSafeNormal(UE_SMALL_NUMBER,Right);
 	const float Length = float(Line.Size());
-	const float Grip = FMath::SmoothStep(0.f,.092f,Cast.Held);
-	const float SnapTime = FMath::Clamp(Cast.Held/.157f,0.f,1.f);
-	const bool bContact = Cast.bCaught && GhostFeedback::Contact();
-	const float Flash = bContact ? 1.f-Grip : 0.f;
-	const float Return = bContact ? Brilliance*(1.f-FMath::SmoothStep(.103f,.188f,Cast.Held)) : 0.f;
-	const float Size = (Cast.bVault ? 1.35f : 1.f)*FMath::SmoothStep(0.f,92.f,Length)
-		*(1.f-.83f*FMath::SmoothStep(.65f,1.f,Cast.Drag));
-	const float Pulse = Cast.Charge*(1.f-Cast.Reach+.5f+Flash);
-	Light.Halo(Cast.Hand,Right*26.,Up*26.,Azure,.38f*Pulse*Brilliance);
-	Light.Star(Cast.Hand,Right*33.,Up*6.,Ice,Pulse*Brilliance*.67f);
-	if (Size > .001f)
+	const bool bContact=GhostFeedback::Contact() && (Cast.bCaught || Cast.bDeflected);
+	const float Recoil=Cast.bDeflected ? FMath::SmoothStep(0.f,.13f,Cast.Held) : 0.f;
+	const float Closing=FMath::SmoothStep(.81f,1.f,Cast.Reach)*.23f;
+	const float Grip=Cast.bDeflected ? Closing*(1.f-Recoil) :
+		Closing+.77f*FMath::SmoothStep(0.f,.054f,Cast.Held);
+	const float Release=FMath::SmoothStep(.63f,1.f,Cast.Drag);
+	const float Opacity=Cast.bDeflected ? 1.f-Recoil : 1.f-Release;
+	const float Flash=bContact ? 1.f-FMath::SmoothStep(.012f,.091f,Cast.Held) : 0.f;
+	const float Size=(Cast.bLarge ? 1.78f : 1.48f)*FMath::SmoothStep(0.f,84.f,Length)*
+		(.32f+.68f*Cast.Reach)*(1.f+.08f*Flash-.29f*Release);
+	const FVector Center=Cast.Point-Axis*((Cast.bDeflected ? 43.f+Recoil*65.f : 7.f)+Size*(1.f-Cast.Reach)*42.f);
+	const float Pulse=Cast.Charge*Opacity*(1.43f-Cast.Reach+Flash);
+	Light.Halo(Cast.Hand,Right*28.,Up*28.,Azure,.39f*Pulse*Brilliance);
+	Light.Star(Cast.Hand,Right*24.,Up*5.,Ice,Pulse*Brilliance*.55f);
+	if (Size>.001f && Opacity>.001f)
 	{
-		for (int32 I = 0; I < 4; ++I)
+		Grasp(Cast,Center,Axis,Side,Vertical,Size,Grip,Opacity);
+		// The wrist is part of the baked mesh. Let the sleeve retract into it
+		// when the distance collapses rather than flipping behind the caster.
+		const FVector Wrist=Center-(Axis*44.+Side*16.+Vertical*4.)*Size;
+		if ((Wrist-Cast.Hand).Dot(Axis)>0.)
+			Stream(Cast,Wrist,Side,Vertical,Size,Opacity);
+		Light.Halo(Wrist,Right*(Size*24.),Up*(Size*25.),Azure,.21f*Opacity*Brilliance);
+	}
+	if ((Cast.bCaught || Cast.bDeflected) && !bSnapped)
+	{
+		bSnapped=true;
+		Impact=Cast.Point-Axis*(Cast.bDeflected ? 40.f : 17.f);
+		ImpactAxis=Axis;
+		ImpactSide=Side;
+		ImpactUp=Vertical;
+	}
+	if (bContact && Cast.Held<.25f)
+	{
+		Snap(Impact,ImpactAxis,ImpactSide,ImpactUp,Cast.Held,Cast.bDeflected ? 1.08f : .61f);
+		if (Cast.bDeflected)
 		{
-			const float A = UE_HALF_PI*I+.31f+Cast.Reach*.88f+Grip*.68f;
-			const FVector R = Side*FMath::Cos(A)+Vertical*FMath::Sin(A);
-			Talon(Cast.Point,Axis,R,Size,Grip,Flash);
+			const FVector Slash=(Up+Right*.68).GetSafeNormal();
+			Light.Star(Impact,Slash*115.,(Right-Up*.68)*5.,FLinearColor(1.f,.65f,.24f),Flash*Brilliance);
 		}
-		const FVector Core = Cast.Point-Axis*(34.f*Size);
-		Light.Halo(Core,Right*(Size*23.f),Up*(Size*23.f),Azure,.55f*Brilliance);
-		Light.Star(Core,Axis*(Size*38.f),Right*(Size*9.f),Silver,.84f*Brilliance);
 	}
-
-	// Anchor pitch and parity at the hook. The wrist pays out and reels in
-	// individual links without scaling the rest of the chain every frame.
-	const FVector Root = Cast.Point-Axis*(49.f*Size);
-	const float Span = float((Root-Cast.Hand).Size());
-	const float Slack = FMath::Min(44.f,Span*.11f)*(1.f-.91f*FMath::SmoothStep(.38f,1.f,Cast.Reach));
-	const FVector Bow = -Vertical*Slack + Side*(Slack*.71f*FMath::Sin(Cast.Reach*5.f));
-	constexpr float Pitch = 17.6f;
-	for (float Along = Pitch*.45f; Along < Span; Along += Pitch)
-	{
-		const float T = Along/Span;
-		const FVector At = FMath::Lerp(Root,Cast.Hand,T)+Bow*FMath::Sin(T*UE_PI);
-		const FVector Tangent = (Axis*Span-Bow*(UE_PI*FMath::Cos(T*UE_PI))).GetSafeNormal();
-		const FVector N = Tangent.Cross(Side).GetSafeNormal(UE_SMALL_NUMBER,Vertical);
-		const float Spin = .43f+Along/Pitch*UE_HALF_PI+.29f*FMath::Sin(.034f*Along+9.f*Cast.Held);
-		const FVector R = N*FMath::Cos(Spin)+N.Cross(Tangent)*FMath::Sin(Spin);
-		const float Power = Return*FMath::Exp(-100.f*FMath::Square(T-SnapTime));
-		Link(At,Tangent,R,Power);
-	}
-	// Only the barbs travel with the captive. The initial shower stays at contact.
-	if (Cast.bCaught && !bSnapped)
-	{
-		bSnapped = true;
-		Impact = Cast.Point-Axis*(19.f*Size);
-		ImpactAxis = Axis;
-		ImpactSide = Side;
-		ImpactUp = Vertical;
-	}
-	if (bContact && Cast.Held < .25f)
-		Snap(Impact,ImpactAxis,ImpactSide,ImpactUp,Cast.Held,Cast.bVault ? 1.24f : 1.f);
 	if (bTrails && Cast.bCaught)
 	{
 		if (Samples.IsEmpty() || FVector::DistSquared(Samples.Last().At,Cast.Mover) > 4.)

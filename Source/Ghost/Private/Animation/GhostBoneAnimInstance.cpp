@@ -9,6 +9,7 @@
 #include "Animation/AnimationPoseData.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostGuardComponent.h"
+#include "Combat/GhostGrappleComponent.h"
 #include "Combat/GhostPartyComponent.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostSparringComponent.h"
@@ -70,7 +71,11 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		FAnimInstanceProxy::PreEvaluateAnimation(InInstance);
 		auto* Instance = CastChecked<UGhostBoneAnimInstance>(InInstance);
 		bSampled = Instance->Impact && Instance->Impact->Sample(Snapshot);
-		bGuarded = Instance->GuardReaction && Instance->GuardReaction->Sample(Guard);
+		Grip = {};
+		const auto* Hand = Instance->Impact ? Instance->Impact->Grip.Get() : nullptr;
+		const auto* Body = Cast<ACharacter>(InInstance->GetOwningActor());
+		bGuarded = (Hand && Body && Hand->SamplePose(*Body, Guard, Grip)) ||
+			(Instance->GuardReaction && Instance->GuardReaction->Sample(Guard));
 		bLanding = !bGuarded && Instance->Impact && Instance->Impact->SampleLanding(Guard);
 		const auto* Mesh = InInstance->GetSkelMeshComponent();
 		const auto* Locomotion = Mesh ? Cast<UGhostAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
@@ -203,8 +208,10 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		if (!Left.IsValid() || !Right.IsValid()) return;
 		const FVector Across = (ComponentSpace(Pose, Right).GetLocation() - ComponentSpace(Pose, Left).GetLocation()).GetSafeNormal2D();
 		if (Across.IsNearlyZero()) return;
-		const FVector Forward = Across.Cross(FVector::UpVector);
-		const float Weight = FMath::SmoothStep(0.f, 1.f, Flight.Weight);
+		const bool bLeaping = Grip.LeapPhase > 0.f;
+		const FVector Forward = bLeaping ? -Guard.Away : Across.Cross(FVector::UpVector);
+		const float Weight = bLeaping ? FMath::SmoothStep(0.f,.34f,Grip.LeapPhase) :
+			FMath::SmoothStep(0.f, 1.f, Flight.Weight);
 		auto Aim = [&](FCompactPoseBoneIndex Bone, FCompactPoseBoneIndex End, float Angle, float Spread)
 		{
 			if (!Bone.IsValid() || !End.IsValid() || Pose.GetParentBoneIndex(End) != Bone) return;
@@ -221,6 +228,17 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 		auto Leg = [&](FCompactPoseBoneIndex Hip, FName Calf, FName Foot, FName Ball, float Side)
 		{
 			const auto Knee = Joint(Calf), Ankle = Joint(Foot);
+			if (bLeaping)
+			{
+				// Drive one knee toward the opponent, then open the shin as
+				// the body descends. Keep the push-off foot trailing behind.
+				const float Plant = FMath::SmoothStep(.48f,.985f,Grip.LeapPhase);
+				const bool bLead = Side > 0.f;
+				Aim(Hip,Knee,bLead ? FMath::Lerp(66.f,32.f,Plant) : FMath::Lerp(-29.f,-12.f,Plant),Side*.15f);
+				Aim(Knee,Ankle,bLead ? FMath::Lerp(-37.f,5.f,Plant) : FMath::Lerp(-74.f,-33.f,Plant),Side*.08f);
+				Aim(Ankle,Joint(Ball),bLead ? FMath::Lerp(27.f,62.f,Plant) : FMath::Lerp(6.f,37.f,Plant),Side*.05f);
+				return;
+			}
 			const float Front = .5f * (1.f - Side * Flight.Lead);
 			const float Raise = FMath::Lerp(-11.f, 54.f, Front) + 9.f * Sway + 7.f * Flight.Recoil
 				- 23.f * Flight.Surge + 10.f * Flight.Lift;
@@ -254,7 +272,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			const auto Joint = Resolve(Name);
 			if (Joint.IsValid()) Limbs.Add(Name, ComponentSpace(Pose, Joint));
 		}
-		if (Flight.Weight > 0.f) FloatLegs(Pose);
+		if (Flight.Weight > 0.f || Grip.LeapPhase > 0.f) FloatLegs(Pose);
 		if (bGuarded || bLanding || bCarrying || bTravel) ApplyBodyPose(Output);
 
 		// Convert the component-space impulse to each joint's parent space.
@@ -294,6 +312,28 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 			Rotate(TEXT("hand_r"), Axis, Guard.Wrist);
 			Rotate(TEXT("hand_l"), Axis, Guard.Wrist);
 		}
+		// Solve after the spine shift. The caster actually reaches and pulls
+		// from the shoulder, while the normal hit traces above stay untouched.
+		if (Grip.Weight > 0.f)
+		{
+			const auto Hand = Resolve(TEXT("hand_l"));
+			const auto Elbow = Resolve(TEXT("lowerarm_l"));
+			const auto Shoulder = Resolve(TEXT("upperarm_l"));
+			if (Shoulder.IsValid() && Elbow.IsValid() && Hand.IsValid() &&
+				Pose.GetParentBoneIndex(Hand) == Elbow && Pose.GetParentBoneIndex(Elbow) == Shoulder)
+			{
+				const auto Parent = ComponentSpace(Pose,Pose.GetParentBoneIndex(Shoulder));
+				auto Upper = Pose[Shoulder] * Parent;
+				auto Lower = Pose[Elbow] * Upper;
+				auto Palm = Pose[Hand] * Lower;
+				const double Length = Pose[Elbow].GetLocation().Size() + Pose[Hand].GetLocation().Size();
+				const FVector Goal = Upper.GetLocation() + Grip.Extension * Length;
+				const FVector Pole = Upper.GetLocation() + Grip.Pole * Length;
+				AnimationCore::SolveTwoBoneIK(Upper,Lower,Palm,Pole,Goal,false,1.,1.);
+				Pose[Shoulder].BlendWith(Upper.GetRelativeTransform(Parent),Grip.Weight);
+				Pose[Elbow].BlendWith(Lower.GetRelativeTransform(Upper),Grip.Weight);
+			}
+		}
 		if (!bImpulse) return true;
 		Rotate(TEXT("spine_01"), Snapshot.LeanAxis, .25f * Snapshot.LeanDegrees);
 		Rotate(TEXT("spine_03"), Snapshot.LeanAxis, .45f * Snapshot.LeanDegrees);
@@ -313,6 +353,7 @@ struct FGhostBoneAnimProxy final : FAnimInstanceProxy
 
 	FGhostBonePose Snapshot;
 	FGhostGuardPose Guard;
+	FGhostGripPose Grip;
 	FGhostTravelBalance Travel;
 	bool bLanding = false;
 	bool bCarrying = false;

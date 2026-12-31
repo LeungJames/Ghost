@@ -40,6 +40,9 @@ protected:
 
 private:
 	friend struct FGhostBoneAnimProxy;
+	friend class UGhostGrappleComponent;
+	TWeakObjectPtr<class UGhostGrappleComponent> Grip;
+	friend class FGhostPolishGymFixture;
 	bool Sample(FGhostBonePose& Pose);
 	bool SampleLanding(FGhostGuardPose& Out);
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Landing;

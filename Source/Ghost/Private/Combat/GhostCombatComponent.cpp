@@ -163,6 +163,16 @@ UGhostMoveSetDataAsset* UGhostCombatComponent::SelectedSet() const
 	return Equipment ? Equipment->Selected() : MoveSet.Get();
 }
 
+void UGhostCombatComponent::SelectWeaponSilently(int32 Direction)
+{
+	if (!Equipment || IsStunned() || UGhostExecutionComponent::Occupied(Character)) return;
+	CancelWeaponChange();
+	// A new grip can never inherit the previous weapon's stance.
+	if (bGuardDown) ReleaseGuard();
+	Equipment->Cycle(Direction);
+	if (!Active && !Brace && !(Approach && Approach->Running())) Equipment->Present(SelectedSet());
+}
+
 void UGhostCombatComponent::SelectTarget(bool bRanged)
 {
 	const FVector Forward = AttackDirection.IsNearlyZero() ? Character->GetActorForwardVector() : AttackDirection;

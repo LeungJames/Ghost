@@ -577,7 +577,8 @@ void AGhostCharacter::WheelDown()
 }
 void AGhostCharacter::GrapplePressed()
 {
-	FindComponentByClass<UGhostGrappleComponent>()->TryLaunch();
+	SampleMoveInput();
+	FindComponentByClass<UGhostGrappleComponent>()->TryLaunch(CombatDirection * GetRawMoveMagnitude());
 }
 void AGhostCharacter::LaunchPressed() { SampleMoveInput(); Combat->QueuePlayerAttack(EGhostCommand::Launch); }
 void AGhostCharacter::LaunchReleased() { Combat->ReleaseLaunch(); }

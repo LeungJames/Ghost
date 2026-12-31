@@ -8,7 +8,8 @@ struct FGhostGrappleVisuals
 	{
 		FVector Hand, Point, Right, Mover;
 		float Charge, Reach, Held, Drag;
-		bool bVault, bCaught;
+		bool bChase, bCaught, bDeflected, bLarge;
+		const class UGhostHandShape* Shape;
 	};
 
 	void Draw(UProceduralMeshComponent* Surface, const FCast& Cast);
@@ -23,13 +24,14 @@ private:
 
 	void Begin(UProceduralMeshComponent* Surface);
 	void Upload(UProceduralMeshComponent* Surface);
-	void Link(FVector P, FVector Axis, FVector Radial, float Power);
-	void Talon(FVector P, FVector Axis, FVector Radial, float Size, float Grip, float Flash);
+	void Grasp(const FCast& Cast, FVector Center, FVector Axis, FVector Side, FVector Vertical, float Scale, float Grip, float Opacity);
+	void Stream(const FCast& Cast, FVector Wrist, FVector Side, FVector Vertical, float Scale, float Opacity);
 	void Snap(FVector At, FVector Axis, FVector Side, FVector Up, float Time, float Size);
 	void Wake();
 
 	TArray<FSample, TInlineAllocator<32>> Samples;
-	GhostSlash::FBatch Metal, Prism, Light;
+	GhostSlash::FBatch Silk, Prism, Light;
+	TArray<FVector> Normals;
 	FVector Impact, ImpactAxis, ImpactSide, ImpactUp;
 	bool bSnapped = false;
 	FVector Camera, Eye, Right, Up;
