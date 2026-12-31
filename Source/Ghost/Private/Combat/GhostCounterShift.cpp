@@ -1,4 +1,5 @@
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCounterShiftSettings.h"
 #include "Combat/GhostExecutionComponent.h"
 #include "Combat/GhostEquipmentComponent.h"
 #include "Combat/GhostGuardComponent.h"
@@ -17,10 +18,7 @@
 
 namespace GhostShift
 {
-	// Real seconds, including the original contact stop. The second half
-	// releases world time before the queued strike takes the slot.
-	constexpr float Seconds = .26f;
-	constexpr float Cross = .46f;
+	using Timing = FGhostCounterShiftSettings;
 
 	// Sweep against the same obstacles as the player, except for the opponent
 	// we pass through. At the destination the opponent blocks like any pawn.
@@ -75,7 +73,7 @@ namespace GhostShift
 float UGhostCombatComponent::CounterShiftAlpha() const
 {
 	if (!IsCounterShifting()) return 0.f;
-	return FMath::Clamp(float(GetWorld()->GetAudioTimeSeconds() - Shift.StartTime) / GhostShift::Seconds, 0.f, 1.f);
+	return FMath::Clamp(float(GetWorld()->GetAudioTimeSeconds() - Shift.StartTime) / GhostShift::Timing::Duration, 0.f, 1.f);
 }
 
 ACharacter* UGhostCombatComponent::CounterShiftTarget() const
@@ -130,11 +128,11 @@ bool UGhostCombatComponent::BeginCounterShift(UGhostCombatComponent& Enemy, bool
 	Character->ConsumeMovementInputVector();
 	Movement->StopMovementImmediately();
 	if (auto* Guard = GetOwner()->FindComponentByClass<UGhostGuardComponent>()) Guard->ClearResistance();
-	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->CounterShift(*this, GhostShift::Seconds);
+	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->CounterShift(*this);
 	const FVector Across = (End - Shift.Start).GetSafeNormal2D();
 	const FVector Control = Foe->GetActorLocation() + FVector::UpVector * 54. +
 		FVector::UpVector.Cross(Across) * (Side * (Foe->GetSimpleCollisionRadius() + 63.) * 2.);
-	GhostCounterShiftFX::Play(*Character, Shift.Start, End, Control, bRed, GhostShift::Seconds);
+	GhostCounterShiftFX::Play(*Character, Shift.Start, End, Control, bRed, GhostShift::Timing::Duration);
 	return true;
 }
 
@@ -186,13 +184,18 @@ void UGhostCombatComponent::AdvanceCounterShift()
 		InterruptMove();
 		return;
 	}
-	const float Alpha = CounterShiftAlpha();
-	if (!Shift.bHidden && Alpha >= .20f && Alpha < .70f)
+	using Timing = FGhostCounterShiftSettings;
+	const float Age = CounterShiftAlpha() * Timing::Duration;
+	if (!Shift.bHidden && Age >= Timing::Dissolve && Age < Timing::Reveal)
 	{
 		Shift.bHidden = true;
+		// The hidden mesh still supplies the destination skeleton and weapon sockets.
+		auto* Mesh = Character->GetMesh();
+		Shift.PreviousMeshTick = uint8(Mesh->VisibilityBasedAnimTickOption);
+		Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 		Character->SetActorHiddenInGame(true);
 	}
-	if (!Shift.bArrived && Alpha >= GhostShift::Cross)
+	if (!Shift.bArrived && Age >= Timing::Cross)
 	{
 		// The original dodge isn't a second source of travel or recovery.
 		// Finish as a link, so its cleanup cannot erase a buffered button.
@@ -217,14 +220,15 @@ void UGhostCombatComponent::AdvanceCounterShift()
 		if (Movement->IsFalling()) Movement->SetMovementMode(MOVE_Walking);
 		Movement->bForceNextFloorCheck = true;
 	}
-	if (Shift.bArrived && !IsFrozen() && Alpha >= .55f && Alpha < 1.f && !Shift.Pose.IsValid())
+	if (Shift.bArrived && !IsFrozen() && Age < Timing::Duration && !Shift.Pose.IsValid())
 		PrepareShiftPose();
-	if (Shift.bHidden && Alpha >= .70f)
+	if (Shift.bHidden && Age >= Timing::Reveal)
 	{
+		Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption(Shift.PreviousMeshTick);
 		Character->SetActorHiddenInGame(false);
 		Shift.bHidden = false;
 	}
-	if (Alpha < 1.f) return;
+	if (Age < Timing::Duration) return;
 	ReleaseShiftPose();
 	Shift = {};
 	// Consume on the first controllable frame. If the player chose to wait,
@@ -241,7 +245,11 @@ void UGhostCombatComponent::CancelCounterShift()
 	if (!Character || (!Character->IsPlayerControlled() && !IsCounterShifting() && !bShiftOpening)) return;
 	GhostCounterShiftFX::Cancel(*Character);
 	ReleaseShiftPose();
-	if (Shift.bHidden) Character->SetActorHiddenInGame(false);
+	if (Shift.bHidden)
+	{
+		if (auto* Mesh = Character->GetMesh()) Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption(Shift.PreviousMeshTick);
+		Character->SetActorHiddenInGame(false);
+	}
 	if (IsCounterShifting())
 		if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->Cancel(Character);
 	Shift = {};

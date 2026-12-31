@@ -515,7 +515,11 @@ void UGhostCombatComponent::QueueCommand(EGhostCommand Command, bool bAutomatic)
 	if (!bNewGrip && !bAfterSwap && !bConvert && !Pending.bOnLanding && !bRepeat && Request.Order() <= Pending.Order()) return Reject(TEXT("priority"));
 	DelayedRise = {};
 	Pending = Request;
-	if (IsCounterShifting()) Shift.PendingGrip = SelectedSet();
+	if (IsCounterShifting())
+	{
+		Shift.PendingGrip = SelectedSet();
+		ReleaseShiftPose();
+	}
 	TraceInput(TEXT("enqueue"),Command,bAutomatic);
 	if (Command == C::Dodge && Change.Requested()) CancelWeaponChange();
 	if (!IsFrozen() && !bCollectingAttack) Consume(Frame);

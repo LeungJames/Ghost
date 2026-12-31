@@ -1,6 +1,7 @@
 #include "Feedback/GhostCombatTime.h"
 
 #include "Combat/GhostCombatComponent.h"
+#include "Combat/GhostCounterShiftSettings.h"
 #include "Combat/GhostHealthComponent.h"
 #include "Feedback/GhostCombatAudioBus.h"
 #include "Feedback/GhostCombatPresentationProfile.h"
@@ -84,10 +85,11 @@ void UGhostCombatTime::Request(UGhostCombatComponent& Hero, EBeat Event, float S
 	if (!Hero.IsFrozen() || Event == EBeat::CounterShift) Apply();
 }
 
-void UGhostCombatTime::CounterShift(UGhostCombatComponent& Hero, float Seconds)
+void UGhostCombatTime::CounterShift(UGhostCombatComponent& Hero)
 {
+	using Timing = FGhostCounterShiftSettings;
 	if (GhostFeedback::SlowMotion())
-		Request(Hero, EBeat::CounterShift, .16f, Seconds * .54f, Seconds * .46f);
+		Request(Hero, EBeat::CounterShift, Timing::WorldRate, Timing::Gather, Timing::Duration - Timing::Gather);
 	else if (Source.Get() == &Hero && Beat == EBeat::Dodge) Clear();
 }
 

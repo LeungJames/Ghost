@@ -1311,7 +1311,8 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 			UGhostExecutionComponent::Occupied(Character))))) EndAirMotion();
 	if (AirReleaseElapsed >= 0.f) AdvanceAirRelease(Delta);
 	// Progress even during the local parry freeze, before normal input dispatch.
-	if (IsCounterShifting()) AdvanceCounterShift();
+	const bool bInTransit = IsCounterShifting();
+	if (bInTransit) AdvanceCounterShift();
 	if (UGhostExecutionComponent::Occupied(Character))
 	{
 		DelayedRise = {};
@@ -1343,7 +1344,7 @@ void UGhostCombatComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
 	if (Change.Preview.IsValid()) Change.Age += Delta;
 	if (Approach && Approach->Running()) Approach->Advance(*this,Delta);
 	if (auto* Chased = ChasedVictim.Get(); Chased && !Chased->Movement->IsFalling()) ChasedVictim.Reset();
-	if (CounterRemaining > 0.f && Delta > 0.f &&
+	if (!bInTransit && CounterRemaining > 0.f && Delta > 0.f &&
 		(CounterRemaining -= GetWorld()->GetTime().GetDeltaRealTimeSeconds()) <= UE_KINDA_SMALL_NUMBER) ClearCounter();
 	AdvanceRise(Delta);
 	const bool bAir = Movement->IsFalling();

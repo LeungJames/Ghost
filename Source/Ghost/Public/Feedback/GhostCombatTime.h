@@ -22,7 +22,7 @@ public:
 	static float Parry(UGhostCombatComponent& Hero, EGhostCutRole Cut, bool bStrong, bool bBreak = false);
 	static void Broken(UGhostCombatComponent& Defender);
 	void Counter(const UGhostCombatComponent& Hero);
-	void CounterShift(UGhostCombatComponent& Hero, float Seconds);
+	void CounterShift(UGhostCombatComponent& Hero);
 	void Dodge(UGhostCombatComponent& Hero, const FGhostPerfectDodgeSettings& Settings);
 	void Cancel(const AActor* Owner);
 	void SetTrainingSpeed(float Speed);

@@ -268,6 +268,7 @@ private:
 		FVector Start = FVector::ZeroVector, End = FVector::ZeroVector;
 		TWeakObjectPtr<UAnimMontage> Pose;
 		TWeakObjectPtr<UGhostMoveSetDataAsset> PendingGrip;
+		uint8 PreviousMeshTick = 0;
 		bool bRed = false, bHidden = false, bArrived = false;
 	};
 	FCounterShift Shift;
