@@ -352,7 +352,12 @@ void AGhostGymHUD::DrawClash(const APawn& Player, float Unit)
 		ShiftSeenAt = Real;
 		bRedShift = Combat->IsRedCounterShift();
 	}
-	const bool bShift = !bBroken && Real - ShiftSeenAt < .34 && ShiftSeenAt >= Clash->LastParryTime();
+	// A cancelled or reset transfer cannot advertise a counter. The blue
+	// parry that started it is the same event, not a second banner to show.
+	const bool bShiftEvent = ShiftSeenAt >= 0. && ShiftSeenAt >= Clash->LastParryTime();
+	const bool bShift = bShiftEvent && !bBroken && Real - ShiftSeenAt < .34 && Combat &&
+		(Combat->IsCounterShifting() || Combat->CanCounter());
+	if (bShiftEvent && !bShift && !bBroken) return;
 	const float ParryAge = float(Real - (bShift ? ShiftSeenAt : Clash->LastParryTime()));
 	const auto Cut = Clash->LastParryRole();
 	const bool bRapid = !bShift && (Cut == EGhostCutRole::Rapid || Cut == EGhostCutRole::Accent);

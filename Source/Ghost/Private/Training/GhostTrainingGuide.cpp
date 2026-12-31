@@ -1,5 +1,6 @@
 #include "Training/GhostTrainingComponent.h"
 
+#include "AI/GhostRivalProfile.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostCombatComponent.h"
 #include "Combat/GhostCombatProjectile.h"
@@ -19,7 +20,14 @@ bool UGhostTrainingComponent::IsSequence() const
 
 bool UGhostTrainingComponent::MatchesAttack(FName Move) const
 {
-	return Move == CurrentAttack || (Lesson == EGhostLesson::WaveRush && Move == TEXT("Rival.TempestRush"));
+	if (Move.IsNone()) return false;
+	if (Move == CurrentAttack || Move == RecordedMove) return true;
+	if (Lesson == EGhostLesson::WaveRush) return Move == TEXT("Rival.TempestRush");
+	if (RecordedMove.IsNone() || CurrentAttack == RecordedMove || !Fighter.IsValid()) return false;
+	// A recorded Tempest tail passes through a separate dash montage.
+	const auto* Profile = Cast<UGhostRivalProfile>(Fighter->Combat->MoveSet.Get());
+	const auto* Branch = Profile ? Profile->Finisher(CurrentAttack) : nullptr;
+	return Branch && Branch->Next(CurrentAttack) == Move;
 }
 
 void UGhostTrainingComponent::OnSequenceCut(const FGhostExchange& Event)
@@ -167,7 +175,8 @@ FString UGhostTrainingComponent::Hint() const
 			if (PlayerSet) return Cue(TEXT("完美闪避   左 Shift / RB"), Lead / Speed, PlayerSet->PerfectDodge.WindowSeconds / Speed);
 			break;
 		}
-		if (Hit.IsFlurryCut() && IsSequence() && Lesson != EGhostLesson::AllParries)
+		if (Hit.IsFlurryCut() && ((IsSequence() && Lesson != EGhostLesson::AllParries) ||
+			(!RecordedMove.IsNone() && RecordedMove != Move->ID)))
 			return bGuided ? TEXT("按住防御   ·   留意最后一刀") : FString();
 		return Cue(Hit.Threat == EGhostThreatType::Blue ? TEXT("右 Shift / LB 格挡或换人") :
 			Hit.IsDecisive() ? TEXT("尾刀   ·   松开再按右 Shift / LB") : TEXT("接触前按右 Shift / LB 弹反"),

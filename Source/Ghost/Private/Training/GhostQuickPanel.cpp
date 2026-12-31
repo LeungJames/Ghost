@@ -17,7 +17,7 @@
 namespace GhostQuickUI
 {
 	enum class ERow : uint8 { Partner, Stage, Behavior, Pattern, Poise, Attack, Defense, Pursuit, Health,
-		Flurries, Waves, Escape, Tail, Finale, TailCue };
+		Flurries, Waves, Escape, Tail, Finale, StringEnd, TailCue };
 	struct FRow
 	{
 		ERow Field;
@@ -45,6 +45,7 @@ namespace GhostQuickUI
 		static const TCHAR* Escapes[] = { TEXT("关闭"), TEXT("标准"), TEXT("积极") };
 		static const TCHAR* Tails[] = { TEXT("随机"), TEXT("快刀"), TEXT("延迟刀") };
 		static const TCHAR* Finales[] = { TEXT("随机"), TEXT("蓝光·镜返"), TEXT("红光·落月") };
+		static const TCHAR* Endings[] = { TEXT("普通"), TEXT("红光·坠月"), TEXT("蓝光·藏月"), TEXT("红蓝随机"), TEXT("三类混合") };
 		FRows List;
 		List.Add({ERow::Partner, TEXT("对手"), S.IsRival() ? TEXT("残月") : TEXT("陪练"),
 			TEXT("更换对手将重置双方位置和生命，保留当前装备。")});
@@ -78,8 +79,15 @@ namespace GhostQuickUI
 				if (S.Behavior == EMode::Duel)
 					List.Add({ERow::Escape, TEXT("撤步反制"), Escapes[int32(S.Escape)], TEXT("残月受压后会在能自由行动时撤步反制。")});
 			}
-			else if (Type == EGhostPatternType::Flurry)
-				List.Add({ERow::Tail, TEXT("尾刀节奏"), Tails[int32(S.Tail)], TEXT("固定快刀或延迟刀，熟悉后可尝试随机节奏。")});
+			else if (Type == EGhostPatternType::Flurry || Type == EGhostPatternType::Mixed)
+			{
+				if (Type == EGhostPatternType::Flurry &&
+					(S.StringEnd == EGhostStringEnd::Normal || S.StringEnd == EGhostStringEnd::Mixed))
+					List.Add({ERow::Tail, TEXT("普通尾刀节奏"), Tails[int32(S.Tail)], TEXT("固定快刀或延迟刀。红蓝终式有各自的节奏。")});
+				List.Add({ERow::StringEnd, TEXT("终式类型"), Endings[int32(S.StringEnd)],
+					S.StringEnd == EGhostStringEnd::Mixed ? TEXT("红蓝合计一阶段 30%，二阶段 60%，其余为普通尾刀。") :
+					TEXT("红光闪避，蓝光弹反或换人。红蓝随机各占一半。")});
+			}
 			else if (Type == EGhostPatternType::Eclipse)
 				List.Add({ERow::Finale, TEXT("月蚀尾刀"), Finales[int32(S.Finale)], TEXT("蓝光可弹反或换人，红光需要完美闪避。")});
 			if (bFixed ? Type != EGhostPatternType::Standard : S.Flurries != ELevel::Off || S.Waves != ELevel::Off)
@@ -184,6 +192,11 @@ void UGhostLabPanel::Navigate(int32 X, int32 Y)
 	case ERow::Waves: Intensity(Draft.Waves,true); break;
 	case ERow::Escape: Draft.Escape = EGhostEscape(Cycle(int32(Draft.Escape), X, 3)); break;
 	case ERow::Tail: Draft.Tail = EGhostTail(Cycle(int32(Draft.Tail), X, 3)); break;
+	case ERow::StringEnd:
+		// Keep focus when the ordinary timing option appears or disappears.
+		Draft.StringEnd = EGhostStringEnd(Cycle(int32(Draft.StringEnd), X, 5));
+		Cursor = Rows(Draft).IndexOfByPredicate([](const FRow& Row){ return Row.Field == ERow::StringEnd; });
+		break;
 	case ERow::Finale: Draft.Finale = EGhostFinale(Cycle(int32(Draft.Finale), X, 3)); break;
 	case ERow::TailCue: Draft.bTailCue = !Draft.bTailCue; break;
 	}

@@ -41,18 +41,34 @@ FString Name(FName ID)
 		{"Rival.Chase",TEXT("断月")},{"Boss.SwingAndSlam",TEXT("横扫接砸地")},{"Enemy.Punch",TEXT("直拳")},
 		{"Enemy.Mage.Bolt",TEXT("火焰魔弹")},
 		{"Rival.EclipseBlue",TEXT("月蚀 · 镜返")},{"Rival.EclipseRed",TEXT("月蚀 · 落月")},
+		{"Rival.TailBlue",TEXT("蓝光 · 藏月")},{"Rival.TailRed",TEXT("红光 · 坠月")},
 		{"Rival.TempestRush",TEXT("踏月 · 追风斩")}};
 	if (auto* Text = Names.Find(ID)) return *Text;
 	FString Base = ID.ToString();
+	const bool bPrefix = Base.RemoveFromEnd(TEXT(".Red")) || Base.RemoveFromEnd(TEXT(".Blue"));
 	const bool bSlow = Base.RemoveFromEnd(TEXT("Slow"));
-	const FName Opener = bSlow ? FName(*Base) : ID;
+	const FName Opener = FName(*Base);
+	if (const auto* Text = Names.Find(Opener)) return *Text;
 	for (const auto& Pattern : GhostQuick::Patterns(EGhostPartner::Rival))
 		if (Opener == Pattern.Move)
 		{
-			if (Pattern.Type != EGhostPatternType::Flurry) return Pattern.Label;
+			if (bPrefix || Pattern.Type != EGhostPatternType::Flurry) return Pattern.Label;
 			return FString(Pattern.Label) + (bSlow ? TEXT(" · 慢尾") : TEXT(" · 快尾"));
 		}
 	return ID.ToString();
+}
+
+static FString ExchangeName(const FGhostExchange& E)
+{
+	// A preselected ending may still be interrupted. Reveal it only on
+	// its own recorded contact, retaining the full replay ID internally.
+	FString Label = Name(E.ReplayMove());
+	if (!E.Opener.IsNone())
+	{
+		if (E.Move == TEXT("Rival.TailRed")) Label += TEXT(" · 红光坠月");
+		if (E.Move == TEXT("Rival.TailBlue")) Label += TEXT(" · 蓝光藏月");
+	}
+	return Label;
 }
 }
 
@@ -98,13 +114,15 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 				const auto& Tail = Move->Hits.Last();
 				const float Lead = Move->SecondsTo(Tail.Start) - Move->SecondsTo(Action->Frame);
 				const bool bRed = Tail.Threat == EGhostThreatType::Red;
+				const bool bBlue = Tail.Threat == EGhostThreatType::Blue;
 				if (Tail.IsDecisive() && Lead > 0.f && Lead <= .28f)
 				{
-					const C Tint = bRed ? Red : Tail.Threat == EGhostThreatType::Blue ? Blue : Gold;
-					Box(518,532,244,34,Dark);
-					Box(518,532,244*(1.f-Lead/.28f),2,Tint);
+					const C Tint = bRed ? Red : bBlue ? Blue : Gold;
+					Box(494,532,292,34,Dark);
+					Box(494,532,292*(1.f-Lead/.28f),2,Tint);
 					const bool bReady = Lead < FGhostThreat::InstantSeconds * UGameplayStatics::GetGlobalTimeDilation(this);
-					Text(bRed ? TEXT("尾刀 · 左 Shift / RB 完美闪避") :
+					Text(bRed ? TEXT("红光 · 左 Shift / RB 完美闪避") :
+						bBlue ? (bReady ? TEXT("蓝光 · 弹反或完美换人") : TEXT("蓝光 · 准备松防再按")) :
 						bReady ? TEXT("尾刀   ·   弹反") : TEXT("尾刀   ·   松开防御"),640,550,16,Tint,true);
 				}
 			}
@@ -218,14 +236,15 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 			}
 			Text(FString::Printf(TEXT("%02d"),I+1),173,Y,13,Dim);
 			const auto* P = Page==3 ? &Inputs[Inputs.Num()-1-I] : nullptr;
-			Text(E ? FString::Printf(TEXT("%s  ·  %d"),*Name(E->Move),E->Window+1) :
+			Text(E ? FString::Printf(TEXT("%s  ·  %d"),*ExchangeName(*E),E->CutNumber()) :
 				P ? InputLabel(P->Key) : Lab->DrillName(I),215,Y,15,Cursor==I?White:Dim);
 			if (E)
 			{
 				const TCHAR* Read = E->Result==EGhostRead::Hit ? TEXT("受击") : E->Result==EGhostRead::Break ? TEXT("破防") :
 					E->Result==EGhostRead::Block ? TEXT("格挡") : E->Result==EGhostRead::Miss ? TEXT("挥空") :
 					E->bReturnResolved ? (E->ReturnedStrain>0.f ? TEXT("回击") : TEXT("未中")) :
-					E->bSuccess ? TEXT("成功") : TEXT("避开");
+					E->Result==EGhostRead::Assist ? TEXT("完美换人") : E->Result==EGhostRead::Dodge ? TEXT("完美闪避") :
+					E->Result==EGhostRead::Meet ? TEXT("弹反") : TEXT("避开");
 				const bool bMissedReturn = E->bReturnResolved && E->ReturnedStrain <= 0.f;
 				Text(Read,475,Y,13,bMissedReturn ? Gold : E->bSuccess ? Blue : E->Result==EGhostRead::Hit ? Red : Dim);
 			}
@@ -236,8 +255,8 @@ void UGhostLabPanel::Paint(UCanvas& Canvas) const
 		if (Page==0 && Rows)
 		{
 			const auto& E = Events[Rows-1-Cursor];
-			Text(Name(E.Move),609,247,24,White);
-			Text(FString::Printf(TEXT("第 %d 段      起手 %.0f cm      朝向 %.0f°"),E.Window+1,E.Distance,E.Angle),609,283,14,Dim);
+			Text(ExchangeName(E),609,247,24,White);
+			Text(FString::Printf(TEXT("第 %d 段      起手 %.0f cm      朝向 %.0f°"),E.CutNumber(),E.Distance,E.Angle),609,283,14,Dim);
 			Text(E.Reason,609,331,E.Reason.Len()>24 ? 15 : 19,E.bSuccess?Blue:Gold);
 			const float MaxTime = FMath::Max(330.f,FMath::Max(E.LeadMs,E.LimitMs)+65.f);
 			const float Pixels = 377.f/MaxTime;

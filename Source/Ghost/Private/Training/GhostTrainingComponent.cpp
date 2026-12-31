@@ -75,14 +75,16 @@ bool UGhostTrainingComponent::StartRecent(const FGhostExchange& Event, bool bDem
 	if (Event.Move.IsNone() || !Event.EnemyClass) return false;
 	FGhostDefenseDrill Drill;
 	Drill.Opponent = Event.EnemyClass;
-	Drill.Move = Event.Move;
+	Drill.Move = Event.ReplayMove();
 	Drill.Gap = Event.Distance;
-	Drill.Label = GhostLabUI::Name(Event.Move);
+	Drill.Label = GhostLabUI::Name(Drill.Move);
 	const auto& Data = Lessons ? Lessons->Drills : GetDefault<UGhostTrainingScenario>()->Drills;
 	const FName CueMove = Event.Move == TEXT("Rival.Quick") ? FName(TEXT("Rival.Delay")) :
 		Event.Move == TEXT("Rival.ReturnR") ? FName(TEXT("Rival.ReturnL")) : Event.Move;
 	if (const auto* Matched = Data.FindByPredicate([CueMove](const auto& Row){ return Row.Move == CueMove; }))
 		Drill.Cue = Matched->Cue;
+	if (Event.Move == TEXT("Rival.TailRed")) Drill.Cue = TEXT("先防住前段，红光跳劈落下前完美闪避");
+	if (Event.Move == TEXT("Rival.TailBlue")) Drill.Cue = TEXT("先防住前段，蓝光拔斩前松开再按防御");
 	// The recorded move includes the exact speed branch. Never roll a new branch here.
 	return Start(Drill, EGhostLesson::Count, &Event, bDemo);
 }
@@ -188,6 +190,7 @@ bool UGhostTrainingComponent::Start(const FGhostDefenseDrill& Drill, EGhostLesso
 	const FLoadout Next = Exchange ?
 		FLoadout{ Exchange->bMage, Exchange->WeaponIndex, Exchange->ReserveIndex } : Current;
 	const int32 Hit = Exchange ? Exchange->Window : INDEX_NONE;
+	const FName Selected = Exchange ? Exchange->Move : NAME_None;
 	const float Facing = Exchange ? Exchange->Angle : (bFree ? FMath::Clamp(Options.Angle,0,2)*90.f : 0.f);
 	const bool bPassive = IsActive() ? bRestorePassive : Gym->IsPassive();
 	if (!Gym->UseTrainingEnemy(Drill.Opponent)) return false;
@@ -205,6 +208,7 @@ bool UGhostTrainingComponent::Start(const FGhostDefenseDrill& Drill, EGhostLesso
 		return false;
 	}
 	Setup = Drill;
+	RecordedMove = Selected;
 	Lesson = ID;
 	Window = Hit;
 	Angle = Facing;
@@ -230,6 +234,7 @@ void UGhostTrainingComponent::Stop()
 	bShowing = false;
 	Applied = {};
 	CurrentAttack = NAME_None;
+	RecordedMove = NAME_None;
 	SetComponentTickEnabled(false);
 	if (auto* Time = GetWorld()->GetSubsystem<UGhostCombatTime>()) Time->SetTrainingSpeed(1.f);
 	if (Fighter.IsValid())
@@ -357,6 +362,9 @@ void UGhostTrainingComponent::Review(const FString& Reason, const FAttempt* Atte
 void UGhostTrainingComponent::OnExchange(const FGhostExchange& Event)
 {
 	if (Phase != EStage::Attacking || !MatchesAttack(Event.Move)) return;
+	// A recorded tail is graded at its actual local window, never on the
+	// matching index of the opening flurry or an outbound wave.
+	if (!RecordedMove.IsNone() && (Event.Move != RecordedMove || Event.ReplayMove() != CurrentAttack)) return;
 	if (IsSequence())
 	{
 		OnSequenceCut(Event);
@@ -485,7 +493,7 @@ void UGhostTrainingComponent::TickComponent(float Delta, ELevelTick Type, FActor
 		{
 			if (const auto* Recorder = Hero->FindComponentByClass<UGhostCombatRecorder>())
 				for (const auto& Exchange : Recorder->Recent())
-					if (Exchange.At == ResultAt && Exchange.Move == CurrentAttack && Exchange.bTimed)
+					if (Exchange.At == ResultAt && Exchange.Move == (RecordedMove.IsNone() ? CurrentAttack : RecordedMove) && Exchange.bTimed)
 					{
 						Outcome = Exchange.Reason;
 						if (!bShowing && Results.Num())

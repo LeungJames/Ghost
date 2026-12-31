@@ -1,4 +1,5 @@
 #include "Training/GhostCombatRecorder.h"
+#include "AI/GhostRivalProfile.h"
 #include "Feedback/GhostGuardFeedbackProfile.h"
 #include "Characters/GhostEnemyCharacter.h"
 #include "Combat/GhostCombatComponent.h"
@@ -61,6 +62,26 @@ void UGhostCombatRecorder::BeginAttack(UGhostCombatComponent& Enemy)
 	A.Set = Enemy.ActiveSet;
 	A.Start = Enemy.GetWorld()->GetAudioTimeSeconds();
 	A.Setup.Move = Enemy.CurrentMove();
+	// A shared red/blue tail has no parent ID. Inherit the exact opening pose
+	// only across adjacent, authored attack instances on the same fighter.
+	const auto* Profile = Cast<UGhostRivalProfile>(A.Set.Get());
+	if (Profile && Recorder->Attacks.Num() >= 2)
+	{
+		const FAttack& Previous = Recorder->Attacks.Last(1);
+		const FName From = Previous.Setup.Move;
+		const auto* Branch = Profile->Finisher(From);
+		const bool bRush = From == TEXT("Rival.Tempest") && A.Setup.Move == TEXT("Rival.TempestRush");
+		if (const auto* PriorMove = Profile->Find(From); PriorMove && Previous.Enemy == A.Enemy &&
+			Previous.Set == A.Set && Previous.Serial + 1 == A.Serial && (bRush || (Branch && Branch->Next(From) == A.Setup.Move)))
+		{
+			A.Setup = Previous.Setup;
+			A.Setup.Serial = A.Serial;
+			A.Setup.Opener = Previous.Setup.ReplayMove();
+			A.Setup.Move = Enemy.CurrentMove();
+			A.Setup.LeadInWindows += PriorMove->Hits.Num();
+			return;
+		}
+	}
 	A.Setup.EnemyClass = Enemy.GetOwner()->GetClass();
 	const AActor* Hero = Recorder->GetOwner();
 	const FVector Offset = Enemy.GetOwner()->GetActorLocation()-Hero->GetActorLocation();

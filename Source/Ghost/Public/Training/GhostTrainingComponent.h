@@ -108,6 +108,7 @@ private:
 	EStage Phase = EStage::Inactive;
 	EGhostLesson Lesson = EGhostLesson::Count;
 	FName CurrentAttack;
+	FName RecordedMove;
 	FString Outcome;
 	TArray<FAttempt> Results;
 	FRestore Life[2];

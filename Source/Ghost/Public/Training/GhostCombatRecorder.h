@@ -34,6 +34,11 @@ struct GHOST_API FGhostExchange
 	bool bWave = false, bReturnResolved = false;
 	float ReturnedStrain = 0.f;
 	FName Response;
+	/** Replay the complete authored string, but diagnose the original move/window. */
+	FName Opener;
+	int32 LeadInWindows = 0;
+	FName ReplayMove() const { return Opener.IsNone() ? Move : Opener; }
+	int32 CutNumber() const { return LeadInWindows + Window + 1; }
 };
 struct FGhostPracticeInput
 {
